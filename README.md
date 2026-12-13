@@ -59,8 +59,10 @@ dense BF16 imprint results from exp72/73 do **not** count and are documented as 
   paired WT2 evaluation protocol (20×1024 windows vs cached BF16 teacher logits).
 - `exp_opt2/` — CSLQ origins (E8P codebook, shared-rotation/global-target ideas,
   mostly superseded) and **`fastcore/`** shared speed infrastructure.
-- `exp_opt3/` … `exp_opt71/` — WELQ iteration history (Hadamard/LDLQ/BCD evolution,
-  trellis autopsies; each dir has its own README with verified tables).
+- `exp_opt3/` … `exp_opt34/` and selected `exp_opt36`–`exp_opt82` — WELQ iteration
+  history (Hadamard/LDLQ/BCD evolution, trellis autopsies; each dir has its own
+  README with verified tables), split onto archive branches (below) to keep `main`
+  focused on the runnable mainline.
 - `exp_opt72/` … `exp_opt93/` — mainline: fp32-gram fixes (73), packability audit (74),
   unit-scale solver (75–76), codebook bake-offs (77–82), first packed checkpoint +
   WT2 win (83/88), diagnostics (84–87), v89 uniform Sphere8 (89), OOD audits and
@@ -83,6 +85,15 @@ Research code, not a production release. No inference kernel is included
 DOMINANT open problems: per-family calibration mixing for simultaneous
 WT2+C4+Lambada KLD wins (exp93 showed the residual is gram-domain, not exponent),
 and further encode/capture speedups in `fastcore/`.
+
+## Branches
+
+- `main` — runnable mainline: EXP1 harness, EXP2 origins + `fastcore/`, dependency
+  libraries (exp35/41/73–80), and the exp83–93 packed-checkpoint lineage.
+- `archive/early-exp03-34` — exp03–34 era (early WELQ iterations).
+- `archive/mid-exp36-82` — mid-era experiments not needed by mainline imports
+  (exp36, 39–40, 42–50, 52–59, 61–65, 67–70, 72, 74, 81, 82). Dependency dirs
+  (37, 38, 41, 45, 51, 60, 66, 71, 73, 75–80 and 18/28/34) stay on `main`.
 
 ## License
 
