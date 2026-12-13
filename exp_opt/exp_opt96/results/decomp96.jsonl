@@ -1,0 +1,16 @@
+{"model": "welq_v95", "subset": "first500", "n": 500, "acc": 0.622, "teacher_acc": 0.674, "leapfrogs": 28, "drops": 54, "vol": 82, "f": 0.3415, "top1_agree": 0.766}
+{"model": "welq_v95", "subset": "first500_single", "n": 371, "acc": 0.6199460916442049}
+{"model": "welq_v95", "subset": "first500_multi", "n": 129, "acc": 0.627906976744186}
+{"model": "welq_v92", "subset": "first500", "n": 500, "acc": 0.618, "teacher_acc": 0.674, "leapfrogs": 24, "drops": 52, "vol": 76, "f": 0.3158, "top1_agree": 0.766}
+{"model": "welq_v92", "subset": "first500_single", "n": 371, "acc": 0.6145552560646901}
+{"model": "welq_v92", "subset": "first500_multi", "n": 129, "acc": 0.627906976744186}
+{"model": "welq_v89", "subset": "first500", "n": 500, "acc": 0.636, "teacher_acc": 0.674, "leapfrogs": 35, "drops": 54, "vol": 89, "f": 0.3933, "top1_agree": 0.748}
+{"model": "welq_v89", "subset": "first500_single", "n": 371, "acc": 0.628032345013477}
+{"model": "welq_v89", "subset": "first500_multi", "n": 129, "acc": 0.6589147286821705}
+{"model": "stock_exl3", "subset": "first500", "n": 500, "acc": 0.684, "teacher_acc": 0.674, "leapfrogs": 41, "drops": 36, "vol": 77, "f": 0.5325, "top1_agree": 0.766}
+{"model": "stock_exl3", "subset": "first500_single", "n": 371, "acc": 0.6765498652291105}
+{"model": "stock_exl3", "subset": "first500_multi", "n": 129, "acc": 0.7054263565891473}
+{"model": "welq_v95", "subset": "full", "n": 5153, "acc": 0.6369105375509412, "teacher_acc": 0.6530176596157579, "leapfrogs": 328, "drops": 411, "vol": 739, "f": 0.4438, "top1_agree": 0.7813}
+{"model": "welq_v92", "subset": "full", "n": 5153, "acc": 0.6307005627789637, "teacher_acc": 0.6530176596157579, "leapfrogs": 318, "drops": 433, "vol": 751, "f": 0.4234, "top1_agree": 0.7702}
+{"model": "welq_v89", "subset": "full", "n": 5153, "acc": 0.6211915389093732, "teacher_acc": 0.6530176596157579, "leapfrogs": 317, "drops": 481, "vol": 798, "f": 0.3972, "top1_agree": 0.7607}
+{"model": "stock_exl3", "subset": "full", "n": 5153, "acc": 0.6790219289734135, "teacher_acc": 0.6530176596157579, "leapfrogs": 428, "drops": 294, "vol": 722, "f": 0.5928, "top1_agree": 0.7836}

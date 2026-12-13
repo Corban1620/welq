@@ -1,0 +1,5 @@
+{"model": "teacher_bf16", "mean_targetpos_kld": 0.0, "n": 500}
+{"model": "welq_v95", "mean_targetpos_kld": 0.3773, "n": 500}
+{"model": "welq_v92", "mean_targetpos_kld": 0.3811, "n": 500}
+{"model": "welq_v89", "mean_targetpos_kld": 0.4344, "n": 500}
+{"model": "stock_exl3", "mean_targetpos_kld": 0.3826, "n": 500}
