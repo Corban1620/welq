@@ -1,0 +1,95 @@
+{
+  "model.layers.0.self_attn.k_proj": {
+    "cand": "../exp_opt73/work/cand_0_k_bcd_higammaP6_bfloor0_mult05.pt",
+    "rms_cand": 0.2866879105567932,
+    "metrics": {
+      "cal": {
+        "sqnr": 27.434,
+        "rms": 0.2867,
+        "maxd": 0.1055
+      },
+      "evl": {
+        "sqnr": 26.71,
+        "rms": 0.2867,
+        "maxd": 0.1055
+      }
+    },
+    "shard": "model-00001-of-00005.safetensors",
+    "rms_shard": 0.2866879105567932,
+    "rms_diff": 0.0,
+    "metrics_shard": {
+      "cal": {
+        "sqnr": 27.434,
+        "rms": 0.2867,
+        "maxd": 0.1055
+      },
+      "evl": {
+        "sqnr": 26.71,
+        "rms": 0.2867,
+        "maxd": 0.1055
+      }
+    }
+  },
+  "model.layers.34.mlp.down_proj": {
+    "cand": "../exp_opt73/work/cand_34_down_bcd_std_cap15.pt",
+    "rms_cand": 0.2931392788887024,
+    "metrics": {
+      "cal": {
+        "sqnr": 23.577,
+        "rms": 0.2931,
+        "maxd": 0.6055
+      },
+      "evl": {
+        "sqnr": 21.44,
+        "rms": 0.2931,
+        "maxd": 0.6055
+      }
+    },
+    "shard": "model-00004-of-00005.safetensors",
+    "rms_shard": 0.2931392788887024,
+    "rms_diff": 0.0,
+    "metrics_shard": {
+      "cal": {
+        "sqnr": 23.577,
+        "rms": 0.2931,
+        "maxd": 0.6055
+      },
+      "evl": {
+        "sqnr": 21.44,
+        "rms": 0.2931,
+        "maxd": 0.6055
+      }
+    }
+  },
+  "model.layers.35.mlp.down_proj": {
+    "cand": "../exp_opt73/work/cand_35_down_bcd_low_cap15.pt",
+    "rms_cand": 0.2762647271156311,
+    "metrics": {
+      "cal": {
+        "sqnr": 26.039,
+        "rms": 0.2763,
+        "maxd": 0.1532
+      },
+      "evl": {
+        "sqnr": 24.342,
+        "rms": 0.2763,
+        "maxd": 0.1532
+      }
+    },
+    "shard": "model-00004-of-00005.safetensors",
+    "rms_shard": 0.2762647271156311,
+    "rms_diff": 0.0,
+    "metrics_shard": {
+      "cal": {
+        "sqnr": 26.039,
+        "rms": 0.2763,
+        "maxd": 0.1532
+      },
+      "evl": {
+        "sqnr": 24.342,
+        "rms": 0.2763,
+        "maxd": 0.1532
+      }
+    }
+  }
+}

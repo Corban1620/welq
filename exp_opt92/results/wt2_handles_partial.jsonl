@@ -1,0 +1,2 @@
+{"model": "welq_v89", "source": "../exp_opt89/results/model_v89.json", "student_ppl": 11.447667872001738, "kld": 0.26618206438081354}
+{"model": "stock_exl3_hf_rebuild", "source": "../exp_opt89/results/model_exl3hf.json", "student_ppl": 12.10022976619626, "kld": 0.3116835712570832}

@@ -1,0 +1,33 @@
+{
+  "model": "../exp_opt1/models/Qwen3-8B-BF16",
+  "rows": 2,
+  "n_tokens": 2046,
+  "wt2_kld_nats": -2.0035045395246206e-19,
+  "wt2_teacher_ppl": 9.441969197658352,
+  "wt2_student_ppl": 9.441969197658352,
+  "per_window": [
+    {
+      "window": 0,
+      "tokens": 1023,
+      "kld_sum": -2.0773111131008312e-16,
+      "nll_t_sum": 2006.646240234375,
+      "nll_s_sum": 2006.646240234375
+    },
+    {
+      "window": 1,
+      "tokens": 1023,
+      "kld_sum": -2.0218591747665424e-16,
+      "nll_t_sum": 2586.96044921875,
+      "nll_s_sum": 2586.96044921875
+    }
+  ],
+  "protocol": {
+    "dataset": "Salesforce/wikitext",
+    "dataset_config": "wikitext-2-raw-v1",
+    "split": "test",
+    "length": 1024,
+    "rows": 20,
+    "window_mode": "contiguous",
+    "window_offset": null
+  }
+}

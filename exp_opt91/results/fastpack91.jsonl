@@ -1,0 +1,1 @@
+{"module": "L0_down_payload", "groups": 786432, "ref_pack_s": 2.99, "fast_pack_s": 0.82, "ref_unpack_s": 17.55, "fast_unpack_s": 1.59, "ref_encode_s": 7.69, "fast_encode_s": 3.76, "pack_equal": true, "unpack_equal": true, "encode_equal": true, "source": "exp_opt90/results/fastpack90.jsonl (bench_fastpack.py, L0 down payload)"}

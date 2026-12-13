@@ -1,0 +1,6 @@
+{"run": "B0", "codebook": "C_old", "lut_mb": 1.0, "bpw": 2.0, "beta": 0.9863, "raw": {"sqnr": 10.353, "rms_pct": 30.364}, "sqnr": 10.362, "rms_pct": 30.333}
+{"run": "B1a_centered", "codebook": "E8_exact_centered", "lut_mb": 1.0, "bpw": 2.0, "delta": 0.9793144246423854, "beta": 1.0028, "sqnr": 10.388, "rms_pct": 30.242}
+{"run": "B1a_shift025", "codebook": "E8_exact_shift025", "lut_mb": 1.0, "bpw": 2.0, "delta": 0.9793144246423854, "beta": 1.0021, "sqnr": 10.388, "rms_pct": 30.242}
+{"run": "B1b", "codebook": "E8_Lloyd_1MB", "lut_mb": 1.0, "bpw": 2.0, "scale": 0.8, "beta": 1.2754, "active_frac": 0.8843, "sqnr": 10.378, "rms_pct": 30.275}
+{"run": "B2_SF16", "codebook": "SF_VQ16", "lut_mb": 2.0, "bpw": 2.0, "beta": 1.0, "active_frac": 1.0, "sqnr": 10.473, "rms_pct": 29.945}
+{"run": "B2_SF12", "codebook": "SF_VQ12", "lut_mb": 0.094, "bpw": 2.0, "beta": 1.0013, "active_frac": 1.0, "trimmed": true, "sqnr": 10.313, "rms_pct": 30.502}

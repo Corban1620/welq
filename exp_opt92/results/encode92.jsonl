@@ -1,0 +1,2 @@
+{"key": "model.layers.1.mlp.gate_proj", "codes": 6291456, "cpu_encode_s": 3.78, "gpu_encode_s": 0.91, "gpu_encode_s_warm": 0.6, "ks_equal": true, "ranks_equal": true, "packed_equal": true, "bit_error": 0.0}
+{"key": "model.layers.1.mlp.down_proj", "codes": 6291456, "cpu_encode_s": 3.79, "gpu_encode_s": 0.61, "gpu_encode_s_warm": 0.62, "ks_equal": true, "ranks_equal": true, "packed_equal": true, "bit_error": 0.0}

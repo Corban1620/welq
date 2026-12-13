@@ -1,0 +1,26 @@
+{
+  "model.layers.1.mlp.gate_proj": {
+    "prof_ms": {
+      "qe8_shrink": 181.33642029762268,
+      "gemm_mask": 1952.603257060051
+    },
+    "bcd_sec": 3.34,
+    "evl": {
+      "sqnr": 42.292,
+      "rms": 0.3005,
+      "maxd": 0.0704
+    }
+  },
+  "model.layers.1.mlp.down_proj": {
+    "prof_ms": {
+      "qe8_shrink": 145.06429159641266,
+      "gemm_mask": 1680.9672882556915
+    },
+    "bcd_sec": 3.42,
+    "evl": {
+      "sqnr": 20.106,
+      "rms": 0.3371,
+      "maxd": 0.1761
+    }
+  }
+}

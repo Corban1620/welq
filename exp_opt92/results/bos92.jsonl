@@ -1,0 +1,5 @@
+{"stream": "cal256_C4train", "ntok": 262144, "bos_count": 0, "bos_freq": 0.0}
+{"stream": "eval_C4", "ntok": 20480, "bos_count": 0, "bos_freq": 0.0}
+{"stream": "eval_WT2", "ntok": 20480, "bos_count": 0, "bos_freq": 0.0}
+{"stream": "eval_OOD3_lambada", "ntok": 20480, "bos_count": 0, "bos_freq": 0.0}
+{"stream": "cal256_WT2train", "ntok": 262144, "bos_count": 0, "bos_freq": 0.0}

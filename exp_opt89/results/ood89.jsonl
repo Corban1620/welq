@@ -1,0 +1,3 @@
+{"model": "teacher_bf16", "ood_ppl": 15.3999072450237, "ood_kld": 0.0, "teacher_ppl": 15.3999072450237, "n_tokens": 20460, "dataset": "allenai/c4 en validation (streaming, first docs until >=20480 tokens (streaming order))", "windows": "20x1024 disjoint first tokens", "corpus_tokens": 21421}
+{"model": "welq_v89", "ood_ppl": 18.099392800266447, "ood_kld": 0.2518259467966745, "n_tokens": 20460}
+{"model": "stock_exl3", "ood_ppl": 18.03439774616275, "ood_kld": 0.22538025707793027, "n_tokens": 20460}

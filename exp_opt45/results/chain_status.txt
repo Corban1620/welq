@@ -1,0 +1,13 @@
+[exp45 look1] sweep start Thu 10 Dec 2026 01:14:47 AEST
+[exp45 look1] sweep exit=0 Thu 10 Dec 2026 01:35:38 AEST
+[exp45 look1] eval exit=0 Thu 10 Dec 2026 01:36:07 AEST
+[exp46 beam] sweep start Thu 10 Dec 2026 01:36:07 AEST
+[exp46 beam] sweep exit=0 Thu 10 Dec 2026 01:57:29 AEST
+[exp46 beam] eval exit=0 Thu 10 Dec 2026 01:57:57 AEST
+[exp47 tikh] sweep start Thu 10 Dec 2026 01:57:57 AEST
+[exp47 tikh] sweep exit=0 Thu 10 Dec 2026 02:16:33 AEST
+[exp47 tikh] eval exit=0 Thu 10 Dec 2026 02:17:08 AEST
+[exp48 stoch] sweep start Thu 10 Dec 2026 02:17:08 AEST
+[exp48 stoch] sweep exit=0 Thu 10 Dec 2026 02:37:45 AEST
+[exp48 stoch] eval exit=0 Thu 10 Dec 2026 02:38:18 AEST
+ALL DONE Thu 10 Dec 2026 02:38:18 AEST

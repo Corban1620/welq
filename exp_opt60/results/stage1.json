@@ -1,0 +1,252 @@
+{
+  "model.layers.1.self_attn.q_proj": {
+    "control": {
+      "sqnr": 20.016,
+      "rms": 0.3207,
+      "maxd": 0.1179,
+      "diag_pct": 144.6,
+      "off_pct": -44.6,
+      "fallback": false,
+      "eval": {
+        "sqnr": 19.852,
+        "rms": 0.3207,
+        "maxd": 0.1179,
+        "diag_pct": 137.7,
+        "off_pct": -37.7
+      }
+    },
+    "K32": {
+      "sqnr": 20.807,
+      "rms": 0.3572,
+      "maxd": 0.0841,
+      "diag_pct": 121.1,
+      "off_pct": -21.1,
+      "fallback": true,
+      "eval": {
+        "sqnr": 20.631,
+        "rms": 0.3572,
+        "maxd": 0.0841,
+        "diag_pct": 112.8,
+        "off_pct": -12.8
+      }
+    },
+    "K128": {
+      "sqnr": 20.807,
+      "rms": 0.3572,
+      "maxd": 0.0841,
+      "diag_pct": 121.1,
+      "off_pct": -21.1,
+      "fallback": true,
+      "eval": {
+        "sqnr": 20.631,
+        "rms": 0.3572,
+        "maxd": 0.0841,
+        "diag_pct": 112.8,
+        "off_pct": -12.8
+      }
+    }
+  },
+  "model.layers.1.self_attn.k_proj": {
+    "control": {
+      "sqnr": 20.261,
+      "rms": 0.3286,
+      "maxd": 0.1164,
+      "diag_pct": 167.9,
+      "off_pct": -67.9,
+      "fallback": false,
+      "eval": {
+        "sqnr": 20.075,
+        "rms": 0.3286,
+        "maxd": 0.1164,
+        "diag_pct": 159.1,
+        "off_pct": -59.1
+      }
+    },
+    "K32": {
+      "sqnr": 21.009,
+      "rms": 0.3643,
+      "maxd": 0.0744,
+      "diag_pct": 127.6,
+      "off_pct": -27.6,
+      "fallback": true,
+      "eval": {
+        "sqnr": 20.794,
+        "rms": 0.3643,
+        "maxd": 0.0744,
+        "diag_pct": 116.7,
+        "off_pct": -16.7
+      }
+    },
+    "K128": {
+      "sqnr": 21.009,
+      "rms": 0.3643,
+      "maxd": 0.0744,
+      "diag_pct": 127.6,
+      "off_pct": -27.6,
+      "fallback": true,
+      "eval": {
+        "sqnr": 20.794,
+        "rms": 0.3643,
+        "maxd": 0.0744,
+        "diag_pct": 116.7,
+        "off_pct": -16.7
+      }
+    }
+  },
+  "model.layers.1.mlp.gate_proj": {
+    "control": {
+      "sqnr": 41.072,
+      "rms": 0.2692,
+      "maxd": 0.1542,
+      "diag_pct": 4647.4,
+      "off_pct": -4547.4,
+      "fallback": false
+    },
+    "K32": {
+      "sqnr": 40.576,
+      "rms": 0.3411,
+      "maxd": 0.1188,
+      "diag_pct": 884.2,
+      "off_pct": -784.2,
+      "fallback": false
+    },
+    "K128": {
+      "sqnr": 40.576,
+      "rms": 0.3411,
+      "maxd": 0.1188,
+      "diag_pct": 884.2,
+      "off_pct": -784.2,
+      "fallback": false
+    }
+  },
+  "model.layers.1.mlp.down_proj": {
+    "control": {
+      "sqnr": 12.167,
+      "rms": 0.3401,
+      "maxd": 0.6055,
+      "diag_pct": 109.3,
+      "off_pct": -9.3,
+      "fallback": true
+    },
+    "K32": {
+      "sqnr": 16.094,
+      "rms": 0.4012,
+      "maxd": 0.6558,
+      "diag_pct": 117.6,
+      "off_pct": -17.6,
+      "fallback": true
+    },
+    "K128": {
+      "sqnr": 16.094,
+      "rms": 0.4012,
+      "maxd": 0.6558,
+      "diag_pct": 117.6,
+      "off_pct": -17.6,
+      "fallback": true
+    }
+  },
+  "model.layers.2.mlp.gate_proj": {
+    "control": {
+      "sqnr": 42.152,
+      "rms": 0.3068,
+      "maxd": 0.2779,
+      "diag_pct": 5877.9,
+      "off_pct": -5777.9,
+      "fallback": false
+    },
+    "K32": {
+      "sqnr": 38.184,
+      "rms": 0.3095,
+      "maxd": 0.2043,
+      "diag_pct": 2422.1,
+      "off_pct": -2322.1,
+      "fallback": true
+    },
+    "K128": {
+      "sqnr": 38.184,
+      "rms": 0.3095,
+      "maxd": 0.2043,
+      "diag_pct": 2422.1,
+      "off_pct": -2322.1,
+      "fallback": true
+    }
+  },
+  "model.layers.2.mlp.down_proj": {
+    "control": {
+      "sqnr": 12.19,
+      "rms": 0.3298,
+      "maxd": 0.5596,
+      "diag_pct": 109.4,
+      "off_pct": -9.4,
+      "fallback": true
+    },
+    "K32": {
+      "sqnr": 15.274,
+      "rms": 0.3749,
+      "maxd": 0.3538,
+      "diag_pct": 117.1,
+      "off_pct": -17.1,
+      "fallback": true
+    },
+    "K128": {
+      "sqnr": 15.274,
+      "rms": 0.3749,
+      "maxd": 0.3538,
+      "diag_pct": 117.1,
+      "off_pct": -17.1,
+      "fallback": true
+    }
+  },
+  "model.layers.3.mlp.gate_proj": {
+    "control": {
+      "sqnr": 39.116,
+      "rms": 0.2791,
+      "maxd": 0.1361,
+      "diag_pct": 4807.4,
+      "off_pct": -4707.4,
+      "fallback": false
+    },
+    "K32": {
+      "sqnr": 33.738,
+      "rms": 0.3262,
+      "maxd": 0.2205,
+      "diag_pct": 1908.2,
+      "off_pct": -1808.2,
+      "fallback": true
+    },
+    "K128": {
+      "sqnr": 33.738,
+      "rms": 0.3262,
+      "maxd": 0.2205,
+      "diag_pct": 1908.2,
+      "off_pct": -1808.2,
+      "fallback": true
+    }
+  },
+  "model.layers.3.mlp.down_proj": {
+    "control": {
+      "sqnr": 12.429,
+      "rms": 0.3142,
+      "maxd": 0.1655,
+      "diag_pct": 116.2,
+      "off_pct": -16.2,
+      "fallback": true
+    },
+    "K32": {
+      "sqnr": 15.106,
+      "rms": 0.3732,
+      "maxd": 0.1857,
+      "diag_pct": 126.0,
+      "off_pct": -26.0,
+      "fallback": true
+    },
+    "K128": {
+      "sqnr": 15.106,
+      "rms": 0.3732,
+      "maxd": 0.1857,
+      "diag_pct": 126.0,
+      "off_pct": -26.0,
+      "fallback": true
+    }
+  }
+}

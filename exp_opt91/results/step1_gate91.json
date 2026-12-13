@@ -1,0 +1,168 @@
+{
+  "summaries": {
+    "M_C4": {
+      "n": 10,
+      "doms": {
+        "WT2": {
+          "mean": 0.052,
+          "wins": 3,
+          "meanb": -0.098
+        },
+        "C4": {
+          "mean": 0.728,
+          "wins": 6,
+          "meanb": 0.593
+        },
+        "OOD3": {
+          "mean": 0.833,
+          "wins": 7,
+          "meanb": 0.686
+        }
+      },
+      "mean3": 0.537,
+      "mean3b": 0.393,
+      "worstOID3": -0.267,
+      "maxRMS": 0.3346,
+      "maxBCD": 3.81,
+      "biterr0": true
+    },
+    "M_StrictOOD": {
+      "n": 10,
+      "doms": {
+        "WT2": {
+          "mean": 0.142,
+          "wins": 3,
+          "meanb": -0.013
+        },
+        "C4": {
+          "mean": 0.698,
+          "wins": 6,
+          "meanb": 0.555
+        },
+        "OOD3": {
+          "mean": 0.751,
+          "wins": 6,
+          "meanb": 0.609
+        }
+      },
+      "mean3": 0.53,
+      "mean3b": 0.384,
+      "worstOID3": -0.368,
+      "maxRMS": 0.3336,
+      "maxBCD": 3.81,
+      "biterr0": true
+    },
+    "M_Mix": {
+      "n": 10,
+      "doms": {
+        "WT2": {
+          "mean": 0.988,
+          "wins": 8,
+          "meanb": 0.591
+        },
+        "C4": {
+          "mean": 0.601,
+          "wins": 5,
+          "meanb": 0.469
+        },
+        "OOD3": {
+          "mean": 0.669,
+          "wins": 5,
+          "meanb": 0.538
+        }
+      },
+      "mean3": 0.753,
+      "mean3b": 0.533,
+      "worstOID3": -0.385,
+      "maxRMS": 0.3342,
+      "maxBCD": 3.81,
+      "biterr0": true
+    },
+    "M_p65": {
+      "n": 10,
+      "doms": {
+        "WT2": {
+          "mean": 1.008,
+          "wins": 8,
+          "meanb": 0.635
+        },
+        "C4": {
+          "mean": 0.627,
+          "wins": 5,
+          "meanb": 0.517
+        },
+        "OOD3": {
+          "mean": 0.696,
+          "wins": 5,
+          "meanb": 0.587
+        }
+      },
+      "mean3": 0.777,
+      "mean3b": 0.58,
+      "worstOID3": -0.363,
+      "maxRMS": 0.3348,
+      "maxBCD": 3.81,
+      "biterr0": true
+    }
+  },
+  "legs": {
+    "M_C4": {
+      "leg1": true,
+      "leg2": false,
+      "leg3": true,
+      "leg4": false,
+      "wins": [
+        3,
+        6,
+        7
+      ]
+    },
+    "M_StrictOOD": {
+      "leg1": true,
+      "leg2": false,
+      "leg3": true,
+      "leg4": false,
+      "wins": [
+        3,
+        6,
+        6
+      ]
+    },
+    "M_Mix": {
+      "leg1": true,
+      "leg2": false,
+      "leg3": true,
+      "leg4": false,
+      "wins": [
+        8,
+        5,
+        5
+      ]
+    },
+    "M_p65": {
+      "leg1": true,
+      "leg2": false,
+      "leg3": true,
+      "leg4": false,
+      "wins": [
+        8,
+        5,
+        5
+      ]
+    }
+  },
+  "speed": {
+    "capture_s": 519,
+    "down_fast_total_36L": 259,
+    "iter0_s": 449,
+    "bcd_s": 461,
+    "encode_s": 519,
+    "pack_s": 113,
+    "projected_total_s": 2061
+  },
+  "leg4": false,
+  "passing": [],
+  "prefer_strict_policy": false,
+  "winner_best_effort": "M_p65",
+  "STAGE2_TRIGGERED": false
+}

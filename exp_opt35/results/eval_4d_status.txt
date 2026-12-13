@@ -1,0 +1,2 @@
+[ppl] start Wed 09 Dec 2026 19:53:10 AEST
+../exp_opt35/work/run_eval_4d.sh: line 10: 597343 Segmentation fault         (core dumped) $PY -u ../exp_opt35/scripts/eval_ppl4096.py --model ../exp_opt35/work/model_adaptive --out ../exp_opt35/results/ppl4096_adaptive_4d.json --length 4096 --rows 5 --gen-tokens 100 > ../exp_opt35/results/ppl4096_adaptive_4d.log 2>&1

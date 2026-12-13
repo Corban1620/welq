@@ -1,0 +1,44 @@
+{
+  "quantize_L1down_fresh_s": 43.1,
+  "quantize_L1down_memo_s": 0.21,
+  "stats": {
+    "damp_star": 0.38,
+    "iter0_s": 4.7,
+    "iter0_rms": 0.3272,
+    "overflow": 0.636,
+    "bcd_sec": 3.14,
+    "pack_s": 3.4395384788513184,
+    "encode_s": 0.6360392570495605,
+    "bit_error": 0.0,
+    "parity": 0.001934826374053955,
+    "refit_accept": false,
+    "rlim_used": 0.335,
+    "cache_hit": false,
+    "trig": {
+      "revert": 1,
+      "fallback": 1
+    },
+    "rms": 0.3326,
+    "maxd": 0.082
+  },
+  "cache_hit_stats": {
+    "damp_star": 0.38,
+    "iter0_s": 4.7,
+    "iter0_rms": 0.3272,
+    "overflow": 0.636,
+    "bcd_sec": 3.14,
+    "pack_s": 3.4395384788513184,
+    "encode_s": 0.6360392570495605,
+    "bit_error": 0.0,
+    "parity": 0.001934826374053955,
+    "refit_accept": false,
+    "rlim_used": 0.335,
+    "cache_hit": true,
+    "trig": {
+      "revert": 1,
+      "fallback": 1
+    },
+    "rms": 0.3326,
+    "maxd": 0.082
+  }
+}

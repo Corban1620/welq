@@ -1,0 +1,2 @@
+{"run": "Sphere4K17", "delta": 0.9906, "beta": 0.9944, "overflow_frac": 0.0, "lut_bytes": 1400, "nibble_bytes": 700, "bit_error": 0.0, "sec": 56.0, "bpw": 2.0, "sqnr": 10.773, "rms_pct": 28.931}
+{"run": "Sphere8K32", "delta": 0.9906, "beta": 0.9951, "lut_bytes": 1400, "nibble_bytes": 700, "bit_error": 0.0, "sec": 9.2, "bpw": 2.0, "sqnr": 10.948, "rms_pct": 28.353}

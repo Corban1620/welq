@@ -1,0 +1,41 @@
+[
+  {
+    "key": "model.layers.21.self_attn.v_proj",
+    "Xquant": {
+      "welq_err": 0.1642,
+      "exl3_err": 0.1516,
+      "ratio": 1.083
+    },
+    "Xfp16": {
+      "welq_err": 0.1601,
+      "exl3_err": 0.1503,
+      "ratio": 1.065
+    }
+  },
+  {
+    "key": "model.layers.22.self_attn.v_proj",
+    "Xquant": {
+      "welq_err": 0.1951,
+      "exl3_err": 0.1806,
+      "ratio": 1.08
+    },
+    "Xfp16": {
+      "welq_err": 0.1914,
+      "exl3_err": 0.1802,
+      "ratio": 1.062
+    }
+  },
+  {
+    "key": "model.layers.19.self_attn.v_proj",
+    "Xquant": {
+      "welq_err": 0.1725,
+      "exl3_err": 0.1601,
+      "ratio": 1.078
+    },
+    "Xfp16": {
+      "welq_err": 0.1667,
+      "exl3_err": 0.1571,
+      "ratio": 1.061
+    }
+  }
+]

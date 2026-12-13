@@ -1,0 +1,3 @@
+{"run": "B3a_Sphere4", "codebook": "E8_Sphere4", "lut_mb": 8.0, "bpw": 2.0, "Smax": 32, "delta": 0.8352, "beta": 1.0793, "codeword_bits": 62.83, "sqnr": 11.168, "rms_pct": 27.643}
+{"run": "B3a_Sphere8", "codebook": "E8_Sphere8", "lut_mb": 8.0, "bpw": 2.0, "Smax": 64, "delta": 0.8352, "beta": 1.0632, "codeword_bits": 127.84, "sqnr": 11.497, "rms_pct": 26.618}
+{"run": "B3b_Pool4", "codebook": "E8_Pool4", "lut_mb": 8.0, "bpw": 2.0, "delta": 1.0825, "beta": 0.9733, "encode_sec": 11.4, "n_modes": 64, "sqnr": 9.912, "rms_pct": 31.945}

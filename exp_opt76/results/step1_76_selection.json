@@ -1,0 +1,50 @@
+{
+  "A_best": [
+    0.5,
+    "S1"
+  ],
+  "A_rms_ok": true,
+  "B_best": [
+    "M1",
+    "off"
+  ],
+  "B_rms_ok": true,
+  "final": {
+    "damp": 0.5,
+    "gammas": [
+      0.6,
+      0.3,
+      0.15,
+      0.08,
+      0.08
+    ],
+    "schedule": "S1",
+    "blk": 128,
+    "sinkhorn": true,
+    "dc_mode": "off",
+    "mode": "M1",
+    "dc": "off",
+    "P": 5,
+    "nprobes": [
+      4,
+      3,
+      2,
+      2
+    ],
+    "C_pick": "C_P5",
+    "C_stats": {
+      "C_base": [
+        true,
+        23.434
+      ],
+      "C_P5": [
+        true,
+        23.48
+      ],
+      "C_probe423": [
+        true,
+        23.428
+      ]
+    }
+  }
+}

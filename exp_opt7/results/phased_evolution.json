@@ -1,0 +1,1009 @@
+{
+  "carry_ok": true,
+  "best_proxy": 10.132570077049689,
+  "best_cfg": {
+    "W": 8,
+    "rules": [
+      1,
+      30,
+      1,
+      1,
+      1,
+      90,
+      90,
+      1
+    ],
+    "rounds": 8,
+    "memory": 1024,
+    "fb": 1.36,
+    "init": "ones",
+    "hybrid": true,
+    "scale": 1.0,
+    "seed": 36,
+    "P": [
+      -0.008360624313354492,
+      0.19200217723846436,
+      0.3517775535583496,
+      0.10319918394088745,
+      -0.3424510955810547,
+      -0.4968675971031189,
+      0.4478343725204468,
+      0.0017129778861999512,
+      -1.5104000568389893,
+      -0.4537999927997589,
+      0.4537999927997589,
+      1.5104000568389893
+    ],
+    "T": null
+  },
+  "verification": {
+    "46": {
+      "h_sqnr_db": 27.57483769341607,
+      "kl_proxy": 0.0017534439352288338,
+      "h_proxy": 0.0017478985844886095
+    },
+    "47": {
+      "h_sqnr_db": 32.031682502684255,
+      "kl_proxy": 0.0006339529047155062,
+      "h_proxy": 0.0006263711548613455
+    },
+    "48": {
+      "h_sqnr_db": 27.57483769341607,
+      "kl_proxy": 0.0017534439352288338,
+      "h_proxy": 0.0017478985844886095
+    },
+    "49": {
+      "h_sqnr_db": 32.031682502684255,
+      "kl_proxy": 0.0006339529047155062,
+      "h_proxy": 0.0006263711548613455
+    }
+  },
+  "elapsed_s": 4287.1,
+  "log": [
+    {
+      "gen": 1,
+      "phase": "MEMORY",
+      "sqnr": 9.6875,
+      "best": 9.6875,
+      "rules": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "fb": 1.0,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 65536,
+      "hypothesis": "phase MEMORY: new best"
+    },
+    {
+      "gen": 2,
+      "phase": "MEMORY",
+      "sqnr": 9.6875,
+      "best": 9.6875,
+      "rules": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "fb": 1.0,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 4096,
+      "hypothesis": "phase MEMORY: new best"
+    },
+    {
+      "gen": 3,
+      "phase": "MEMORY",
+      "sqnr": 9.6869,
+      "best": 9.6875,
+      "rules": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "fb": 1.0,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 256,
+      "hypothesis": "phase MEMORY: below best; mutate within phase"
+    },
+    {
+      "gen": 4,
+      "phase": "MEMORY",
+      "sqnr": 9.6883,
+      "best": 9.6883,
+      "rules": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "fb": 1.0,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 1024,
+      "hypothesis": "phase MEMORY: new best"
+    },
+    {
+      "gen": 5,
+      "phase": "MEMORY",
+      "sqnr": 9.6883,
+      "best": 9.6883,
+      "rules": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "fb": 1.0,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 1024,
+      "hypothesis": "phase MEMORY: new best"
+    },
+    {
+      "gen": 6,
+      "phase": "MEMORY",
+      "sqnr": 9.6883,
+      "best": 9.6883,
+      "rules": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "fb": 1.0,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 1024,
+      "hypothesis": "phase MEMORY: new best"
+    },
+    {
+      "gen": 7,
+      "phase": "MEMORY",
+      "sqnr": 9.6875,
+      "best": 9.6883,
+      "rules": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "fb": 1.0,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 65536,
+      "hypothesis": "phase MEMORY: below best; mutate within phase"
+    },
+    {
+      "gen": 8,
+      "phase": "MEMORY",
+      "sqnr": 9.6875,
+      "best": 9.6883,
+      "rules": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "fb": 1.0,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 65536,
+      "hypothesis": "phase MEMORY: below best; mutate within phase"
+    },
+    {
+      "gen": 9,
+      "phase": "MEMORY",
+      "sqnr": 9.6869,
+      "best": 9.6883,
+      "rules": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "fb": 1.0,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 256,
+      "hypothesis": "phase MEMORY: below best; mutate within phase"
+    },
+    {
+      "gen": 10,
+      "phase": "MEMORY",
+      "sqnr": 9.6883,
+      "best": 9.6883,
+      "rules": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "fb": 1.0,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 1024,
+      "hypothesis": "phase MEMORY: new best"
+    },
+    {
+      "gen": 11,
+      "phase": "RULES",
+      "sqnr": 9.6869,
+      "best": 9.6883,
+      "rules": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "fb": 1.0,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 256,
+      "hypothesis": "phase RULES: below best; mutate within phase"
+    },
+    {
+      "gen": 12,
+      "phase": "RULES",
+      "sqnr": 9.894,
+      "best": 9.894,
+      "rules": [
+        1,
+        30,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "fb": 1.0,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 1024,
+      "hypothesis": "phase RULES: new best"
+    },
+    {
+      "gen": 13,
+      "phase": "RULES",
+      "sqnr": 9.6583,
+      "best": 9.894,
+      "rules": [
+        1,
+        30,
+        1,
+        1,
+        1,
+        1,
+        150,
+        1
+      ],
+      "fb": 1.0,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 1024,
+      "hypothesis": "phase RULES: below best; mutate within phase"
+    },
+    {
+      "gen": 14,
+      "phase": "RULES",
+      "sqnr": 9.9721,
+      "best": 9.9721,
+      "rules": [
+        1,
+        30,
+        1,
+        1,
+        1,
+        1,
+        90,
+        1
+      ],
+      "fb": 1.0,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 1024,
+      "hypothesis": "phase RULES: new best"
+    },
+    {
+      "gen": 15,
+      "phase": "RULES",
+      "sqnr": 9.6212,
+      "best": 9.9721,
+      "rules": [
+        1,
+        30,
+        1,
+        1,
+        1,
+        105,
+        90,
+        1
+      ],
+      "fb": 1.0,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 1024,
+      "hypothesis": "phase RULES: below best; mutate within phase"
+    },
+    {
+      "gen": 16,
+      "phase": "RULES",
+      "sqnr": 9.9243,
+      "best": 9.9721,
+      "rules": [
+        1,
+        30,
+        1,
+        30,
+        1,
+        1,
+        90,
+        1
+      ],
+      "fb": 1.0,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 1024,
+      "hypothesis": "phase RULES: below best; mutate within phase"
+    },
+    {
+      "gen": 17,
+      "phase": "RULES",
+      "sqnr": 9.4537,
+      "best": 9.9721,
+      "rules": [
+        150,
+        30,
+        1,
+        1,
+        1,
+        1,
+        90,
+        1
+      ],
+      "fb": 1.0,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 1024,
+      "hypothesis": "phase RULES: below best; mutate within phase"
+    },
+    {
+      "gen": 18,
+      "phase": "RULES",
+      "sqnr": 9.8027,
+      "best": 9.9721,
+      "rules": [
+        90,
+        30,
+        1,
+        1,
+        1,
+        1,
+        90,
+        1
+      ],
+      "fb": 1.0,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 1024,
+      "hypothesis": "phase RULES: below best; mutate within phase"
+    },
+    {
+      "gen": 19,
+      "phase": "RULES",
+      "sqnr": 9.8842,
+      "best": 9.9721,
+      "rules": [
+        1,
+        30,
+        1,
+        1,
+        1,
+        1,
+        90,
+        105
+      ],
+      "fb": 1.0,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 1024,
+      "hypothesis": "phase RULES: below best; mutate within phase"
+    },
+    {
+      "gen": 20,
+      "phase": "RULES",
+      "sqnr": 9.8081,
+      "best": 9.9721,
+      "rules": [
+        105,
+        30,
+        1,
+        1,
+        1,
+        1,
+        90,
+        1
+      ],
+      "fb": 1.0,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 1024,
+      "hypothesis": "phase RULES: below best; mutate within phase"
+    },
+    {
+      "gen": 21,
+      "phase": "FEEDBACK",
+      "sqnr": 9.9827,
+      "best": 9.9827,
+      "rules": [
+        1,
+        30,
+        1,
+        1,
+        1,
+        90,
+        90,
+        1
+      ],
+      "fb": 1.0,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 1024,
+      "hypothesis": "phase FEEDBACK: new best"
+    },
+    {
+      "gen": 22,
+      "phase": "FEEDBACK",
+      "sqnr": 9.9739,
+      "best": 9.9827,
+      "rules": [
+        1,
+        30,
+        1,
+        1,
+        1,
+        90,
+        90,
+        1
+      ],
+      "fb": 0.976,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 1024,
+      "hypothesis": "phase FEEDBACK: below best; mutate within phase"
+    },
+    {
+      "gen": 23,
+      "phase": "FEEDBACK",
+      "sqnr": 9.9739,
+      "best": 9.9827,
+      "rules": [
+        1,
+        30,
+        1,
+        1,
+        1,
+        90,
+        90,
+        1
+      ],
+      "fb": 0.976,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 1024,
+      "hypothesis": "phase FEEDBACK: below best; mutate within phase"
+    },
+    {
+      "gen": 24,
+      "phase": "FEEDBACK",
+      "sqnr": 9.9296,
+      "best": 9.9827,
+      "rules": [
+        1,
+        30,
+        1,
+        1,
+        1,
+        90,
+        90,
+        1
+      ],
+      "fb": 0.84,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 1024,
+      "hypothesis": "phase FEEDBACK: below best; mutate within phase"
+    },
+    {
+      "gen": 25,
+      "phase": "FEEDBACK",
+      "sqnr": 9.9139,
+      "best": 9.9827,
+      "rules": [
+        1,
+        30,
+        1,
+        1,
+        1,
+        90,
+        90,
+        1
+      ],
+      "fb": 0.808,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 1024,
+      "hypothesis": "phase FEEDBACK: below best; mutate within phase"
+    },
+    {
+      "gen": 26,
+      "phase": "FEEDBACK",
+      "sqnr": 10.0113,
+      "best": 10.0113,
+      "rules": [
+        1,
+        30,
+        1,
+        1,
+        1,
+        90,
+        90,
+        1
+      ],
+      "fb": 1.131,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 1024,
+      "hypothesis": "phase FEEDBACK: new best"
+    },
+    {
+      "gen": 27,
+      "phase": "FEEDBACK",
+      "sqnr": 10.0165,
+      "best": 10.0165,
+      "rules": [
+        1,
+        30,
+        1,
+        1,
+        1,
+        90,
+        90,
+        1
+      ],
+      "fb": 1.159,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 1024,
+      "hypothesis": "phase FEEDBACK: new best"
+    },
+    {
+      "gen": 28,
+      "phase": "FEEDBACK",
+      "sqnr": 10.0342,
+      "best": 10.0342,
+      "rules": [
+        1,
+        30,
+        1,
+        1,
+        1,
+        90,
+        90,
+        1
+      ],
+      "fb": 1.212,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 1024,
+      "hypothesis": "phase FEEDBACK: new best"
+    },
+    {
+      "gen": 29,
+      "phase": "FEEDBACK",
+      "sqnr": 10.0443,
+      "best": 10.0443,
+      "rules": [
+        1,
+        30,
+        1,
+        1,
+        1,
+        90,
+        90,
+        1
+      ],
+      "fb": 1.24,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 1024,
+      "hypothesis": "phase FEEDBACK: new best"
+    },
+    {
+      "gen": 30,
+      "phase": "FEEDBACK",
+      "sqnr": 10.0476,
+      "best": 10.0476,
+      "rules": [
+        1,
+        30,
+        1,
+        1,
+        1,
+        90,
+        90,
+        1
+      ],
+      "fb": 1.247,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 1024,
+      "hypothesis": "phase FEEDBACK: new best"
+    },
+    {
+      "gen": 31,
+      "phase": "INIT_HYBRID",
+      "sqnr": 10.0948,
+      "best": 10.0948,
+      "rules": [
+        1,
+        30,
+        1,
+        1,
+        1,
+        90,
+        90,
+        1
+      ],
+      "fb": 1.36,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 1024,
+      "hypothesis": "phase INIT_HYBRID: new best"
+    },
+    {
+      "gen": 32,
+      "phase": "INIT_HYBRID",
+      "sqnr": 10.0948,
+      "best": 10.0948,
+      "rules": [
+        1,
+        30,
+        1,
+        1,
+        1,
+        90,
+        90,
+        1
+      ],
+      "fb": 1.36,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 1024,
+      "hypothesis": "phase INIT_HYBRID: new best"
+    },
+    {
+      "gen": 33,
+      "phase": "INIT_HYBRID",
+      "sqnr": 10.0951,
+      "best": 10.0951,
+      "rules": [
+        1,
+        30,
+        1,
+        1,
+        1,
+        90,
+        90,
+        1
+      ],
+      "fb": 1.36,
+      "init": "random",
+      "hybrid": false,
+      "memory": 1024,
+      "hypothesis": "phase INIT_HYBRID: new best"
+    },
+    {
+      "gen": 34,
+      "phase": "INIT_HYBRID",
+      "sqnr": 10.0834,
+      "best": 10.0951,
+      "rules": [
+        1,
+        30,
+        1,
+        1,
+        1,
+        90,
+        90,
+        1
+      ],
+      "fb": 1.36,
+      "init": "random",
+      "hybrid": true,
+      "memory": 1024,
+      "hypothesis": "phase INIT_HYBRID: below best; mutate within phase"
+    },
+    {
+      "gen": 35,
+      "phase": "INIT_HYBRID",
+      "sqnr": 10.0948,
+      "best": 10.0951,
+      "rules": [
+        1,
+        30,
+        1,
+        1,
+        1,
+        90,
+        90,
+        1
+      ],
+      "fb": 1.36,
+      "init": "zero",
+      "hybrid": false,
+      "memory": 1024,
+      "hypothesis": "phase INIT_HYBRID: below best; mutate within phase"
+    },
+    {
+      "gen": 36,
+      "phase": "INIT_HYBRID",
+      "sqnr": 10.1321,
+      "best": 10.1321,
+      "rules": [
+        1,
+        30,
+        1,
+        1,
+        1,
+        90,
+        90,
+        1
+      ],
+      "fb": 1.36,
+      "init": "random",
+      "hybrid": true,
+      "memory": 1024,
+      "hypothesis": "phase INIT_HYBRID: new best"
+    },
+    {
+      "gen": 37,
+      "phase": "INIT_HYBRID",
+      "sqnr": 10.1326,
+      "best": 10.1326,
+      "rules": [
+        1,
+        30,
+        1,
+        1,
+        1,
+        90,
+        90,
+        1
+      ],
+      "fb": 1.36,
+      "init": "ones",
+      "hybrid": true,
+      "memory": 1024,
+      "hypothesis": "phase INIT_HYBRID: new best"
+    },
+    {
+      "gen": 38,
+      "phase": "INIT_HYBRID",
+      "sqnr": 10.0948,
+      "best": 10.1326,
+      "rules": [
+        1,
+        30,
+        1,
+        1,
+        1,
+        90,
+        90,
+        1
+      ],
+      "fb": 1.36,
+      "init": "zero",
+      "hybrid": true,
+      "memory": 1024,
+      "hypothesis": "phase INIT_HYBRID: below best; mutate within phase"
+    },
+    {
+      "gen": 39,
+      "phase": "INIT_HYBRID",
+      "sqnr": 10.1326,
+      "best": 10.1326,
+      "rules": [
+        1,
+        30,
+        1,
+        1,
+        1,
+        90,
+        90,
+        1
+      ],
+      "fb": 1.36,
+      "init": "ones",
+      "hybrid": true,
+      "memory": 1024,
+      "hypothesis": "phase INIT_HYBRID: new best"
+    },
+    {
+      "gen": 40,
+      "phase": "INIT_HYBRID",
+      "sqnr": 10.1326,
+      "best": 10.1326,
+      "rules": [
+        1,
+        30,
+        1,
+        1,
+        1,
+        90,
+        90,
+        1
+      ],
+      "fb": 1.36,
+      "init": "ones",
+      "hybrid": false,
+      "memory": 1024,
+      "hypothesis": "phase INIT_HYBRID: new best"
+    },
+    {
+      "gen": 41,
+      "phase": "INIT_HYBRID",
+      "sqnr": 10.0944,
+      "best": 10.1326,
+      "rules": [
+        1,
+        30,
+        1,
+        1,
+        1,
+        90,
+        90,
+        1
+      ],
+      "fb": 1.36,
+      "init": "random",
+      "hybrid": true,
+      "memory": 1024,
+      "hypothesis": "phase INIT_HYBRID: below best; mutate within phase"
+    },
+    {
+      "gen": 42,
+      "phase": "INIT_HYBRID",
+      "sqnr": 10.1326,
+      "best": 10.1326,
+      "rules": [
+        1,
+        30,
+        1,
+        1,
+        1,
+        90,
+        90,
+        1
+      ],
+      "fb": 1.36,
+      "init": "ones",
+      "hybrid": true,
+      "memory": 1024,
+      "hypothesis": "phase INIT_HYBRID: new best"
+    },
+    {
+      "gen": 43,
+      "phase": "INIT_HYBRID",
+      "sqnr": 10.1019,
+      "best": 10.1326,
+      "rules": [
+        1,
+        30,
+        1,
+        1,
+        1,
+        90,
+        90,
+        1
+      ],
+      "fb": 1.36,
+      "init": "random",
+      "hybrid": true,
+      "memory": 1024,
+      "hypothesis": "phase INIT_HYBRID: below best; mutate within phase"
+    },
+    {
+      "gen": 44,
+      "phase": "INIT_HYBRID",
+      "sqnr": 10.1326,
+      "best": 10.1326,
+      "rules": [
+        1,
+        30,
+        1,
+        1,
+        1,
+        90,
+        90,
+        1
+      ],
+      "fb": 1.36,
+      "init": "ones",
+      "hybrid": false,
+      "memory": 1024,
+      "hypothesis": "phase INIT_HYBRID: new best"
+    },
+    {
+      "gen": 45,
+      "phase": "INIT_HYBRID",
+      "sqnr": 10.0808,
+      "best": 10.1326,
+      "rules": [
+        1,
+        30,
+        1,
+        1,
+        1,
+        90,
+        90,
+        1
+      ],
+      "fb": 1.36,
+      "init": "random",
+      "hybrid": true,
+      "memory": 1024,
+      "hypothesis": "phase INIT_HYBRID: below best; mutate within phase"
+    }
+  ]
+}

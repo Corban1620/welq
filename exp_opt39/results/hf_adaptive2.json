@@ -1,0 +1,159 @@
+{
+  "model": "../exp_opt39/work/model_adaptive2",
+  "rows": 20,
+  "n_tokens": 20460,
+  "wt2_kld_nats": 1.1628144533636517,
+  "wt2_teacher_ppl": 10.213168750064519,
+  "wt2_student_ppl": 22.81026853935681,
+  "per_window": [
+    {
+      "window": 0,
+      "tokens": 1023,
+      "kld_sum": 2018.083740234375,
+      "nll_t_sum": 2006.646240234375,
+      "nll_s_sum": 3864.0205078125
+    },
+    {
+      "window": 1,
+      "tokens": 1023,
+      "kld_sum": 1224.3321533203125,
+      "nll_t_sum": 2586.96044921875,
+      "nll_s_sum": 3450.159912109375
+    },
+    {
+      "window": 2,
+      "tokens": 1023,
+      "kld_sum": 1025.810791015625,
+      "nll_t_sum": 2540.00146484375,
+      "nll_s_sum": 3192.96435546875
+    },
+    {
+      "window": 3,
+      "tokens": 1023,
+      "kld_sum": 1131.2584228515625,
+      "nll_t_sum": 2719.88330078125,
+      "nll_s_sum": 3419.975830078125
+    },
+    {
+      "window": 4,
+      "tokens": 1023,
+      "kld_sum": 1138.12939453125,
+      "nll_t_sum": 3031.7470703125,
+      "nll_s_sum": 3818.655517578125
+    },
+    {
+      "window": 5,
+      "tokens": 1023,
+      "kld_sum": 1310.28076171875,
+      "nll_t_sum": 2572.689453125,
+      "nll_s_sum": 3566.245849609375
+    },
+    {
+      "window": 6,
+      "tokens": 1023,
+      "kld_sum": 1443.04638671875,
+      "nll_t_sum": 2738.1171875,
+      "nll_s_sum": 3883.891845703125
+    },
+    {
+      "window": 7,
+      "tokens": 1023,
+      "kld_sum": 1281.3492431640625,
+      "nll_t_sum": 2607.1171875,
+      "nll_s_sum": 3499.400146484375
+    },
+    {
+      "window": 8,
+      "tokens": 1023,
+      "kld_sum": 1063.796875,
+      "nll_t_sum": 2114.3388671875,
+      "nll_s_sum": 2672.88037109375
+    },
+    {
+      "window": 9,
+      "tokens": 1023,
+      "kld_sum": 1403.0234375,
+      "nll_t_sum": 2580.489013671875,
+      "nll_s_sum": 3604.9462890625
+    },
+    {
+      "window": 10,
+      "tokens": 1023,
+      "kld_sum": 976.5761108398438,
+      "nll_t_sum": 2163.94873046875,
+      "nll_s_sum": 2844.068603515625
+    },
+    {
+      "window": 11,
+      "tokens": 1023,
+      "kld_sum": 944.9935913085938,
+      "nll_t_sum": 1624.842529296875,
+      "nll_s_sum": 2186.60595703125
+    },
+    {
+      "window": 12,
+      "tokens": 1023,
+      "kld_sum": 1055.442626953125,
+      "nll_t_sum": 1807.2724609375,
+      "nll_s_sum": 2449.03125
+    },
+    {
+      "window": 13,
+      "tokens": 1023,
+      "kld_sum": 965.829833984375,
+      "nll_t_sum": 1732.388427734375,
+      "nll_s_sum": 2312.132568359375
+    },
+    {
+      "window": 14,
+      "tokens": 1023,
+      "kld_sum": 1152.57861328125,
+      "nll_t_sum": 2242.275390625,
+      "nll_s_sum": 3023.6943359375
+    },
+    {
+      "window": 15,
+      "tokens": 1023,
+      "kld_sum": 1131.55615234375,
+      "nll_t_sum": 2423.43994140625,
+      "nll_s_sum": 3088.341796875
+    },
+    {
+      "window": 16,
+      "tokens": 1023,
+      "kld_sum": 1021.0091552734375,
+      "nll_t_sum": 2298.822265625,
+      "nll_s_sum": 2972.169921875
+    },
+    {
+      "window": 17,
+      "tokens": 1023,
+      "kld_sum": 1273.6612548828125,
+      "nll_t_sum": 2589.189453125,
+      "nll_s_sum": 3520.45751953125
+    },
+    {
+      "window": 18,
+      "tokens": 1023,
+      "kld_sum": 1217.8275146484375,
+      "nll_t_sum": 2793.455078125,
+      "nll_s_sum": 3617.38623046875
+    },
+    {
+      "window": 19,
+      "tokens": 1023,
+      "kld_sum": 1012.59765625,
+      "nll_t_sum": 2368.826171875,
+      "nll_s_sum": 2995.704345703125
+    }
+  ],
+  "protocol": {
+    "dataset": "Salesforce/wikitext",
+    "dataset_config": "wikitext-2-raw-v1",
+    "split": "test",
+    "length": 1024,
+    "rows": 20,
+    "window_mode": "contiguous",
+    "window_offset": null
+  }
+}

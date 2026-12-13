@@ -1,0 +1,15 @@
+{
+  "win_geom": [
+    4096,
+    128
+  ],
+  "bestH": "p075",
+  "mods": [
+    "model.layers.21.self_attn.v_proj",
+    "model.layers.22.self_attn.v_proj",
+    "model.layers.19.self_attn.v_proj",
+    "model.layers.24.self_attn.v_proj",
+    "model.layers.25.self_attn.v_proj",
+    "model.layers.28.self_attn.v_proj"
+  ]
+}

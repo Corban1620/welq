@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+**/work/
+**/models/
+**/.venv/
+*.pt
+*.safetensors
+*.bin
+*.gguf
+*.log
+*.tmp
+.DS_Store

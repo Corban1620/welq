@@ -1,0 +1,1 @@
+{"exl3_calibration": {"rows": 250, "cols": 2048}, "dataset_recorded": false, "note": "quantization_config.json records calibration rows=250 cols=2048 (512k tokens); dataset name NOT recorded in checkpoint"}

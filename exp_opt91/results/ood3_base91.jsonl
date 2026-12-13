@@ -1,0 +1,3 @@
+{"model": "teacher_bf16", "ood3_ppl": 27.45659720531285, "ood3_kld": 0.0, "n_tokens": 20460, "dataset": "EleutherAI/lambada_openai test (streaming concat)", "windows": "20x1024"}
+{"model": "welq_v89", "ood3_ppl": 31.59266163036758, "ood3_kld": 0.2823071260722618, "n_tokens": 20460}
+{"model": "stock_exl3", "ood3_ppl": 31.360661902332726, "ood3_kld": 0.23818493019916911, "n_tokens": 20460}

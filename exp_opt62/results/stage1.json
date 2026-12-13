@@ -1,0 +1,704 @@
+{
+  "model.layers.0.self_attn.q_proj": {
+    "iter0": {
+      "sqnr": 19.431,
+      "rms": 0.311,
+      "maxd": 0.0919,
+      "canc": 0.0907,
+      "eval": {
+        "sqnr": 19.69,
+        "rms": 0.311,
+        "maxd": 0.0919,
+        "canc": 0.0743
+      }
+    },
+    "g0.0": {
+      "sqnr": 39.806,
+      "rms": 0.5048,
+      "maxd": 0.3744,
+      "canc": 0.9961,
+      "sec": 18.8,
+      "eval": {
+        "sqnr": 18.038,
+        "rms": 0.5048,
+        "maxd": 0.3744,
+        "canc": 0.3671
+      },
+      "refit": {
+        "sqnr": 39.824,
+        "rms": 0.5051,
+        "maxd": 0.3744,
+        "canc": 0.9961,
+        "accepted": false
+      }
+    },
+    "g0.05": {
+      "sqnr": 39.233,
+      "rms": 0.4681,
+      "maxd": 0.3508,
+      "canc": 0.995,
+      "sec": 18.3,
+      "eval": {
+        "sqnr": 18.631,
+        "rms": 0.4681,
+        "maxd": 0.3508,
+        "canc": 0.3775
+      },
+      "refit": {
+        "sqnr": 39.267,
+        "rms": 0.4685,
+        "maxd": 0.3509,
+        "canc": 0.995,
+        "accepted": false
+      }
+    },
+    "g0.2": {
+      "sqnr": 37.556,
+      "rms": 0.4009,
+      "maxd": 0.2292,
+      "canc": 0.9905,
+      "sec": 18.3,
+      "eval": {
+        "sqnr": 19.888,
+        "rms": 0.4009,
+        "maxd": 0.2292,
+        "canc": 0.403
+      },
+      "refit": {
+        "sqnr": 37.594,
+        "rms": 0.4012,
+        "maxd": 0.2292,
+        "canc": 0.9906,
+        "accepted": false
+      }
+    }
+  },
+  "model.layers.1.self_attn.q_proj": {
+    "iter0": {
+      "sqnr": 20.016,
+      "rms": 0.3207,
+      "maxd": 0.1184,
+      "canc": 0.3084,
+      "eval": {
+        "sqnr": 19.851,
+        "rms": 0.3207,
+        "maxd": 0.1184,
+        "canc": 0.274
+      }
+    },
+    "g0.0": {
+      "sqnr": 36.716,
+      "rms": 0.7347,
+      "maxd": 5.7298,
+      "canc": 0.9915,
+      "sec": 18.2,
+      "eval": {
+        "sqnr": 18.554,
+        "rms": 0.7347,
+        "maxd": 5.7298,
+        "canc": 0.4295
+      },
+      "refit": {
+        "sqnr": 36.722,
+        "rms": 0.7351,
+        "maxd": 5.7299,
+        "canc": 0.9916,
+        "accepted": false
+      }
+    },
+    "g0.05": {
+      "sqnr": 36.544,
+      "rms": 0.4991,
+      "maxd": 0.4386,
+      "canc": 0.9888,
+      "sec": 18.2,
+      "eval": {
+        "sqnr": 19.968,
+        "rms": 0.4991,
+        "maxd": 0.4386,
+        "canc": 0.4767
+      },
+      "refit": {
+        "sqnr": 36.56,
+        "rms": 0.4995,
+        "maxd": 0.4387,
+        "canc": 0.9888,
+        "accepted": false
+      }
+    },
+    "g0.2": {
+      "sqnr": 35.254,
+      "rms": 0.364,
+      "maxd": 0.2131,
+      "canc": 0.9798,
+      "sec": 18.2,
+      "eval": {
+        "sqnr": 21.806,
+        "rms": 0.364,
+        "maxd": 0.2131,
+        "canc": 0.5469
+      },
+      "refit": {
+        "sqnr": 35.276,
+        "rms": 0.3642,
+        "maxd": 0.2131,
+        "canc": 0.98,
+        "accepted": false
+      }
+    }
+  },
+  "model.layers.1.self_attn.k_proj": {
+    "iter0": {
+      "sqnr": 20.26,
+      "rms": 0.3286,
+      "maxd": 0.1165,
+      "canc": 0.4043,
+      "eval": {
+        "sqnr": 20.074,
+        "rms": 0.3286,
+        "maxd": 0.1165,
+        "canc": 0.3713
+      }
+    },
+    "g0.0": {
+      "sqnr": 36.934,
+      "rms": 0.7345,
+      "maxd": 4.9595,
+      "canc": 0.9921,
+      "sec": 4.6,
+      "eval": {
+        "sqnr": 18.753,
+        "rms": 0.7345,
+        "maxd": 4.9595,
+        "canc": 0.4612
+      },
+      "refit": {
+        "sqnr": 36.94,
+        "rms": 0.7349,
+        "maxd": 4.961,
+        "canc": 0.9921,
+        "accepted": false
+      }
+    },
+    "g0.05": {
+      "sqnr": 36.803,
+      "rms": 0.506,
+      "maxd": 0.2666,
+      "canc": 0.9897,
+      "sec": 4.6,
+      "eval": {
+        "sqnr": 20.162,
+        "rms": 0.506,
+        "maxd": 0.2666,
+        "canc": 0.5124
+      },
+      "refit": {
+        "sqnr": 36.818,
+        "rms": 0.5064,
+        "maxd": 0.2668,
+        "canc": 0.9898,
+        "accepted": false
+      }
+    },
+    "g0.2": {
+      "sqnr": 35.49,
+      "rms": 0.3693,
+      "maxd": 0.1449,
+      "canc": 0.9818,
+      "sec": 4.6,
+      "eval": {
+        "sqnr": 22.021,
+        "rms": 0.3693,
+        "maxd": 0.1449,
+        "canc": 0.5892
+      },
+      "refit": {
+        "sqnr": 35.511,
+        "rms": 0.3696,
+        "maxd": 0.1452,
+        "canc": 0.982,
+        "accepted": false
+      }
+    }
+  },
+  "model.layers.1.mlp.gate_proj": {
+    "iter0": {
+      "sqnr": 41.05,
+      "rms": 0.2692,
+      "maxd": 0.1547,
+      "canc": 0.9784,
+      "eval": {
+        "sqnr": 38.648,
+        "rms": 0.2692,
+        "maxd": 0.1547,
+        "canc": 0.9622
+      }
+    },
+    "g0.0": {
+      "sqnr": 54.291,
+      "rms": 0.4651,
+      "maxd": 0.2478,
+      "canc": 0.999,
+      "sec": 54.2,
+      "eval": {
+        "sqnr": 37.15,
+        "rms": 0.4651,
+        "maxd": 0.2478,
+        "canc": 0.9476
+      },
+      "refit": {
+        "sqnr": 54.295,
+        "rms": 0.4652,
+        "maxd": 0.2478,
+        "canc": 0.999,
+        "accepted": false
+      }
+    },
+    "g0.05": {
+      "sqnr": 50.822,
+      "rms": 0.2562,
+      "maxd": 0.1285,
+      "canc": 0.9977,
+      "sec": 54.2,
+      "eval": {
+        "sqnr": 40.386,
+        "rms": 0.2562,
+        "maxd": 0.1285,
+        "canc": 0.9743
+      },
+      "refit": {
+        "sqnr": 50.829,
+        "rms": 0.2562,
+        "maxd": 0.1286,
+        "canc": 0.9977,
+        "accepted": true,
+        "eval": {
+          "sqnr": 40.392,
+          "rms": 0.2562,
+          "maxd": 0.1286,
+          "canc": 0.9743
+        }
+      }
+    },
+    "g0.2": {
+      "sqnr": 47.213,
+      "rms": 0.2169,
+      "maxd": 0.1285,
+      "canc": 0.9947,
+      "sec": 54.5,
+      "eval": {
+        "sqnr": 40.938,
+        "rms": 0.2169,
+        "maxd": 0.1285,
+        "canc": 0.9772
+      },
+      "refit": {
+        "sqnr": 47.222,
+        "rms": 0.2169,
+        "maxd": 0.1286,
+        "canc": 0.9947,
+        "accepted": true,
+        "eval": {
+          "sqnr": 40.953,
+          "rms": 0.2169,
+          "maxd": 0.1286,
+          "canc": 0.9773
+        }
+      }
+    }
+  },
+  "model.layers.1.mlp.down_proj": {
+    "iter0": {
+      "sqnr": 12.167,
+      "rms": 0.3401,
+      "maxd": 0.6055,
+      "canc": 0.0849,
+      "eval": {
+        "sqnr": 12.981,
+        "rms": 0.3401,
+        "maxd": 0.6055,
+        "canc": 0.0102
+      }
+    },
+    "g0.0": {
+      "sqnr": 18.077,
+      "rms": 244.4108,
+      "maxd": 1433.9506,
+      "canc": 0.9918,
+      "sec": 60.9,
+      "eval": {
+        "sqnr": 4.259,
+        "rms": 244.4108,
+        "maxd": 1433.9506,
+        "canc": 0.8189
+      },
+      "refit": {
+        "sqnr": 18.094,
+        "rms": 245.2639,
+        "maxd": 1431.2034,
+        "canc": 0.9919,
+        "accepted": false
+      }
+    },
+    "g0.05": {
+      "sqnr": 36.048,
+      "rms": 0.4738,
+      "maxd": 1.1545,
+      "canc": 0.9943,
+      "sec": 61.0,
+      "eval": {
+        "sqnr": 11.689,
+        "rms": 0.4738,
+        "maxd": 1.1545,
+        "canc": 0.0857
+      },
+      "refit": {
+        "sqnr": 36.051,
+        "rms": 0.4738,
+        "maxd": 1.1548,
+        "canc": 0.9943,
+        "accepted": false
+      }
+    },
+    "g0.2": {
+      "sqnr": 33.966,
+      "rms": 0.3356,
+      "maxd": 0.616,
+      "canc": 0.9879,
+      "sec": 60.9,
+      "eval": {
+        "sqnr": 14.101,
+        "rms": 0.3356,
+        "maxd": 0.616,
+        "canc": 0.1116
+      },
+      "refit": {
+        "sqnr": 33.974,
+        "rms": 0.3356,
+        "maxd": 0.6162,
+        "canc": 0.9879,
+        "accepted": false
+      }
+    }
+  },
+  "model.layers.2.mlp.gate_proj": {
+    "iter0": {
+      "sqnr": 42.104,
+      "rms": 0.3068,
+      "maxd": 0.2786,
+      "canc": 0.9828,
+      "eval": {
+        "sqnr": 38.935,
+        "rms": 0.3068,
+        "maxd": 0.2786,
+        "canc": 0.964
+      }
+    },
+    "g0.0": {
+      "sqnr": 55.166,
+      "rms": 0.4793,
+      "maxd": 0.5628,
+      "canc": 0.9992,
+      "sec": 54.0,
+      "eval": {
+        "sqnr": 37.916,
+        "rms": 0.4793,
+        "maxd": 0.5628,
+        "canc": 0.9549
+      },
+      "refit": {
+        "sqnr": 55.171,
+        "rms": 0.4793,
+        "maxd": 0.5629,
+        "canc": 0.9992,
+        "accepted": false
+      }
+    },
+    "g0.05": {
+      "sqnr": 51.145,
+      "rms": 0.2434,
+      "maxd": 0.2786,
+      "canc": 0.9978,
+      "sec": 54.0,
+      "eval": {
+        "sqnr": 41.386,
+        "rms": 0.2434,
+        "maxd": 0.2786,
+        "canc": 0.9791
+      },
+      "refit": {
+        "sqnr": 51.155,
+        "rms": 0.2434,
+        "maxd": 0.2787,
+        "canc": 0.9978,
+        "accepted": true,
+        "eval": {
+          "sqnr": 41.392,
+          "rms": 0.2434,
+          "maxd": 0.2787,
+          "canc": 0.9791
+        }
+      }
+    },
+    "g0.2": {
+      "sqnr": 47.731,
+      "rms": 0.2103,
+      "maxd": 0.2786,
+      "canc": 0.9952,
+      "sec": 54.1,
+      "eval": {
+        "sqnr": 41.623,
+        "rms": 0.2103,
+        "maxd": 0.2786,
+        "canc": 0.9801
+      },
+      "refit": {
+        "sqnr": 47.743,
+        "rms": 0.2103,
+        "maxd": 0.2788,
+        "canc": 0.9952,
+        "accepted": true,
+        "eval": {
+          "sqnr": 41.638,
+          "rms": 0.2103,
+          "maxd": 0.2788,
+          "canc": 0.9802
+        }
+      }
+    }
+  },
+  "model.layers.2.mlp.down_proj": {
+    "iter0": {
+      "sqnr": 12.19,
+      "rms": 0.3298,
+      "maxd": 0.5586,
+      "canc": 0.0857,
+      "eval": {
+        "sqnr": 12.02,
+        "rms": 0.3298,
+        "maxd": 0.5586,
+        "canc": 0.0021
+      }
+    },
+    "g0.0": {
+      "sqnr": 15.394,
+      "rms": 7955809.5,
+      "maxd": 315092960.0,
+      "canc": 0.983,
+      "sec": 61.4,
+      "eval": {
+        "sqnr": 5.784,
+        "rms": 7955809.5,
+        "maxd": 315092960.0,
+        "canc": 0.852
+      },
+      "refit": {
+        "sqnr": 15.401,
+        "rms": 7160228.0,
+        "maxd": 283583648.0,
+        "canc": 0.9832,
+        "accepted": false
+      }
+    },
+    "g0.05": {
+      "sqnr": 36.613,
+      "rms": 0.4944,
+      "maxd": 0.7125,
+      "canc": 0.9961,
+      "sec": 60.9,
+      "eval": {
+        "sqnr": 10.909,
+        "rms": 0.4944,
+        "maxd": 0.7125,
+        "canc": 0.1145
+      },
+      "refit": {
+        "sqnr": 36.617,
+        "rms": 0.4945,
+        "maxd": 0.7125,
+        "canc": 0.9961,
+        "accepted": false
+      }
+    },
+    "g0.2": {
+      "sqnr": 34.168,
+      "rms": 0.3579,
+      "maxd": 0.4336,
+      "canc": 0.9912,
+      "sec": 60.9,
+      "eval": {
+        "sqnr": 13.204,
+        "rms": 0.3579,
+        "maxd": 0.4336,
+        "canc": 0.1366
+      },
+      "refit": {
+        "sqnr": 34.175,
+        "rms": 0.358,
+        "maxd": 0.434,
+        "canc": 0.9912,
+        "accepted": false
+      }
+    }
+  },
+  "model.layers.3.mlp.gate_proj": {
+    "iter0": {
+      "sqnr": 39.095,
+      "rms": 0.2791,
+      "maxd": 0.1364,
+      "canc": 0.9791,
+      "eval": {
+        "sqnr": 34.939,
+        "rms": 0.2791,
+        "maxd": 0.1364,
+        "canc": 0.9446
+      }
+    },
+    "g0.0": {
+      "sqnr": 50.322,
+      "rms": 0.4267,
+      "maxd": 0.1579,
+      "canc": 0.9985,
+      "sec": 54.1,
+      "eval": {
+        "sqnr": 33.516,
+        "rms": 0.4267,
+        "maxd": 0.1579,
+        "canc": 0.9253
+      },
+      "refit": {
+        "sqnr": 50.328,
+        "rms": 0.4267,
+        "maxd": 0.1579,
+        "canc": 0.9985,
+        "accepted": false
+      }
+    },
+    "g0.05": {
+      "sqnr": 47.19,
+      "rms": 0.2645,
+      "maxd": 0.1364,
+      "canc": 0.9967,
+      "sec": 54.1,
+      "eval": {
+        "sqnr": 36.161,
+        "rms": 0.2645,
+        "maxd": 0.1364,
+        "canc": 0.9576
+      },
+      "refit": {
+        "sqnr": 47.198,
+        "rms": 0.2645,
+        "maxd": 0.1363,
+        "canc": 0.9967,
+        "accepted": true,
+        "eval": {
+          "sqnr": 36.167,
+          "rms": 0.2645,
+          "maxd": 0.1363,
+          "canc": 0.9577
+        }
+      }
+    },
+    "g0.2": {
+      "sqnr": 43.996,
+      "rms": 0.2318,
+      "maxd": 0.1343,
+      "canc": 0.9931,
+      "sec": 54.1,
+      "eval": {
+        "sqnr": 36.608,
+        "rms": 0.2318,
+        "maxd": 0.1343,
+        "canc": 0.9614
+      },
+      "refit": {
+        "sqnr": 44.006,
+        "rms": 0.2318,
+        "maxd": 0.1344,
+        "canc": 0.9931,
+        "accepted": true,
+        "eval": {
+          "sqnr": 36.624,
+          "rms": 0.2318,
+          "maxd": 0.1344,
+          "canc": 0.9616
+        }
+      }
+    }
+  },
+  "model.layers.3.mlp.down_proj": {
+    "iter0": {
+      "sqnr": 12.429,
+      "rms": 0.3142,
+      "maxd": 0.166,
+      "canc": 0.1396,
+      "eval": {
+        "sqnr": 10.917,
+        "rms": 0.3142,
+        "maxd": 0.166,
+        "canc": 0.0142
+      }
+    },
+    "g0.0": {
+      "sqnr": 19.223,
+      "rms": 101.1884,
+      "maxd": 187.384,
+      "canc": 0.9597,
+      "sec": 60.8,
+      "eval": {
+        "sqnr": 3.064,
+        "rms": 101.1884,
+        "maxd": 187.384,
+        "canc": 0.2219
+      },
+      "refit": {
+        "sqnr": 19.235,
+        "rms": 101.4908,
+        "maxd": 187.2394,
+        "canc": 0.96,
+        "accepted": false
+      }
+    },
+    "g0.05": {
+      "sqnr": 35.848,
+      "rms": 0.4722,
+      "maxd": 0.4546,
+      "canc": 0.9956,
+      "sec": 60.9,
+      "eval": {
+        "sqnr": 8.89,
+        "rms": 0.4722,
+        "maxd": 0.4546,
+        "canc": 0.0691
+      },
+      "refit": {
+        "sqnr": 35.852,
+        "rms": 0.4723,
+        "maxd": 0.4547,
+        "canc": 0.9956,
+        "accepted": false
+      }
+    },
+    "g0.2": {
+      "sqnr": 33.55,
+      "rms": 0.3388,
+      "maxd": 0.2378,
+      "canc": 0.9902,
+      "sec": 60.8,
+      "eval": {
+        "sqnr": 11.263,
+        "rms": 0.3388,
+        "maxd": 0.2378,
+        "canc": 0.0872
+      },
+      "refit": {
+        "sqnr": 33.557,
+        "rms": 0.3389,
+        "maxd": 0.2379,
+        "canc": 0.9902,
+        "accepted": false
+      }
+    }
+  }
+}

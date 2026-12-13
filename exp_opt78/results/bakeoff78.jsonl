@@ -1,0 +1,5 @@
+{"run": "Sphere4_packverify", "sqnr": 10.425, "rms_pct": 30.113, "delta": 0.9906, "beta": 1.023, "lut_mb": 3.983, "bpw": 2.0, "bit_error": 0.0, "sec": 0.8, "n_groups": 524288}
+{"run": "Sphere4_packverify", "sqnr": 10.425, "rms_pct": 30.113, "delta": 0.9906, "beta": 1.023, "lut_mb": 3.983, "bpw": 2.0, "bit_error": 0.0, "sec": 0.8, "n_groups": 524288}
+{"run": "Sphere4_packverify", "sqnr": 10.425, "rms_pct": 30.113, "delta": 0.9906, "beta": 1.023, "lut_mb": 3.983, "bpw": 2.0, "bit_error": 0.0, "sec": 0.8, "n_groups": 524288}
+{"run": "Sphere4_packverify", "sqnr": 10.425, "rms_pct": 30.113, "delta": 0.9906, "beta": 1.023, "lut_mb": 3.983, "bpw": 2.0, "bit_error": 0.0, "sec": 0.8, "n_groups": 524288}
+{"run": "Sphere8_packverify", "sqnr": 10.799, "rms_pct": 28.844, "delta": 0.9906, "beta": 1.0053, "lut_mb": 3.983, "bpw": 2.0, "bit_error": 0.0, "sec": 4.5, "n_groups": 262144}

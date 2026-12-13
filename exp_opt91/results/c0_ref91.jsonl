@@ -1,0 +1,10 @@
+{"key": "model.layers.0.self_attn.q_proj", "delta_WT2": -0.698, "delta_WT2_bulk": -0.803, "delta_C4": -0.103, "delta_C4_bulk": -0.127, "rms": 0.3271, "source": "exp_opt90/results/bakeoff90.jsonl run=C0"}
+{"key": "model.layers.1.self_attn.q_proj", "delta_WT2": -0.493, "delta_WT2_bulk": -0.514, "delta_C4": 0.199, "delta_C4_bulk": 0.165, "rms": 0.3259, "source": "exp_opt90/results/bakeoff90.jsonl run=C0"}
+{"key": "model.layers.1.self_attn.k_proj", "delta_WT2": -0.466, "delta_WT2_bulk": -0.511, "delta_C4": 0.186, "delta_C4_bulk": 0.155, "rms": 0.3263, "source": "exp_opt90/results/bakeoff90.jsonl run=C0"}
+{"key": "model.layers.1.mlp.gate_proj", "delta_WT2": 0.539, "delta_WT2_bulk": 0.09, "delta_C4": 1.013, "delta_C4_bulk": 0.72, "rms": 0.3251, "source": "exp_opt90/results/bakeoff90.jsonl run=C0"}
+{"key": "model.layers.2.mlp.gate_proj", "delta_WT2": 1.774, "delta_WT2_bulk": 0.534, "delta_C4": 1.812, "delta_C4_bulk": 1.06, "rms": 0.3177, "source": "exp_opt90/results/bakeoff90.jsonl run=C0"}
+{"key": "model.layers.1.mlp.down_proj", "delta_WT2": 3.24, "delta_WT2_bulk": 3.307, "delta_C4": 4.611, "delta_C4_bulk": 4.62, "rms": 0.3346, "source": "exp_opt90/results/bakeoff90.jsonl run=C0"}
+{"key": "model.layers.16.self_attn.o_proj", "delta_WT2": -0.511, "delta_WT2_bulk": -0.423, "delta_C4": 0.101, "delta_C4_bulk": 0.04, "rms": 0.3206, "source": "exp_opt90/results/bakeoff90.jsonl run=C0"}
+{"key": "model.layers.21.self_attn.v_proj", "delta_WT2": -1.005, "delta_WT2_bulk": -0.921, "delta_C4": -0.27, "delta_C4_bulk": -0.324, "rms": 0.312, "source": "exp_opt90/results/bakeoff90.jsonl run=C0"}
+{"key": "model.layers.7.mlp.up_proj", "delta_WT2": -0.759, "delta_WT2_bulk": -0.681, "delta_C4": -0.154, "delta_C4_bulk": -0.187, "rms": 0.3046, "source": "exp_opt90/results/bakeoff90.jsonl run=C0"}
+{"key": "model.layers.35.mlp.down_proj", "delta_WT2": -1.104, "delta_WT2_bulk": -1.062, "delta_C4": -0.115, "delta_C4_bulk": -0.194, "rms": 0.3202, "source": "exp_opt90/results/bakeoff90.jsonl run=C0"}

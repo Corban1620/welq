@@ -1,0 +1,4 @@
+{"gram": "attn", "finite": true, "rel_Frob": 0.00022112454462330788, "t_ref_s": 1.7, "t_fast_s": 0.6}
+{"gram": "mlp", "finite": true, "rel_Frob": 0.00020512321498245, "t_ref_s": 1.0, "t_fast_s": 0.5}
+{"gram": "o", "finite": true, "rel_Frob": 0.00022263127902988344, "t_ref_s": 0.9, "t_fast_s": 0.5}
+{"gram": "down", "finite": true, "rel_Frob": 0.00030393159249797463, "t_ref_s": 6.0, "t_fast_s": 3.6}

@@ -1,0 +1,11 @@
+.venv/
+vendor/
+work/
+models/
+__pycache__/
+*.pyc
+results/env.json
+results/logs/
+results/sc_*.json
+results/eval_*.json
+results/bench_*.json

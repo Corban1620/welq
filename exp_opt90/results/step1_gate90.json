@@ -1,0 +1,76 @@
+{
+  "winner": "C0",
+  "scores": {
+    "C0": 1.275,
+    "C1": 0.866,
+    "C2": 1.143,
+    "C3": 0.582
+  },
+  "summaries": {
+    "C0": {
+      "n": 10,
+      "meanWT2": 0.052,
+      "winsWT2": 3,
+      "meanWT2b": -0.098,
+      "meanC4": 0.728,
+      "winsC4": 6,
+      "meanC4b": 0.593,
+      "maxRMS": 0.3346,
+      "maxBCD": 3.83,
+      "biterr0": true
+    },
+    "C1": {
+      "n": 10,
+      "meanWT2": -0.048,
+      "winsWT2": 3,
+      "meanWT2b": -0.206,
+      "meanC4": 0.633,
+      "winsC4": 6,
+      "meanC4b": 0.487,
+      "maxRMS": 0.3339,
+      "maxBCD": 4.7,
+      "biterr0": true
+    },
+    "C2": {
+      "n": 10,
+      "meanWT2": 0.025,
+      "winsWT2": 3,
+      "meanWT2b": -0.122,
+      "meanC4": 0.687,
+      "winsC4": 6,
+      "meanC4b": 0.553,
+      "maxRMS": 0.3343,
+      "maxBCD": 4.7,
+      "biterr0": true
+    },
+    "C3": {
+      "n": 10,
+      "meanWT2": -0.097,
+      "winsWT2": 3,
+      "meanWT2b": -0.238,
+      "meanC4": 0.525,
+      "winsC4": 6,
+      "meanC4b": 0.392,
+      "maxRMS": 0.3175,
+      "maxBCD": 3.83,
+      "biterr0": true
+    }
+  },
+  "cal512_gain_vs_cal256": 0.114,
+  "cal_mode": "cal256",
+  "speed": {
+    "capture_s": 812.0,
+    "iter0_s": 449.0,
+    "bcd_s": 461.0,
+    "encode_s": 519.0,
+    "pack_s": 113.0,
+    "projected_total_s": 2354.0
+  },
+  "legs": {
+    "leg1_biterr_rms": true,
+    "leg2_WT2": false,
+    "leg3_C4": false,
+    "leg4_speed": false
+  },
+  "STAGE2_TRIGGERED": false
+}

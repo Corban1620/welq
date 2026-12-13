@@ -1,0 +1,38 @@
+{
+  "model.layers.0.self_attn.k_proj": {
+    "cal": {
+      "sqnr": 26.096,
+      "rms": 0.3868,
+      "maxd": 0.1096
+    },
+    "evl": {
+      "sqnr": 25.286,
+      "rms": 0.3868,
+      "maxd": 0.1096
+    }
+  },
+  "model.layers.1.self_attn.q_proj": {
+    "cal": {
+      "sqnr": 26.982,
+      "rms": 0.3723,
+      "maxd": 0.1238
+    },
+    "evl": {
+      "sqnr": 26.564,
+      "rms": 0.3723,
+      "maxd": 0.1238
+    }
+  },
+  "model.layers.1.self_attn.k_proj": {
+    "cal": {
+      "sqnr": 27.25,
+      "rms": 0.3691,
+      "maxd": 0.1495
+    },
+    "evl": {
+      "sqnr": 26.816,
+      "rms": 0.3691,
+      "maxd": 0.1495
+    }
+  }
+}

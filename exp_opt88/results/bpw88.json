@@ -1,0 +1,12 @@
+{
+  "payload_tensor_bytes": 1741909936,
+  "matrix_bytes": 1741897728,
+  "meta_bytes": 12208,
+  "file_bytes": 1742139531,
+  "total_params": 6945767424,
+  "bpw_payload": 2.0062980283285685,
+  "bpw_file": 2.0065624713897705,
+  "n_sphere4": 144,
+  "n_sphere8": 108,
+  "V_win": "V1_a"
+}

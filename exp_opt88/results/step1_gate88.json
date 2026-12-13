@@ -1,0 +1,26 @@
+{
+  "V_win": "V1_a",
+  "V_win_ppl": 11.989905279919123,
+  "V_win_kld": 0.3224392545071748,
+  "G_mode": "uniform_p075",
+  "G_gate_degradation_eval": 0.565,
+  "G_gate_degradation_bulk": 0.591,
+  "V_legs": {
+    "ppl_le_1222": true,
+    "kld_le_0329": true,
+    "biterr0": true
+  },
+  "G_legs": {
+    "mean_delta_evl_ge_015": true,
+    "rms_le_335_all8": true,
+    "maxd_le_035": true,
+    "biterr0": true,
+    "bcd_le_4s": true
+  },
+  "G_mean_delta_evl": 1.154,
+  "G_mean_delta_bulk": 0.379,
+  "G_max_rms": 0.3298,
+  "G_max_maxd": 0.0674,
+  "G_max_bcd": 2.6,
+  "STEP1_PASS": true
+}

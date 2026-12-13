@@ -1,0 +1,107 @@
+{
+  "n_modules": 252,
+  "gap_gt_0p5": [
+    {
+      "key": "model.layers.0.self_attn.k_proj",
+      "gap": 5.231,
+      "sqnr": 20.737,
+      "exl3_sqnr": 25.968,
+      "rms": 0.3166,
+      "maxd": 0.0935,
+      "iter0_rms": 0.3166,
+      "fb05": false,
+      "trig": {
+        "proactive": 0,
+        "revert": 3
+      }
+    }
+  ],
+  "gap_gt_1p0": [
+    "model.layers.0.self_attn.k_proj"
+  ],
+  "maxd_gt_0p5": [
+    {
+      "key": "model.layers.34.mlp.down_proj",
+      "maxd": 0.8197,
+      "sqnr": 23.579,
+      "exl3_sqnr": 20.767,
+      "gap": -2.812,
+      "rms": 0.2931,
+      "iter0_rms": 0.3354,
+      "fb05": false,
+      "trig": {
+        "proactive": 0,
+        "revert": 0
+      }
+    }
+  ],
+  "nan_sqnr_modules": [
+    "model.layers.35.mlp.down_proj"
+  ],
+  "notes": "metrics.jsonl stores iter0_rms (not iter0 SQNR) and no Dc/gram fields; Dc status and gram saturation are diagnosed in Part 2 from fresh fp32 captures. Only L0 k_proj exceeds +0.5 dB; only L34 down exceeds maxd 0.5; only L35 down is NaN.",
+  "next_worst_after_L0k": [
+    {
+      "key": "model.layers.2.mlp.up_proj",
+      "kind": "up_proj",
+      "layer": 2,
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "sqnr": 38.878,
+      "rms": 0.2734,
+      "maxd": 0.2293,
+      "kl": 0.000129,
+      "exl3_sqnr": 39.315,
+      "gap": 0.437,
+      "iter0_rms": 0.2924,
+      "fb05": false,
+      "trig": {
+        "proactive": 0,
+        "revert": 0
+      }
+    },
+    {
+      "key": "model.layers.15.self_attn.o_proj",
+      "kind": "o_proj",
+      "layer": 15,
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "sqnr": 15.338,
+      "rms": 0.2979,
+      "maxd": 0.0951,
+      "kl": 0.029581,
+      "exl3_sqnr": 15.101,
+      "gap": -0.237,
+      "iter0_rms": 0.3065,
+      "fb05": false,
+      "trig": {
+        "proactive": 0,
+        "revert": 0
+      }
+    },
+    {
+      "key": "model.layers.20.self_attn.o_proj",
+      "kind": "o_proj",
+      "layer": 20,
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "sqnr": 14.711,
+      "rms": 0.2925,
+      "maxd": 0.1252,
+      "kl": 0.036703,
+      "exl3_sqnr": 14.465,
+      "gap": -0.246,
+      "iter0_rms": 0.3075,
+      "fb05": false,
+      "trig": {
+        "proactive": 0,
+        "revert": 0
+      }
+    }
+  ]
+}

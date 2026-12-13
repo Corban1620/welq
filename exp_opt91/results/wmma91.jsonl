@@ -1,0 +1,2 @@
+{"key": "model.layers.1.mlp.down_proj", "finite_Hfast": true, "rel_Frob": 0.00030393159249797463, "dSQNR_v89": 5.4694098803764746e-05, "dSQNR_exl3": 7.881947774635023e-05, "t_ref_s": 13.0, "t_fast_s": 7.2, "ntok": 262144, "microbatch_tokens": 4096}
+{"key": "model.layers.35.mlp.down_proj", "finite_Hfast": true, "rel_Frob": 0.0002119531127391383, "dSQNR_v89": 0.0007206739758238712, "dSQNR_exl3": 0.00023862195331503244, "t_ref_s": 13.0, "t_fast_s": 7.2, "ntok": 262144, "microbatch_tokens": 4096}

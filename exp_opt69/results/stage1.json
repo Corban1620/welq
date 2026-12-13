@@ -1,0 +1,392 @@
+{
+  "model.layers.0.self_attn.q_proj": {
+    "iter0_eval": {
+      "sqnr": 20.973,
+      "rms": 0.3092,
+      "maxd": 0.1075,
+      "canc": 0.2744
+    },
+    "bcd_eval": {
+      "sqnr": 25.781,
+      "rms": 0.3171,
+      "maxd": 0.1624,
+      "canc": 0.7685
+    },
+    "exl3_eval": {
+      "sqnr": 25.357,
+      "rms": 0.3268,
+      "maxd": 0.1349,
+      "canc": 0.7341
+    },
+    "sec": 2.7,
+    "setup_ms": 23.1,
+    "pass_ms": [
+      883.6,
+      586.0,
+      583.7,
+      580.4
+    ],
+    "dc_fallback": false,
+    "exp66_sqnr_hcal": 29.3912
+  },
+  "model.layers.1.self_attn.q_proj": {
+    "iter0_eval": {
+      "sqnr": 21.813,
+      "rms": 0.3132,
+      "maxd": 0.0995,
+      "canc": 0.4424
+    },
+    "bcd_eval": {
+      "sqnr": 27.956,
+      "rms": 0.3088,
+      "maxd": 0.111,
+      "canc": 0.8333
+    },
+    "exl3_eval": {
+      "sqnr": 27.099,
+      "rms": 0.3239,
+      "maxd": 0.1353,
+      "canc": 0.755
+    },
+    "sec": 2.2,
+    "setup_ms": 21.9,
+    "pass_ms": [
+      449.9,
+      587.3,
+      586.6,
+      582.1
+    ],
+    "dc_fallback": false,
+    "exp66_sqnr_hcal": 29.9635
+  },
+  "model.layers.1.self_attn.k_proj": {
+    "iter0_eval": {
+      "sqnr": 22.218,
+      "rms": 0.3147,
+      "maxd": 0.0595,
+      "canc": 0.5049
+    },
+    "bcd_eval": {
+      "sqnr": 28.267,
+      "rms": 0.3095,
+      "maxd": 0.0795,
+      "canc": 0.8498
+    },
+    "exl3_eval": {
+      "sqnr": 27.358,
+      "rms": 0.3259,
+      "maxd": 0.118,
+      "canc": 0.7718
+    },
+    "sec": 1.0,
+    "setup_ms": 20.9,
+    "pass_ms": [
+      205.9,
+      266.4,
+      265.9,
+      264.6
+    ],
+    "dc_fallback": false,
+    "exp66_sqnr_hcal": 29.3288
+  },
+  "model.layers.1.mlp.gate_proj": {
+    "iter0_eval": {
+      "sqnr": 40.916,
+      "rms": 0.2716,
+      "maxd": 0.1513,
+      "canc": 0.9765
+    },
+    "bcd_eval": {
+      "sqnr": 44.425,
+      "rms": 0.2201,
+      "maxd": 0.1513,
+      "canc": 0.9894
+    },
+    "exl3_eval": {
+      "sqnr": 42.287,
+      "rms": 0.2977,
+      "maxd": 0.0709,
+      "canc": 0.9684
+    },
+    "sec": 6.5,
+    "setup_ms": 25.2,
+    "pass_ms": [
+      1499.3,
+      1650.3,
+      1640.9,
+      1642.8
+    ],
+    "dc_fallback": false,
+    "exp66_sqnr_hcal": 44.2865
+  },
+  "model.layers.1.mlp.down_proj": {
+    "iter0_eval": {
+      "sqnr": 13.912,
+      "rms": 0.3165,
+      "maxd": 0.4119,
+      "canc": 0.0659
+    },
+    "bcd_eval": {
+      "sqnr": 21.509,
+      "rms": 0.3466,
+      "maxd": 0.3805,
+      "canc": 0.4324
+    },
+    "exl3_eval": {
+      "sqnr": 19.355,
+      "rms": 0.2309,
+      "maxd": 0.3682,
+      "canc": 0.2237
+    },
+    "sec": 7.3,
+    "setup_ms": 68.2,
+    "pass_ms": [
+      1725.1,
+      1845.1,
+      1837.4,
+      1835.8
+    ],
+    "dc_fallback": true,
+    "exp66_sqnr_hcal": 31.5014
+  },
+  "model.layers.2.mlp.gate_proj": {
+    "iter0_eval": {
+      "sqnr": 40.575,
+      "rms": 0.306,
+      "maxd": 0.5753,
+      "canc": 0.9748
+    },
+    "bcd_eval": {
+      "sqnr": 44.946,
+      "rms": 0.2162,
+      "maxd": 0.5753,
+      "canc": 0.9906
+    },
+    "exl3_eval": {
+      "sqnr": 41.867,
+      "rms": 0.3003,
+      "maxd": 0.0796,
+      "canc": 0.975
+    },
+    "sec": 6.5,
+    "setup_ms": 25.1,
+    "pass_ms": [
+      1498.7,
+      1650.0,
+      1640.6,
+      1640.1
+    ],
+    "dc_fallback": false,
+    "exp66_sqnr_hcal": 45.1583
+  },
+  "model.layers.2.mlp.down_proj": {
+    "iter0_eval": {
+      "sqnr": 12.921,
+      "rms": 0.3154,
+      "maxd": 0.2968,
+      "canc": 0.0878
+    },
+    "bcd_eval": {
+      "sqnr": 20.883,
+      "rms": 0.3518,
+      "maxd": 0.2577,
+      "canc": 0.5004
+    },
+    "exl3_eval": {
+      "sqnr": 18.872,
+      "rms": 0.219,
+      "maxd": 0.2256,
+      "canc": 0.2999
+    },
+    "sec": 7.4,
+    "setup_ms": 64.5,
+    "pass_ms": [
+      1725.4,
+      1846.6,
+      1838.1,
+      1837.6
+    ],
+    "dc_fallback": true,
+    "exp66_sqnr_hcal": 28.0611
+  },
+  "model.layers.3.mlp.gate_proj": {
+    "iter0_eval": {
+      "sqnr": 36.938,
+      "rms": 0.2798,
+      "maxd": 0.1732,
+      "canc": 0.9627
+    },
+    "bcd_eval": {
+      "sqnr": 39.692,
+      "rms": 0.2348,
+      "maxd": 0.1732,
+      "canc": 0.9797
+    },
+    "exl3_eval": {
+      "sqnr": 37.952,
+      "rms": 0.2945,
+      "maxd": 0.0788,
+      "canc": 0.9398
+    },
+    "sec": 6.5,
+    "setup_ms": 25.2,
+    "pass_ms": [
+      1498.3,
+      1649.5,
+      1640.4,
+      1640.2
+    ],
+    "dc_fallback": false,
+    "exp66_sqnr_hcal": 40.8513
+  },
+  "model.layers.3.mlp.down_proj": {
+    "iter0_eval": {
+      "sqnr": 12.013,
+      "rms": 0.304,
+      "maxd": 0.1142,
+      "canc": 0.1142
+    },
+    "bcd_eval": {
+      "sqnr": 17.456,
+      "rms": 0.3399,
+      "maxd": 0.1605,
+      "canc": 0.4113
+    },
+    "exl3_eval": {
+      "sqnr": 15.896,
+      "rms": 0.2434,
+      "maxd": 0.2314,
+      "canc": 0.2374
+    },
+    "sec": 7.3,
+    "setup_ms": 65.9,
+    "pass_ms": [
+      1724.4,
+      1845.2,
+      1838.2,
+      1837.1
+    ],
+    "dc_fallback": false,
+    "exp66_sqnr_hcal": 25.212
+  },
+  "model.layers.16.self_attn.o_proj": {
+    "iter0_eval": {
+      "sqnr": 12.819,
+      "rms": 0.3219,
+      "maxd": 0.1279,
+      "canc": 0.6042
+    },
+    "bcd_eval": {
+      "sqnr": 14.408,
+      "rms": 0.294,
+      "maxd": 0.1055,
+      "canc": 0.6819
+    },
+    "exl3_eval": {
+      "sqnr": 14.062,
+      "rms": 0.3068,
+      "maxd": 0.1174,
+      "canc": 0.6557
+    },
+    "sec": 2.2,
+    "setup_ms": 22.4,
+    "pass_ms": [
+      450.3,
+      587.6,
+      584.9,
+      581.8
+    ],
+    "dc_fallback": true,
+    "exp66_sqnr_hcal": 17.0749
+  },
+  "model.layers.7.mlp.up_proj": {
+    "iter0_eval": {
+      "sqnr": 12.673,
+      "rms": 0.326,
+      "maxd": 0.1194,
+      "canc": 0.4351
+    },
+    "bcd_eval": {
+      "sqnr": 14.375,
+      "rms": 0.2729,
+      "maxd": 0.1194,
+      "canc": 0.4649
+    },
+    "exl3_eval": {
+      "sqnr": 13.355,
+      "rms": 0.282,
+      "maxd": 0.0942,
+      "canc": 0.36
+    },
+    "sec": 6.5,
+    "setup_ms": 25.3,
+    "pass_ms": [
+      1500.2,
+      1649.0,
+      1638.0,
+      1638.3
+    ],
+    "dc_fallback": true,
+    "exp66_sqnr_hcal": 17.5055
+  },
+  "model.layers.16.mlp.gate_proj": {
+    "iter0_eval": {
+      "sqnr": 17.79,
+      "rms": 0.3306,
+      "maxd": 0.1594,
+      "canc": 0.5061
+    },
+    "bcd_eval": {
+      "sqnr": 19.354,
+      "rms": 0.292,
+      "maxd": 0.1266,
+      "canc": 0.5711
+    },
+    "exl3_eval": {
+      "sqnr": 18.479,
+      "rms": 0.2909,
+      "maxd": 0.0967,
+      "canc": 0.4424
+    },
+    "sec": 6.5,
+    "setup_ms": 25.2,
+    "pass_ms": [
+      1499.9,
+      1648.9,
+      1639.7,
+      1637.5
+    ],
+    "dc_fallback": true,
+    "exp66_sqnr_hcal": 23.0713
+  },
+  "model.layers.23.mlp.down_proj": {
+    "iter0_eval": {
+      "sqnr": 13.683,
+      "rms": 0.3267,
+      "maxd": 0.1028,
+      "canc": 0.3952
+    },
+    "bcd_eval": {
+      "sqnr": 15.348,
+      "rms": 0.2924,
+      "maxd": 0.0854,
+      "canc": 0.4735
+    },
+    "exl3_eval": {
+      "sqnr": 14.405,
+      "rms": 0.3,
+      "maxd": 0.1235,
+      "canc": 0.3616
+    },
+    "sec": 7.4,
+    "setup_ms": 64.1,
+    "pass_ms": [
+      1724.2,
+      1847.6,
+      1838.9,
+      1839.4
+    ],
+    "dc_fallback": true,
+    "exp66_sqnr_hcal": 24.217
+  }
+}

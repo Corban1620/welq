@@ -1,0 +1,13 @@
+{
+  "bestR": "R0",
+  "mods": [
+    "model.layers.1.self_attn.q_proj",
+    "model.layers.1.mlp.gate_proj",
+    "model.layers.1.mlp.down_proj",
+    "model.layers.35.mlp.down_proj",
+    "model.layers.3.mlp.up_proj",
+    "model.layers.16.mlp.down_proj",
+    "model.layers.18.self_attn.o_proj",
+    "model.layers.21.self_attn.v_proj"
+  ]
+}

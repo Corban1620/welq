@@ -1,0 +1,8 @@
+{"run": "L0_exp78_K16k9_shrink", "delta": 0.9906, "beta": 1.0233, "sqnr": 10.425, "rms_pct": 30.113}
+{"run": "L1_K16k9_bisect", "delta": 0.9906, "beta": 1.0119, "sqnr": 10.595, "rms_pct": 29.529}
+{"run": "L2_K17k9_bisect", "delta": 0.9906, "beta": 0.9952, "sqnr": 10.826, "rms_pct": 28.753}
+{"run": "L3_K17k17_bisect", "delta": 0.9906, "beta": 0.9944, "sqnr": 10.841, "rms_pct": 28.706}
+{"run": "S0_exp78_K32k9_shrink", "delta": 0.9906, "beta": 1.0053, "sqnr": 10.799, "rms_pct": 28.844}
+{"run": "S1_K32k9_bisect", "delta": 0.9906, "beta": 0.998, "sqnr": 10.9, "rms_pct": 28.509}
+{"run": "S2_K32k32_bisect", "delta": 0.9906, "beta": 0.9951, "sqnr": 10.948, "rms_pct": 28.353}
+{"run": "S3_K33k33_bisect", "delta": 0.9906, "beta": 0.9858, "sqnr": 11.069, "rms_pct": 27.961}

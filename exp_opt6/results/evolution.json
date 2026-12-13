@@ -1,0 +1,816 @@
+{
+  "best_sqnr": 10.055721429845807,
+  "best_cfg": {
+    "family": "sketch",
+    "dim": 24,
+    "a": 0.6272,
+    "scale": 0.9492,
+    "dither": 0,
+    "warp": false,
+    "rotate": false,
+    "seed": 48
+  },
+  "promoted": false,
+  "log": [
+    {
+      "gen": 0,
+      "cfg": {
+        "family": "sketch",
+        "dim": 8,
+        "a": 1.0,
+        "scale": 1.0,
+        "dither": 0.0,
+        "warp": false,
+        "rotate": true,
+        "seed": 0
+      },
+      "sqnr": 0.6728,
+      "status": "ok",
+      "hypothesis": "new best 0.673"
+    },
+    {
+      "gen": 1,
+      "cfg": {
+        "family": "sketch",
+        "dim": 8,
+        "a": 1.0,
+        "scale": 1.0,
+        "dither": 0.071,
+        "warp": false,
+        "rotate": true,
+        "seed": 0
+      },
+      "sqnr": 0.6715,
+      "status": "ok",
+      "hypothesis": "SQNR 0.671 below best 0.673; mutate scale/warp/dimension"
+    },
+    {
+      "gen": 2,
+      "cfg": {
+        "family": "sketch",
+        "dim": 8,
+        "a": 1.0,
+        "scale": 1.0,
+        "dither": 0.0,
+        "warp": true,
+        "rotate": true,
+        "seed": 1
+      },
+      "sqnr": 0.1186,
+      "status": "ok",
+      "hypothesis": "SQNR 0.119 below best 0.673; mutate scale/warp/dimension"
+    },
+    {
+      "gen": 3,
+      "cfg": {
+        "family": "sketch",
+        "dim": 16,
+        "a": 1.0,
+        "scale": 1.0,
+        "dither": 0.0,
+        "warp": false,
+        "rotate": true,
+        "seed": 2
+      },
+      "sqnr": 0.1352,
+      "status": "ok",
+      "hypothesis": "SQNR 0.135 below best 0.673; mutate scale/warp/dimension"
+    },
+    {
+      "gen": 4,
+      "cfg": {
+        "family": "sketch",
+        "dim": 8,
+        "a": 1.0,
+        "scale": 0.9758,
+        "dither": 0.0,
+        "warp": false,
+        "rotate": true,
+        "seed": 3
+      },
+      "sqnr": 2.2401,
+      "status": "ok",
+      "hypothesis": "new best 2.240"
+    },
+    {
+      "gen": 5,
+      "cfg": {
+        "family": "sketch",
+        "dim": 8,
+        "a": 1.2823,
+        "scale": 0.9758,
+        "dither": 0.0,
+        "warp": false,
+        "rotate": true,
+        "seed": 4
+      },
+      "sqnr": -1.2047,
+      "status": "ok",
+      "hypothesis": "SQNR -1.205 below best 2.240; mutate scale/warp/dimension"
+    },
+    {
+      "gen": 6,
+      "cfg": {
+        "family": "rns",
+        "dim": 8,
+        "a": 1.0,
+        "scale": 0.9758,
+        "dither": 0.0,
+        "warp": false,
+        "rotate": true,
+        "seed": 5
+      },
+      "sqnr": -1000000000.0,
+      "status": "AttributeError: 'Tensor' object has no attribute 'scale_'",
+      "hypothesis": "execution/math failure; mutate warp/scale and retry"
+    },
+    {
+      "gen": 7,
+      "cfg": {
+        "family": "sketch",
+        "dim": 8,
+        "a": 1.0,
+        "scale": 0.9758,
+        "dither": 0.0,
+        "warp": true,
+        "rotate": true,
+        "seed": 6
+      },
+      "sqnr": 0.0744,
+      "status": "ok",
+      "hypothesis": "SQNR 0.074 below best 2.240; mutate scale/warp/dimension"
+    },
+    {
+      "gen": 8,
+      "cfg": {
+        "family": "sketch",
+        "dim": 8,
+        "a": 1.0,
+        "scale": 0.9758,
+        "dither": 0.0,
+        "warp": false,
+        "rotate": false,
+        "seed": 7
+      },
+      "sqnr": 10.0274,
+      "status": "ok",
+      "hypothesis": "new best 10.027"
+    },
+    {
+      "gen": 9,
+      "cfg": {
+        "family": "sketch",
+        "dim": 8,
+        "a": 0.637,
+        "scale": 0.9758,
+        "dither": 0.0,
+        "warp": false,
+        "rotate": false,
+        "seed": 8
+      },
+      "sqnr": 10.0274,
+      "status": "ok",
+      "hypothesis": "new best 10.027"
+    },
+    {
+      "gen": 10,
+      "cfg": {
+        "family": "sketch",
+        "dim": 8,
+        "a": 0.637,
+        "scale": 0.9758,
+        "dither": 0.0,
+        "warp": false,
+        "rotate": true,
+        "seed": 9
+      },
+      "sqnr": 2.188,
+      "status": "ok",
+      "hypothesis": "SQNR 2.188 below best 10.027; mutate scale/warp/dimension"
+    },
+    {
+      "gen": 11,
+      "cfg": {
+        "family": "rns",
+        "dim": 8,
+        "a": 0.637,
+        "scale": 0.9758,
+        "dither": 0.0,
+        "warp": false,
+        "rotate": false,
+        "seed": 10
+      },
+      "sqnr": -1000000000.0,
+      "status": "AttributeError: 'Tensor' object has no attribute 'scale_'",
+      "hypothesis": "execution/math failure; mutate warp/scale and retry"
+    },
+    {
+      "gen": 12,
+      "cfg": {
+        "family": "sketch",
+        "dim": 8,
+        "a": 0.5656,
+        "scale": 0.9758,
+        "dither": 0.0,
+        "warp": false,
+        "rotate": false,
+        "seed": 11
+      },
+      "sqnr": 10.0274,
+      "status": "ok",
+      "hypothesis": "new best 10.027"
+    },
+    {
+      "gen": 13,
+      "cfg": {
+        "family": "sketch",
+        "dim": 8,
+        "a": 0.5656,
+        "scale": 0.8971,
+        "dither": 0.0,
+        "warp": false,
+        "rotate": false,
+        "seed": 12
+      },
+      "sqnr": 10.0107,
+      "status": "ok",
+      "hypothesis": "SQNR 10.011 below best 10.027; mutate scale/warp/dimension"
+    },
+    {
+      "gen": 14,
+      "cfg": {
+        "family": "sketch",
+        "dim": 8,
+        "a": 0.5656,
+        "scale": 0.9758,
+        "dither": 0.0,
+        "warp": false,
+        "rotate": true,
+        "seed": 13
+      },
+      "sqnr": 0.8931,
+      "status": "ok",
+      "hypothesis": "SQNR 0.893 below best 10.027; mutate scale/warp/dimension"
+    },
+    {
+      "gen": 15,
+      "cfg": {
+        "family": "sketch",
+        "dim": 8,
+        "a": 0.5656,
+        "scale": 1.0964,
+        "dither": 0.0,
+        "warp": false,
+        "rotate": false,
+        "seed": 14
+      },
+      "sqnr": 9.6201,
+      "status": "ok",
+      "hypothesis": "SQNR 9.620 below best 10.027; mutate scale/warp/dimension"
+    },
+    {
+      "gen": 16,
+      "cfg": {
+        "family": "sketch",
+        "dim": 8,
+        "a": 0.8274,
+        "scale": 0.9758,
+        "dither": 0.0,
+        "warp": false,
+        "rotate": false,
+        "seed": 15
+      },
+      "sqnr": 10.0274,
+      "status": "ok",
+      "hypothesis": "new best 10.027"
+    },
+    {
+      "gen": 17,
+      "cfg": {
+        "family": "chaos",
+        "dim": 8,
+        "a": 0.8274,
+        "scale": 0.9758,
+        "dither": 0.0,
+        "warp": false,
+        "rotate": false,
+        "seed": 16
+      },
+      "sqnr": 8.3475,
+      "status": "ok",
+      "hypothesis": "SQNR 8.348 below best 10.027; mutate scale/warp/dimension"
+    },
+    {
+      "gen": 18,
+      "cfg": {
+        "family": "sketch",
+        "dim": 8,
+        "a": 0.8274,
+        "scale": 0.8495,
+        "dither": 0.0,
+        "warp": false,
+        "rotate": false,
+        "seed": 17
+      },
+      "sqnr": 9.8613,
+      "status": "ok",
+      "hypothesis": "SQNR 9.861 below best 10.027; mutate scale/warp/dimension"
+    },
+    {
+      "gen": 19,
+      "cfg": {
+        "family": "sketch",
+        "dim": 8,
+        "a": 0.8274,
+        "scale": 0.9758,
+        "dither": 0.0,
+        "warp": true,
+        "rotate": false,
+        "seed": 18
+      },
+      "sqnr": 9.3403,
+      "status": "ok",
+      "hypothesis": "SQNR 9.340 below best 10.027; mutate scale/warp/dimension"
+    },
+    {
+      "gen": 20,
+      "cfg": {
+        "family": "sketch",
+        "dim": 24,
+        "a": 0.8274,
+        "scale": 0.9758,
+        "dither": 0.0,
+        "warp": false,
+        "rotate": false,
+        "seed": 19
+      },
+      "sqnr": 10.0338,
+      "status": "ok",
+      "hypothesis": "new best 10.034"
+    },
+    {
+      "gen": 21,
+      "cfg": {
+        "family": "sketch",
+        "dim": 24,
+        "a": 0.8274,
+        "scale": 0.9758,
+        "dither": 0,
+        "warp": false,
+        "rotate": false,
+        "seed": 20
+      },
+      "sqnr": 10.0338,
+      "status": "ok",
+      "hypothesis": "new best 10.034"
+    },
+    {
+      "gen": 22,
+      "cfg": {
+        "family": "sketch",
+        "dim": 8,
+        "a": 0.8274,
+        "scale": 0.9758,
+        "dither": 0,
+        "warp": false,
+        "rotate": false,
+        "seed": 21
+      },
+      "sqnr": 10.0274,
+      "status": "ok",
+      "hypothesis": "SQNR 10.027 below best 10.034; mutate scale/warp/dimension"
+    },
+    {
+      "gen": 23,
+      "cfg": {
+        "family": "sketch",
+        "dim": 16,
+        "a": 0.8274,
+        "scale": 0.9758,
+        "dither": 0,
+        "warp": false,
+        "rotate": false,
+        "seed": 22
+      },
+      "sqnr": 10.0172,
+      "status": "ok",
+      "hypothesis": "SQNR 10.017 below best 10.034; mutate scale/warp/dimension"
+    },
+    {
+      "gen": 24,
+      "cfg": {
+        "family": "sketch",
+        "dim": 24,
+        "a": 0.8274,
+        "scale": 0.9758,
+        "dither": 0,
+        "warp": false,
+        "rotate": true,
+        "seed": 23
+      },
+      "sqnr": -1000000000.0,
+      "status": "RuntimeError: The size of tensor a (32) must match the size of tensor b (24) at non-singleton dimension 1",
+      "hypothesis": "execution/math failure; mutate warp/scale and retry"
+    },
+    {
+      "gen": 25,
+      "cfg": {
+        "family": "rns",
+        "dim": 24,
+        "a": 0.8274,
+        "scale": 0.9758,
+        "dither": 0,
+        "warp": false,
+        "rotate": false,
+        "seed": 24
+      },
+      "sqnr": -1000000000.0,
+      "status": "AttributeError: 'Tensor' object has no attribute 'scale_'",
+      "hypothesis": "execution/math failure; mutate warp/scale and retry"
+    },
+    {
+      "gen": 26,
+      "cfg": {
+        "family": "rns",
+        "dim": 24,
+        "a": 0.8274,
+        "scale": 0.9758,
+        "dither": 0,
+        "warp": false,
+        "rotate": false,
+        "seed": 25
+      },
+      "sqnr": -1000000000.0,
+      "status": "AttributeError: 'Tensor' object has no attribute 'scale_'",
+      "hypothesis": "execution/math failure; mutate warp/scale and retry"
+    },
+    {
+      "gen": 27,
+      "cfg": {
+        "family": "sketch",
+        "dim": 24,
+        "a": 0.8274,
+        "scale": 0.9758,
+        "dither": 0,
+        "warp": true,
+        "rotate": false,
+        "seed": 26
+      },
+      "sqnr": 9.3585,
+      "status": "ok",
+      "hypothesis": "SQNR 9.358 below best 10.034; mutate scale/warp/dimension"
+    },
+    {
+      "gen": 28,
+      "cfg": {
+        "family": "sketch",
+        "dim": 24,
+        "a": 0.7377,
+        "scale": 0.9758,
+        "dither": 0,
+        "warp": false,
+        "rotate": false,
+        "seed": 27
+      },
+      "sqnr": 10.0338,
+      "status": "ok",
+      "hypothesis": "new best 10.034"
+    },
+    {
+      "gen": 29,
+      "cfg": {
+        "family": "sketch",
+        "dim": 24,
+        "a": 0.7377,
+        "scale": 1.1074,
+        "dither": 0,
+        "warp": false,
+        "rotate": false,
+        "seed": 28
+      },
+      "sqnr": 9.5791,
+      "status": "ok",
+      "hypothesis": "SQNR 9.579 below best 10.034; mutate scale/warp/dimension"
+    },
+    {
+      "gen": 30,
+      "cfg": {
+        "family": "sketch",
+        "dim": 24,
+        "a": 1.195,
+        "scale": 0.9758,
+        "dither": 0,
+        "warp": false,
+        "rotate": false,
+        "seed": 29
+      },
+      "sqnr": 10.0338,
+      "status": "ok",
+      "hypothesis": "new best 10.034"
+    },
+    {
+      "gen": 31,
+      "cfg": {
+        "family": "sketch",
+        "dim": 24,
+        "a": 1.195,
+        "scale": 0.8406,
+        "dither": 0,
+        "warp": false,
+        "rotate": false,
+        "seed": 30
+      },
+      "sqnr": 9.8179,
+      "status": "ok",
+      "hypothesis": "SQNR 9.818 below best 10.034; mutate scale/warp/dimension"
+    },
+    {
+      "gen": 32,
+      "cfg": {
+        "family": "sketch",
+        "dim": 24,
+        "a": 1.195,
+        "scale": 0.9758,
+        "dither": 0,
+        "warp": false,
+        "rotate": false,
+        "seed": 31
+      },
+      "sqnr": 10.0338,
+      "status": "ok",
+      "hypothesis": "new best 10.034"
+    },
+    {
+      "gen": 33,
+      "cfg": {
+        "family": "sketch",
+        "dim": 24,
+        "a": 1.195,
+        "scale": 0.9758,
+        "dither": 0,
+        "warp": true,
+        "rotate": false,
+        "seed": 32
+      },
+      "sqnr": 8.5475,
+      "status": "ok",
+      "hypothesis": "SQNR 8.547 below best 10.034; mutate scale/warp/dimension"
+    },
+    {
+      "gen": 34,
+      "cfg": {
+        "family": "sketch",
+        "dim": 16,
+        "a": 1.195,
+        "scale": 0.9758,
+        "dither": 0,
+        "warp": false,
+        "rotate": false,
+        "seed": 33
+      },
+      "sqnr": 10.0172,
+      "status": "ok",
+      "hypothesis": "SQNR 10.017 below best 10.034; mutate scale/warp/dimension"
+    },
+    {
+      "gen": 35,
+      "cfg": {
+        "family": "sketch",
+        "dim": 24,
+        "a": 1.195,
+        "scale": 0.9758,
+        "dither": 0,
+        "warp": false,
+        "rotate": true,
+        "seed": 34
+      },
+      "sqnr": -1000000000.0,
+      "status": "RuntimeError: The size of tensor a (32) must match the size of tensor b (24) at non-singleton dimension 1",
+      "hypothesis": "execution/math failure; mutate warp/scale and retry"
+    },
+    {
+      "gen": 36,
+      "cfg": {
+        "family": "sketch",
+        "dim": 24,
+        "a": 1.195,
+        "scale": 1.0819,
+        "dither": 0,
+        "warp": false,
+        "rotate": false,
+        "seed": 35
+      },
+      "sqnr": 9.7009,
+      "status": "ok",
+      "hypothesis": "SQNR 9.701 below best 10.034; mutate scale/warp/dimension"
+    },
+    {
+      "gen": 37,
+      "cfg": {
+        "family": "sketch",
+        "dim": 16,
+        "a": 1.195,
+        "scale": 0.9758,
+        "dither": 0,
+        "warp": false,
+        "rotate": false,
+        "seed": 36
+      },
+      "sqnr": 10.0172,
+      "status": "ok",
+      "hypothesis": "SQNR 10.017 below best 10.034; mutate scale/warp/dimension"
+    },
+    {
+      "gen": 38,
+      "cfg": {
+        "family": "sketch",
+        "dim": 24,
+        "a": 1.195,
+        "scale": 0.9758,
+        "dither": 0.152,
+        "warp": false,
+        "rotate": false,
+        "seed": 37
+      },
+      "sqnr": 10.0253,
+      "status": "ok",
+      "hypothesis": "SQNR 10.025 below best 10.034; mutate scale/warp/dimension"
+    },
+    {
+      "gen": 39,
+      "cfg": {
+        "family": "sketch",
+        "dim": 24,
+        "a": 1.195,
+        "scale": 0.9758,
+        "dither": 0,
+        "warp": true,
+        "rotate": false,
+        "seed": 38
+      },
+      "sqnr": 8.5475,
+      "status": "ok",
+      "hypothesis": "SQNR 8.547 below best 10.034; mutate scale/warp/dimension"
+    },
+    {
+      "gen": 40,
+      "cfg": {
+        "family": "sketch",
+        "dim": 24,
+        "a": 1.195,
+        "scale": 1.0147,
+        "dither": 0,
+        "warp": false,
+        "rotate": false,
+        "seed": 39
+      },
+      "sqnr": 9.9515,
+      "status": "ok",
+      "hypothesis": "SQNR 9.952 below best 10.034; mutate scale/warp/dimension"
+    },
+    {
+      "gen": 41,
+      "cfg": {
+        "family": "sketch",
+        "dim": 24,
+        "a": 1.195,
+        "scale": 0.9758,
+        "dither": 0,
+        "warp": true,
+        "rotate": false,
+        "seed": 40
+      },
+      "sqnr": 8.5475,
+      "status": "ok",
+      "hypothesis": "SQNR 8.547 below best 10.034; mutate scale/warp/dimension"
+    },
+    {
+      "gen": 42,
+      "cfg": {
+        "family": "rns",
+        "dim": 24,
+        "a": 1.195,
+        "scale": 0.9758,
+        "dither": 0,
+        "warp": false,
+        "rotate": false,
+        "seed": 41
+      },
+      "sqnr": -1000000000.0,
+      "status": "AttributeError: 'Tensor' object has no attribute 'scale_'",
+      "hypothesis": "execution/math failure; mutate warp/scale and retry"
+    },
+    {
+      "gen": 43,
+      "cfg": {
+        "family": "sketch",
+        "dim": 24,
+        "a": 0.9165,
+        "scale": 0.9758,
+        "dither": 0,
+        "warp": false,
+        "rotate": false,
+        "seed": 42
+      },
+      "sqnr": 10.0338,
+      "status": "ok",
+      "hypothesis": "new best 10.034"
+    },
+    {
+      "gen": 44,
+      "cfg": {
+        "family": "sketch",
+        "dim": 24,
+        "a": 0.9165,
+        "scale": 0.8744,
+        "dither": 0,
+        "warp": false,
+        "rotate": false,
+        "seed": 43
+      },
+      "sqnr": 9.9512,
+      "status": "ok",
+      "hypothesis": "SQNR 9.951 below best 10.034; mutate scale/warp/dimension"
+    },
+    {
+      "gen": 45,
+      "cfg": {
+        "family": "sketch",
+        "dim": 24,
+        "a": 0.9165,
+        "scale": 0.9758,
+        "dither": 0,
+        "warp": false,
+        "rotate": false,
+        "seed": 44
+      },
+      "sqnr": 10.0338,
+      "status": "ok",
+      "hypothesis": "new best 10.034"
+    },
+    {
+      "gen": 46,
+      "cfg": {
+        "family": "sketch",
+        "dim": 24,
+        "a": 0.9165,
+        "scale": 0.9758,
+        "dither": 0,
+        "warp": false,
+        "rotate": true,
+        "seed": 45
+      },
+      "sqnr": -1000000000.0,
+      "status": "RuntimeError: The size of tensor a (32) must match the size of tensor b (24) at non-singleton dimension 1",
+      "hypothesis": "execution/math failure; mutate warp/scale and retry"
+    },
+    {
+      "gen": 47,
+      "cfg": {
+        "family": "sketch",
+        "dim": 24,
+        "a": 0.6272,
+        "scale": 0.9758,
+        "dither": 0,
+        "warp": false,
+        "rotate": false,
+        "seed": 46
+      },
+      "sqnr": 10.0338,
+      "status": "ok",
+      "hypothesis": "new best 10.034"
+    },
+    {
+      "gen": 48,
+      "cfg": {
+        "family": "sketch",
+        "dim": 24,
+        "a": 0.6272,
+        "scale": 0.9758,
+        "dither": 0,
+        "warp": true,
+        "rotate": false,
+        "seed": 47
+      },
+      "sqnr": 9.7043,
+      "status": "ok",
+      "hypothesis": "SQNR 9.704 below best 10.034; mutate scale/warp/dimension"
+    },
+    {
+      "gen": 49,
+      "cfg": {
+        "family": "sketch",
+        "dim": 24,
+        "a": 0.6272,
+        "scale": 0.9492,
+        "dither": 0,
+        "warp": false,
+        "rotate": false,
+        "seed": 48
+      },
+      "sqnr": 10.0557,
+      "status": "ok",
+      "hypothesis": "new best 10.056"
+    }
+  ]
+}

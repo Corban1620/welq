@@ -1,0 +1,18 @@
+{
+  "model.layers.1.mlp.gate_proj": {
+    "key": "model.layers.1.mlp.gate_proj",
+    "cpu_decode_s": 5.33,
+    "gpu_decode_s": 1.45,
+    "gpu_encode_s": 0.74,
+    "decode_equal": true,
+    "pack_equal": true
+  },
+  "model.layers.1.mlp.down_proj": {
+    "key": "model.layers.1.mlp.down_proj",
+    "cpu_decode_s": 5.34,
+    "gpu_decode_s": 0.98,
+    "gpu_encode_s": 0.62,
+    "decode_equal": true,
+    "pack_equal": true
+  }
+}

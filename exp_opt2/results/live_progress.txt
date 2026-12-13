@@ -1,0 +1,58 @@
+gen 01 MEMORY 9.688 best 9.688
+gen 02 MEMORY 9.688 best 9.688
+gen 03 MEMORY 9.688 best 9.688
+gen 04 MEMORY 9.688 best 9.688
+gen 05 MEMORY 9.688 best 9.688
+gen 01 MEMORY 9.688 best 9.688
+gen 02 MEMORY 9.688 best 9.688
+gen 03 MEMORY 9.688 best 9.688
+gen 04 MEMORY 9.688 best 9.688
+gen 05 MEMORY 9.688 best 9.688
+gen 06 MEMORY 9.688 best 9.688
+gen 07 MEMORY 9.688 best 9.688
+gen 08 MEMORY 9.688 best 9.688
+gen 01 MEMORY 9.688 best 9.688 mem=65536 rules=[1, 1, 1, 1, 1, 1, 1, 1] fb=1.0
+gen 02 MEMORY 9.688 best 9.688 mem=4096 rules=[1, 1, 1, 1, 1, 1, 1, 1] fb=1.0
+gen 03 MEMORY 9.687 best 9.688 mem=256 rules=[1, 1, 1, 1, 1, 1, 1, 1] fb=1.0
+gen 04 MEMORY 9.688 best 9.688 mem=1024 rules=[1, 1, 1, 1, 1, 1, 1, 1] fb=1.0
+gen 05 MEMORY 9.688 best 9.688 mem=1024 rules=[1, 1, 1, 1, 1, 1, 1, 1] fb=1.0
+gen 06 MEMORY 9.688 best 9.688 mem=1024 rules=[1, 1, 1, 1, 1, 1, 1, 1] fb=1.0
+gen 07 MEMORY 9.688 best 9.688 mem=65536 rules=[1, 1, 1, 1, 1, 1, 1, 1] fb=1.0
+gen 08 MEMORY 9.688 best 9.688 mem=65536 rules=[1, 1, 1, 1, 1, 1, 1, 1] fb=1.0
+gen 09 MEMORY 9.687 best 9.688 mem=256 rules=[1, 1, 1, 1, 1, 1, 1, 1] fb=1.0
+gen 10 MEMORY 9.688 best 9.688 mem=1024 rules=[1, 1, 1, 1, 1, 1, 1, 1] fb=1.0
+gen 11 RULES 9.687 best 9.688 mem=256 rules=[1, 1, 1, 1, 1, 1, 1, 1] fb=1.0
+gen 12 RULES 9.894 best 9.894 mem=1024 rules=[1, 30, 1, 1, 1, 1, 1, 1] fb=1.0
+gen 13 RULES 9.658 best 9.894 mem=1024 rules=[1, 30, 1, 1, 1, 1, 150, 1] fb=1.0
+gen 14 RULES 9.972 best 9.972 mem=1024 rules=[1, 30, 1, 1, 1, 1, 90, 1] fb=1.0
+gen 15 RULES 9.621 best 9.972 mem=1024 rules=[1, 30, 1, 1, 1, 105, 90, 1] fb=1.0
+gen 16 RULES 9.924 best 9.972 mem=1024 rules=[1, 30, 1, 30, 1, 1, 90, 1] fb=1.0
+gen 17 RULES 9.454 best 9.972 mem=1024 rules=[150, 30, 1, 1, 1, 1, 90, 1] fb=1.0
+gen 18 RULES 9.803 best 9.972 mem=1024 rules=[90, 30, 1, 1, 1, 1, 90, 1] fb=1.0
+gen 19 RULES 9.884 best 9.972 mem=1024 rules=[1, 30, 1, 1, 1, 1, 90, 105] fb=1.0
+gen 20 RULES 9.808 best 9.972 mem=1024 rules=[105, 30, 1, 1, 1, 1, 90, 1] fb=1.0
+gen 21 FEEDBACK 9.983 best 9.983 mem=1024 rules=[1, 30, 1, 1, 1, 90, 90, 1] fb=1.0
+gen 22 FEEDBACK 9.974 best 9.983 mem=1024 rules=[1, 30, 1, 1, 1, 90, 90, 1] fb=0.976
+gen 23 FEEDBACK 9.974 best 9.983 mem=1024 rules=[1, 30, 1, 1, 1, 90, 90, 1] fb=0.976
+gen 24 FEEDBACK 9.930 best 9.983 mem=1024 rules=[1, 30, 1, 1, 1, 90, 90, 1] fb=0.84
+gen 25 FEEDBACK 9.914 best 9.983 mem=1024 rules=[1, 30, 1, 1, 1, 90, 90, 1] fb=0.808
+gen 26 FEEDBACK 10.011 best 10.011 mem=1024 rules=[1, 30, 1, 1, 1, 90, 90, 1] fb=1.131
+gen 27 FEEDBACK 10.016 best 10.016 mem=1024 rules=[1, 30, 1, 1, 1, 90, 90, 1] fb=1.159
+gen 28 FEEDBACK 10.034 best 10.034 mem=1024 rules=[1, 30, 1, 1, 1, 90, 90, 1] fb=1.212
+gen 29 FEEDBACK 10.044 best 10.044 mem=1024 rules=[1, 30, 1, 1, 1, 90, 90, 1] fb=1.24
+gen 30 FEEDBACK 10.048 best 10.048 mem=1024 rules=[1, 30, 1, 1, 1, 90, 90, 1] fb=1.247
+gen 31 INIT_HYBRID 10.095 best 10.095 mem=1024 rules=[1, 30, 1, 1, 1, 90, 90, 1] fb=1.36
+gen 32 INIT_HYBRID 10.095 best 10.095 mem=1024 rules=[1, 30, 1, 1, 1, 90, 90, 1] fb=1.36
+gen 33 INIT_HYBRID 10.095 best 10.095 mem=1024 rules=[1, 30, 1, 1, 1, 90, 90, 1] fb=1.36
+gen 34 INIT_HYBRID 10.083 best 10.095 mem=1024 rules=[1, 30, 1, 1, 1, 90, 90, 1] fb=1.36
+gen 35 INIT_HYBRID 10.095 best 10.095 mem=1024 rules=[1, 30, 1, 1, 1, 90, 90, 1] fb=1.36
+gen 36 INIT_HYBRID 10.132 best 10.132 mem=1024 rules=[1, 30, 1, 1, 1, 90, 90, 1] fb=1.36
+gen 37 INIT_HYBRID 10.133 best 10.133 mem=1024 rules=[1, 30, 1, 1, 1, 90, 90, 1] fb=1.36
+gen 38 INIT_HYBRID 10.095 best 10.133 mem=1024 rules=[1, 30, 1, 1, 1, 90, 90, 1] fb=1.36
+gen 39 INIT_HYBRID 10.133 best 10.133 mem=1024 rules=[1, 30, 1, 1, 1, 90, 90, 1] fb=1.36
+gen 40 INIT_HYBRID 10.133 best 10.133 mem=1024 rules=[1, 30, 1, 1, 1, 90, 90, 1] fb=1.36
+gen 41 INIT_HYBRID 10.094 best 10.133 mem=1024 rules=[1, 30, 1, 1, 1, 90, 90, 1] fb=1.36
+gen 42 INIT_HYBRID 10.133 best 10.133 mem=1024 rules=[1, 30, 1, 1, 1, 90, 90, 1] fb=1.36
+gen 43 INIT_HYBRID 10.102 best 10.133 mem=1024 rules=[1, 30, 1, 1, 1, 90, 90, 1] fb=1.36
+gen 44 INIT_HYBRID 10.133 best 10.133 mem=1024 rules=[1, 30, 1, 1, 1, 90, 90, 1] fb=1.36
+gen 45 INIT_HYBRID 10.081 best 10.133 mem=1024 rules=[1, 30, 1, 1, 1, 90, 90, 1] fb=1.36
