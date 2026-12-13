@@ -1,0 +1,137 @@
+{
+  "model.layers.1.self_attn.q_proj": {
+    "iter0": {
+      "sqnr": 21.813,
+      "rms": 0.3132,
+      "maxd": 0.0995
+    },
+    "A_3G_P322": {
+      "sqnr": 27.634,
+      "rms": 0.3136,
+      "maxd": 0.1206,
+      "sec": 2.5,
+      "trig": {
+        "proactive": 0,
+        "revert": 0
+      }
+    },
+    "B_3G1L_P322": {
+      "sqnr": 27.777,
+      "rms": 0.3087,
+      "maxd": 0.1203,
+      "sec": 2.4,
+      "trig": {
+        "proactive": 0,
+        "revert": 0
+      }
+    }
+  },
+  "model.layers.1.self_attn.k_proj": {
+    "iter0": {
+      "sqnr": 22.218,
+      "rms": 0.3147,
+      "maxd": 0.0595
+    },
+    "A_3G_P322": {
+      "sqnr": 27.938,
+      "rms": 0.3144,
+      "maxd": 0.0795,
+      "sec": 0.9,
+      "trig": {
+        "proactive": 0,
+        "revert": 0
+      }
+    },
+    "B_3G1L_P322": {
+      "sqnr": 28.075,
+      "rms": 0.3096,
+      "maxd": 0.0795,
+      "sec": 1.1,
+      "trig": {
+        "proactive": 0,
+        "revert": 0
+      }
+    }
+  },
+  "model.layers.1.mlp.gate_proj": {
+    "iter0": {
+      "sqnr": 40.916,
+      "rms": 0.2716,
+      "maxd": 0.1513
+    },
+    "A_3G_P322": {
+      "sqnr": 44.206,
+      "rms": 0.2199,
+      "maxd": 0.1513,
+      "sec": 5.4,
+      "trig": {
+        "proactive": 0,
+        "revert": 0
+      }
+    },
+    "B_3G1L_P322": {
+      "sqnr": 44.16,
+      "rms": 0.2177,
+      "maxd": 0.1513,
+      "sec": 6.2,
+      "trig": {
+        "proactive": 0,
+        "revert": 0
+      }
+    }
+  },
+  "model.layers.1.mlp.down_proj": {
+    "iter0": {
+      "sqnr": 13.912,
+      "rms": 0.3165,
+      "maxd": 0.4119
+    },
+    "A_3G_P322": {
+      "sqnr": 20.863,
+      "rms": 0.3152,
+      "maxd": 0.3709,
+      "sec": 8.4,
+      "trig": {
+        "proactive": 0,
+        "revert": 1
+      }
+    },
+    "B_3G1L_P322": {
+      "sqnr": 21.156,
+      "rms": 0.3203,
+      "maxd": 0.3709,
+      "sec": 9.5,
+      "trig": {
+        "proactive": 0,
+        "revert": 1
+      }
+    }
+  },
+  "model.layers.2.mlp.down_proj": {
+    "iter0": {
+      "sqnr": 12.921,
+      "rms": 0.3154,
+      "maxd": 0.2968
+    },
+    "A_3G_P322": {
+      "sqnr": 20.169,
+      "rms": 0.3283,
+      "maxd": 0.2403,
+      "sec": 7.4,
+      "trig": {
+        "proactive": 1,
+        "revert": 0
+      }
+    },
+    "B_3G1L_P322": {
+      "sqnr": 20.454,
+      "rms": 0.3239,
+      "maxd": 0.2543,
+      "sec": 8.4,
+      "trig": {
+        "proactive": 1,
+        "revert": 0
+      }
+    }
+  }
+}

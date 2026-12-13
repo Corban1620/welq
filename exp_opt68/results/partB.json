@@ -1,0 +1,226 @@
+{
+  "modules": [
+    "model.layers.1.self_attn.q_proj",
+    "model.layers.1.mlp.down_proj",
+    "model.layers.16.self_attn.o_proj",
+    "model.layers.7.mlp.up_proj",
+    "model.layers.0.mlp.gate_proj",
+    "model.layers.8.mlp.gate_proj",
+    "model.layers.4.self_attn.o_proj",
+    "model.layers.2.self_attn.o_proj"
+  ],
+  "protos": {
+    "model.layers.1.self_attn.q_proj": {
+      "iter0": {
+        "sqnr": 21.813,
+        "rms": 0.3132,
+        "maxd": 0.0995
+      },
+      "annA": {
+        "sqnr": 27.897,
+        "rms": 0.3102,
+        "maxd": 0.1131,
+        "sec": 3.0
+      },
+      "annB": {
+        "sqnr": 27.848,
+        "rms": 0.312,
+        "maxd": 0.1111,
+        "sec": 2.4
+      },
+      "smooth": {
+        "sqnr": 27.444,
+        "rms": 0.324,
+        "maxd": 0.1327,
+        "gamma": 0.15
+      }
+    },
+    "model.layers.1.mlp.down_proj": {
+      "iter0": {
+        "sqnr": 13.912,
+        "rms": 0.3165,
+        "maxd": 0.4119
+      },
+      "annA": {
+        "sqnr": 21.379,
+        "rms": 0.3499,
+        "maxd": 0.3709,
+        "sec": 9.1
+      },
+      "annB": {
+        "sqnr": 21.331,
+        "rms": 0.3455,
+        "maxd": 0.3743,
+        "sec": 9.1
+      },
+      "smooth": {
+        "sqnr": 20.836,
+        "rms": 0.3373,
+        "maxd": 0.3837,
+        "gamma": 0.15
+      },
+      "P2_right": {
+        "sqnr": 20.008,
+        "rms": 0.3559,
+        "maxd": 2.3899,
+        "sec": 7.5
+      },
+      "P2_dr": {
+        "sqnr": 22.263,
+        "rms": 0.2656,
+        "maxd": 0.3881,
+        "sec": 7.6
+      }
+    },
+    "model.layers.16.self_attn.o_proj": {
+      "iter0": {
+        "sqnr": 12.819,
+        "rms": 0.3219,
+        "maxd": 0.1279
+      },
+      "annA": {
+        "sqnr": 14.372,
+        "rms": 0.2951,
+        "maxd": 0.1055,
+        "sec": 2.4
+      },
+      "annB": {
+        "sqnr": 14.358,
+        "rms": 0.2961,
+        "maxd": 0.1125,
+        "sec": 2.4
+      },
+      "smooth": {
+        "sqnr": 14.204,
+        "rms": 0.3008,
+        "maxd": 0.1055,
+        "gamma": 0.15
+      }
+    },
+    "model.layers.7.mlp.up_proj": {
+      "iter0": {
+        "sqnr": 12.673,
+        "rms": 0.326,
+        "maxd": 0.1194
+      },
+      "annA": {
+        "sqnr": 14.32,
+        "rms": 0.2744,
+        "maxd": 0.1194,
+        "sec": 6.8
+      },
+      "annB": {
+        "sqnr": 14.316,
+        "rms": 0.2748,
+        "maxd": 0.1194,
+        "sec": 6.8
+      },
+      "smooth": {
+        "sqnr": 14.198,
+        "rms": 0.2771,
+        "maxd": 0.1194,
+        "gamma": 0.15
+      }
+    },
+    "model.layers.0.mlp.gate_proj": {
+      "iter0": {
+        "sqnr": 17.366,
+        "rms": 0.3121,
+        "maxd": 0.0973
+      },
+      "annA": {
+        "sqnr": 20.572,
+        "rms": 0.3105,
+        "maxd": 0.122,
+        "sec": 6.8
+      },
+      "annB": {
+        "sqnr": 20.548,
+        "rms": 0.3125,
+        "maxd": 0.1283,
+        "sec": 6.8
+      },
+      "smooth": {
+        "sqnr": 20.276,
+        "rms": 0.3221,
+        "maxd": 0.1305,
+        "gamma": 0.15
+      }
+    },
+    "model.layers.8.mlp.gate_proj": {
+      "iter0": {
+        "sqnr": 16.566,
+        "rms": 0.3285,
+        "maxd": 0.0734
+      },
+      "annA": {
+        "sqnr": 18.074,
+        "rms": 0.2921,
+        "maxd": 0.0734,
+        "sec": 6.8
+      },
+      "annB": {
+        "sqnr": 18.056,
+        "rms": 0.2931,
+        "maxd": 0.0734,
+        "sec": 6.8
+      },
+      "smooth": {
+        "sqnr": 17.933,
+        "rms": 0.2971,
+        "maxd": 0.0734,
+        "gamma": 0.15
+      }
+    },
+    "model.layers.4.self_attn.o_proj": {
+      "iter0": {
+        "sqnr": 13.835,
+        "rms": 0.3054,
+        "maxd": 0.1302
+      },
+      "annA": {
+        "sqnr": 16.652,
+        "rms": 0.2967,
+        "maxd": 0.1285,
+        "sec": 2.4
+      },
+      "annB": {
+        "sqnr": 16.622,
+        "rms": 0.2981,
+        "maxd": 0.1386,
+        "sec": 2.4
+      },
+      "smooth": {
+        "sqnr": 16.399,
+        "rms": 0.3054,
+        "maxd": 0.1429,
+        "gamma": 0.15
+      }
+    },
+    "model.layers.2.self_attn.o_proj": {
+      "iter0": {
+        "sqnr": 14.043,
+        "rms": 0.3054,
+        "maxd": 0.0627
+      },
+      "annA": {
+        "sqnr": 17.599,
+        "rms": 0.3039,
+        "maxd": 0.0756,
+        "sec": 2.4
+      },
+      "annB": {
+        "sqnr": 17.571,
+        "rms": 0.3054,
+        "maxd": 0.0868,
+        "sec": 2.4
+      },
+      "smooth": {
+        "sqnr": 17.308,
+        "rms": 0.3133,
+        "maxd": 0.1029,
+        "gamma": 0.15
+      }
+    }
+  }
+}

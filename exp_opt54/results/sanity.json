@@ -1,0 +1,44 @@
+{
+  "model.layers.1.mlp.gate_proj": {
+    "sqnr": 41.072,
+    "rms": 0.2692,
+    "maxd": 0.1542,
+    "Dmin": 1.0,
+    "Dmax": 13.745
+  },
+  "model.layers.1.mlp.down_proj": {
+    "sqnr": 3.528,
+    "rms": 4.2316,
+    "maxd": 48.4189,
+    "Dmin": 1.0,
+    "Dmax": 38.878
+  },
+  "model.layers.2.mlp.gate_proj": {
+    "sqnr": 42.152,
+    "rms": 0.3068,
+    "maxd": 0.2779,
+    "Dmin": 1.0,
+    "Dmax": 14.754
+  },
+  "model.layers.2.mlp.down_proj": {
+    "sqnr": 5.747,
+    "rms": 7.0374,
+    "maxd": 73.3731,
+    "Dmin": 1.0,
+    "Dmax": 56.853
+  },
+  "model.layers.3.mlp.gate_proj": {
+    "sqnr": 39.116,
+    "rms": 0.2791,
+    "maxd": 0.1361,
+    "Dmin": 1.0,
+    "Dmax": 14.46
+  },
+  "model.layers.3.mlp.down_proj": {
+    "sqnr": 12.413,
+    "rms": 0.4735,
+    "maxd": 2.4385,
+    "Dmin": 1.0,
+    "Dmax": 9.388
+  }
+}

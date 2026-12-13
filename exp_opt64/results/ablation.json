@@ -1,0 +1,116 @@
+{
+  "profile": {
+    "model.layers.1.mlp.gate_proj": {
+      "phases_ms": {
+        "cstar": 137.9,
+        "lookup": 9837.7,
+        "deltaJ": 1555.9,
+        "gupd": 776.1
+      },
+      "total_ms": 12309.8
+    },
+    "model.layers.1.mlp.down_proj": {
+      "phases_ms": {
+        "cstar": 147.3,
+        "lookup": 9722.7,
+        "deltaJ": 1641.5,
+        "gupd": 2174.8
+      },
+      "total_ms": 13692.7
+    }
+  },
+  "ablation": {
+    "model.layers.1.self_attn.q_proj": {
+      "P3K32glob": {
+        "sqnr": 27.36,
+        "rms": 0.3236,
+        "maxd": 0.1636,
+        "eval": {
+          "sqnr": 27.101,
+          "rms": 0.3236,
+          "maxd": 0.1636
+        },
+        "sec": 4.7
+      },
+      "P2K32loc": {
+        "sqnr": 26.611,
+        "rms": 0.3405,
+        "maxd": 0.1636,
+        "eval": {
+          "sqnr": 26.38,
+          "rms": 0.3405,
+          "maxd": 0.1636
+        },
+        "sec": 2.3
+      },
+      "P3K16loc": {
+        "sqnr": 26.563,
+        "rms": 0.3404,
+        "maxd": 0.2245,
+        "eval": {
+          "sqnr": 26.333,
+          "rms": 0.3404,
+          "maxd": 0.2245
+        },
+        "sec": 2.2
+      },
+      "P3K32loc": {
+        "sqnr": 26.863,
+        "rms": 0.3338,
+        "maxd": 0.1636,
+        "eval": {
+          "sqnr": 26.629,
+          "rms": 0.3338,
+          "maxd": 0.1636
+        },
+        "sec": 2.9
+      }
+    },
+    "model.layers.1.mlp.down_proj": {
+      "P3K32glob": {
+        "sqnr": 21.633,
+        "rms": 0.3261,
+        "maxd": 0.3773,
+        "eval": {
+          "sqnr": 20.317,
+          "rms": 0.3261,
+          "maxd": 0.3773
+        },
+        "sec": 15.9
+      },
+      "P2K32loc": {
+        "sqnr": 20.818,
+        "rms": 0.3409,
+        "maxd": 0.5922,
+        "eval": {
+          "sqnr": 19.445,
+          "rms": 0.3409,
+          "maxd": 0.5922
+        },
+        "sec": 11.4
+      },
+      "P3K16loc": {
+        "sqnr": 20.481,
+        "rms": 0.3393,
+        "maxd": 0.5626,
+        "eval": {
+          "sqnr": 19.282,
+          "rms": 0.3393,
+          "maxd": 0.5626
+        },
+        "sec": 10.8
+      },
+      "P3K32loc": {
+        "sqnr": 21.227,
+        "rms": 0.335,
+        "maxd": 0.5461,
+        "eval": {
+          "sqnr": 19.825,
+          "rms": 0.335,
+          "maxd": 0.5461
+        },
+        "sec": 12.6
+      }
+    }
+  }
+}

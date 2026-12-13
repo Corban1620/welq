@@ -1,0 +1,16 @@
+{
+  "selection": {
+    "bcd": "P4a",
+    "exchange": false,
+    "rms_ok": true,
+    "mean_evl": 23.479
+  },
+  "groups": {
+    "('P4a', False)": 23.479,
+    "('P4b', False)": 23.456,
+    "('P5', True)": 23.507,
+    "('P5', False)": 23.499,
+    "('P4a', True)": 23.488,
+    "('P4b', True)": 23.466
+  }
+}

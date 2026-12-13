@@ -1,0 +1,5101 @@
+{
+  "fb": 1.0,
+  "alpha": 0.0,
+  "codebook": {
+    "shape": [
+      65536,
+      8
+    ],
+    "floats": 524288,
+    "bytes_fp16": 1048576,
+    "bytes_fp32": 2097152
+  },
+  "payload_bpw": 2.0,
+  "effective_bpw_with_fp16_scales": 2.006284,
+  "n_modules": 252,
+  "elapsed_s": 1122.8,
+  "overall": {
+    "n": 252,
+    "raw_rms_mean": 0.315864,
+    "raw_rms_max": 0.377542,
+    "h_sqnr_mean": 20.18,
+    "h_sqnr_min": 12.1788,
+    "kl_proxy_mean": 0.016648950597521663
+  },
+  "by_kind": {
+    "attn": {
+      "n": 144,
+      "raw_rms_mean": 0.318826,
+      "raw_rms_max": 0.377542,
+      "h_sqnr_mean": 20.2467,
+      "h_sqnr_min": 12.6989,
+      "kl_proxy_mean": 0.015809319455805097
+    },
+    "gate_proj": {
+      "n": 36,
+      "raw_rms_mean": 0.313948,
+      "raw_rms_max": 0.344613,
+      "h_sqnr_mean": 23.015,
+      "h_sqnr_min": 15.5471,
+      "kl_proxy_mean": 0.007098129399234859
+    },
+    "up_proj": {
+      "n": 36,
+      "raw_rms_mean": 0.310896,
+      "raw_rms_max": 0.324369,
+      "h_sqnr_mean": 18.1414,
+      "h_sqnr_min": 14.1724,
+      "kl_proxy_mean": 0.020305901514624334
+    },
+    "down_proj": {
+      "n": 36,
+      "raw_rms_mean": 0.310903,
+      "raw_rms_max": 0.329574,
+      "h_sqnr_mean": 19.1169,
+      "h_sqnr_min": 12.1788,
+      "kl_proxy_mean": 0.025901345445572065
+    }
+  },
+  "records": [
+    {
+      "key": "model.layers.0.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.09560772776603699,
+      "worst_row_max_abs": 0.09560772776603699,
+      "raw_rms_rel": 0.303239,
+      "raw_mse": 6.233937165234238e-05,
+      "h_sqnr_db": 19.5821,
+      "h_proxy": 0.011010011959090455,
+      "kl_proxy": 0.01076699640902332,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.0.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.0725984275341034,
+      "worst_row_max_abs": 0.0725984275341034,
+      "raw_rms_rel": 0.314542,
+      "raw_mse": 8.205021731555462e-05,
+      "h_sqnr_db": 20.5688,
+      "h_proxy": 0.008772350335755498,
+      "kl_proxy": 0.008772350335755498,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.0.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.051543258130550385,
+      "worst_row_max_abs": 0.051543258130550385,
+      "raw_rms_rel": 0.308971,
+      "raw_mse": 6.178599142003804e-05,
+      "h_sqnr_db": 14.3658,
+      "h_proxy": 0.036594864359463464,
+      "kl_proxy": 0.036594864359463464,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.0.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.17494229972362518,
+      "worst_row_max_abs": 0.17494229972362518,
+      "raw_rms_rel": 0.309649,
+      "raw_mse": 5.863805199624039e-05,
+      "h_sqnr_db": 19.6215,
+      "h_proxy": 0.010910635950594817,
+      "kl_proxy": 0.01329596055473389,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.0.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.08694569766521454,
+      "worst_row_max_abs": 0.08694569766521454,
+      "raw_rms_rel": 0.30776,
+      "raw_mse": 6.149050750536844e-05,
+      "h_sqnr_db": 15.5471,
+      "h_proxy": 0.027879876363392852,
+      "kl_proxy": 0.027879876363392852,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.0.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.07920452952384949,
+      "worst_row_max_abs": 0.07920452952384949,
+      "raw_rms_rel": 0.307096,
+      "raw_mse": 5.440731911221519e-05,
+      "h_sqnr_db": 14.6028,
+      "h_proxy": 0.034651487985214086,
+      "kl_proxy": 0.034651487985214086,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.0.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.1613398939371109,
+      "worst_row_max_abs": 0.1613398939371109,
+      "raw_rms_rel": 0.311689,
+      "raw_mse": 6.826213939348236e-05,
+      "h_sqnr_db": 14.1888,
+      "h_proxy": 0.038117547388598336,
+      "kl_proxy": 0.04025706326106334,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.1.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.07073283195495605,
+      "worst_row_max_abs": 0.07073283195495605,
+      "raw_rms_rel": 0.314057,
+      "raw_mse": 5.212295945966616e-05,
+      "h_sqnr_db": 19.9117,
+      "h_proxy": 0.010205368797267448,
+      "kl_proxy": 0.010247946418716875,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.1.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.060403525829315186,
+      "worst_row_max_abs": 0.060403525829315186,
+      "raw_rms_rel": 0.318455,
+      "raw_mse": 6.412176298908889e-05,
+      "h_sqnr_db": 20.1321,
+      "h_proxy": 0.009700518297977244,
+      "kl_proxy": 0.009700518297977244,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.1.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.05141337215900421,
+      "worst_row_max_abs": 0.05141337215900421,
+      "raw_rms_rel": 0.313041,
+      "raw_mse": 7.037028262857348e-05,
+      "h_sqnr_db": 14.2942,
+      "h_proxy": 0.03720319183269201,
+      "kl_proxy": 0.03720319183269201,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.1.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.08727045357227325,
+      "worst_row_max_abs": 0.08727045357227325,
+      "raw_rms_rel": 0.309331,
+      "raw_mse": 6.096967263147235e-05,
+      "h_sqnr_db": 13.9801,
+      "h_proxy": 0.03999353636435941,
+      "kl_proxy": 0.03907755501313551,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.1.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.9862496256828308,
+      "worst_row_max_abs": 0.9862496256828308,
+      "raw_rms_rel": 0.344613,
+      "raw_mse": 5.377138950279914e-05,
+      "h_sqnr_db": 28.8666,
+      "h_proxy": 0.00129820552913366,
+      "kl_proxy": 0.00129820552913366,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.1.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.13169807195663452,
+      "worst_row_max_abs": 0.13169807195663452,
+      "raw_rms_rel": 0.301956,
+      "raw_mse": 1.960537520062644e-05,
+      "h_sqnr_db": 17.7175,
+      "h_proxy": 0.01691409275197775,
+      "kl_proxy": 0.01691409275197775,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.1.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.4447006583213806,
+      "worst_row_max_abs": 0.4447006583213806,
+      "raw_rms_rel": 0.329574,
+      "raw_mse": 3.0763338145334274e-05,
+      "h_sqnr_db": 12.1788,
+      "h_proxy": 0.06055141734515608,
+      "kl_proxy": 0.06693301222838699,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.2.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.06595194339752197,
+      "worst_row_max_abs": 0.06595194339752197,
+      "raw_rms_rel": 0.308528,
+      "raw_mse": 5.938015601714142e-05,
+      "h_sqnr_db": 18.0515,
+      "h_proxy": 0.015662005574759854,
+      "kl_proxy": 0.015396242107042055,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.2.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.07589058578014374,
+      "worst_row_max_abs": 0.07589058578014374,
+      "raw_rms_rel": 0.312818,
+      "raw_mse": 6.847475015092641e-05,
+      "h_sqnr_db": 18.2246,
+      "h_proxy": 0.015050043160500357,
+      "kl_proxy": 0.015050043160500357,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.2.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.047801341861486435,
+      "worst_row_max_abs": 0.047801341861486435,
+      "raw_rms_rel": 0.309441,
+      "raw_mse": 7.273480878211558e-05,
+      "h_sqnr_db": 13.8045,
+      "h_proxy": 0.041644231311824084,
+      "kl_proxy": 0.041644231311824084,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.2.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.08547480404376984,
+      "worst_row_max_abs": 0.08547480404376984,
+      "raw_rms_rel": 0.309576,
+      "raw_mse": 6.299868982750922e-05,
+      "h_sqnr_db": 13.1611,
+      "h_proxy": 0.04829333450184911,
+      "kl_proxy": 0.04790541575334458,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.2.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.8892620801925659,
+      "worst_row_max_abs": 0.8892620801925659,
+      "raw_rms_rel": 0.325861,
+      "raw_mse": 3.3899119443958625e-05,
+      "h_sqnr_db": 28.4955,
+      "h_proxy": 0.0014139995042836287,
+      "kl_proxy": 0.0014139995042836287,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.2.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.23221205174922943,
+      "worst_row_max_abs": 0.23221205174922943,
+      "raw_rms_rel": 0.294571,
+      "raw_mse": 2.2409867597161792e-05,
+      "h_sqnr_db": 34.4946,
+      "h_proxy": 0.0003552522949413757,
+      "kl_proxy": 0.0003552522949413757,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.2.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.19430404901504517,
+      "worst_row_max_abs": 0.19430404901504517,
+      "raw_rms_rel": 0.322009,
+      "raw_mse": 2.811695412674453e-05,
+      "h_sqnr_db": 12.1893,
+      "h_proxy": 0.06040394173714882,
+      "kl_proxy": 0.06367058811257206,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.3.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.072115957736969,
+      "worst_row_max_abs": 0.072115957736969,
+      "raw_rms_rel": 0.309181,
+      "raw_mse": 5.842382233822718e-05,
+      "h_sqnr_db": 19.4651,
+      "h_proxy": 0.011310683938986675,
+      "kl_proxy": 0.011220250516392647,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.3.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.06756963580846786,
+      "worst_row_max_abs": 0.06756963580846786,
+      "raw_rms_rel": 0.313451,
+      "raw_mse": 6.523923366330564e-05,
+      "h_sqnr_db": 19.546,
+      "h_proxy": 0.011102012235930974,
+      "kl_proxy": 0.011102012235930974,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.3.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.049411043524742126,
+      "worst_row_max_abs": 0.049411043524742126,
+      "raw_rms_rel": 0.310106,
+      "raw_mse": 7.533240568591282e-05,
+      "h_sqnr_db": 13.897,
+      "h_proxy": 0.04076573012654749,
+      "kl_proxy": 0.04076573012654749,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.3.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.08940473943948746,
+      "worst_row_max_abs": 0.08940473943948746,
+      "raw_rms_rel": 0.309113,
+      "raw_mse": 6.425784522434697e-05,
+      "h_sqnr_db": 13.4912,
+      "h_proxy": 0.04475909676411105,
+      "kl_proxy": 0.04434299039694707,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.3.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 1.2098575830459595,
+      "worst_row_max_abs": 1.2098575830459595,
+      "raw_rms_rel": 0.319038,
+      "raw_mse": 5.7859488151734695e-05,
+      "h_sqnr_db": 24.9894,
+      "h_proxy": 0.0031700214760242164,
+      "kl_proxy": 0.0031700214760242164,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.3.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.12272538989782333,
+      "worst_row_max_abs": 0.12272538989782333,
+      "raw_rms_rel": 0.301881,
+      "raw_mse": 2.8013788323733024e-05,
+      "h_sqnr_db": 18.3319,
+      "h_proxy": 0.014682815821098608,
+      "kl_proxy": 0.014682815821098608,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.3.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.15647020936012268,
+      "worst_row_max_abs": 0.15647020936012268,
+      "raw_rms_rel": 0.31222,
+      "raw_mse": 3.563871359801851e-05,
+      "h_sqnr_db": 12.4487,
+      "h_proxy": 0.05690189811678509,
+      "kl_proxy": 0.05931771439705194,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.4.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.06855854392051697,
+      "worst_row_max_abs": 0.06855854392051697,
+      "raw_rms_rel": 0.306433,
+      "raw_mse": 6.108923844294623e-05,
+      "h_sqnr_db": 18.1008,
+      "h_proxy": 0.015485173329231446,
+      "kl_proxy": 0.015524431213239976,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.4.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.07271996885538101,
+      "worst_row_max_abs": 0.07271996885538101,
+      "raw_rms_rel": 0.309802,
+      "raw_mse": 6.832426879554987e-05,
+      "h_sqnr_db": 17.8083,
+      "h_proxy": 0.01656418285413271,
+      "kl_proxy": 0.01656418285413271,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.4.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.050708360970020294,
+      "worst_row_max_abs": 0.050708360970020294,
+      "raw_rms_rel": 0.307705,
+      "raw_mse": 7.530044240411371e-05,
+      "h_sqnr_db": 13.3102,
+      "h_proxy": 0.046664175257449675,
+      "kl_proxy": 0.046664175257449675,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.4.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.11620473861694336,
+      "worst_row_max_abs": 0.11620473861694336,
+      "raw_rms_rel": 0.30679,
+      "raw_mse": 6.602140638278797e-05,
+      "h_sqnr_db": 12.9131,
+      "h_proxy": 0.051131833756851444,
+      "kl_proxy": 0.052648604627157404,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.4.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.20391587913036346,
+      "worst_row_max_abs": 0.20391587913036346,
+      "raw_rms_rel": 0.312012,
+      "raw_mse": 0.00010171234316658229,
+      "h_sqnr_db": 34.0287,
+      "h_proxy": 0.00039548834751937514,
+      "kl_proxy": 0.00039548834751937514,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.4.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.0723739042878151,
+      "worst_row_max_abs": 0.0723739042878151,
+      "raw_rms_rel": 0.307172,
+      "raw_mse": 4.4434545998228714e-05,
+      "h_sqnr_db": 16.8484,
+      "h_proxy": 0.020661502303269207,
+      "kl_proxy": 0.020661502303269207,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.4.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.18924874067306519,
+      "worst_row_max_abs": 0.18924874067306519,
+      "raw_rms_rel": 0.308933,
+      "raw_mse": 5.029212843510322e-05,
+      "h_sqnr_db": 16.8564,
+      "h_proxy": 0.020623201837928203,
+      "kl_proxy": 0.023584774294222562,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.5.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.10122177749872208,
+      "worst_row_max_abs": 0.10122177749872208,
+      "raw_rms_rel": 0.306942,
+      "raw_mse": 6.119339377619326e-05,
+      "h_sqnr_db": 18.5792,
+      "h_proxy": 0.013870105542888056,
+      "kl_proxy": 0.013862406200056696,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.5.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.07037155330181122,
+      "worst_row_max_abs": 0.07037155330181122,
+      "raw_rms_rel": 0.311751,
+      "raw_mse": 6.609511910937726e-05,
+      "h_sqnr_db": 19.3904,
+      "h_proxy": 0.011506868588929787,
+      "kl_proxy": 0.011506868588929787,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.5.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.048797138035297394,
+      "worst_row_max_abs": 0.048797138035297394,
+      "raw_rms_rel": 0.309033,
+      "raw_mse": 7.319309952436015e-05,
+      "h_sqnr_db": 13.8216,
+      "h_proxy": 0.04148012355982191,
+      "kl_proxy": 0.04148012355982191,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.5.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.12419916689395905,
+      "worst_row_max_abs": 0.12419916689395905,
+      "raw_rms_rel": 0.306745,
+      "raw_mse": 6.187125109136105e-05,
+      "h_sqnr_db": 13.2558,
+      "h_proxy": 0.04725182570963658,
+      "kl_proxy": 0.04727010994759056,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.5.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.21070006489753723,
+      "worst_row_max_abs": 0.21070006489753723,
+      "raw_rms_rel": 0.31076,
+      "raw_mse": 0.00010716874385252595,
+      "h_sqnr_db": 31.5953,
+      "h_proxy": 0.0006925865204939208,
+      "kl_proxy": 0.0006925865204939208,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.5.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.07053285837173462,
+      "worst_row_max_abs": 0.07053285837173462,
+      "raw_rms_rel": 0.305466,
+      "raw_mse": 5.568767664954066e-05,
+      "h_sqnr_db": 14.1733,
+      "h_proxy": 0.03825365668857104,
+      "kl_proxy": 0.03825365668857104,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.5.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.14072169363498688,
+      "worst_row_max_abs": 0.14072169363498688,
+      "raw_rms_rel": 0.306464,
+      "raw_mse": 5.690469697583467e-05,
+      "h_sqnr_db": 13.9622,
+      "h_proxy": 0.04015880971150753,
+      "kl_proxy": 0.04488727552809812,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.6.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.1523885726928711,
+      "worst_row_max_abs": 0.1523885726928711,
+      "raw_rms_rel": 0.305905,
+      "raw_mse": 6.403480074368417e-05,
+      "h_sqnr_db": 18.4844,
+      "h_proxy": 0.01417620364589813,
+      "kl_proxy": 0.014091663883132993,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.6.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.0626029521226883,
+      "worst_row_max_abs": 0.0626029521226883,
+      "raw_rms_rel": 0.308887,
+      "raw_mse": 6.597708852495998e-05,
+      "h_sqnr_db": 19.1911,
+      "h_proxy": 0.012047390515701206,
+      "kl_proxy": 0.012047390515701206,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.6.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.04792017489671707,
+      "worst_row_max_abs": 0.04792017489671707,
+      "raw_rms_rel": 0.308514,
+      "raw_mse": 7.543061656178907e-05,
+      "h_sqnr_db": 13.2748,
+      "h_proxy": 0.047045301633153326,
+      "kl_proxy": 0.047045301633153326,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.6.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.1895173192024231,
+      "worst_row_max_abs": 0.1895173192024231,
+      "raw_rms_rel": 0.305748,
+      "raw_mse": 6.664997636107728e-05,
+      "h_sqnr_db": 12.6989,
+      "h_proxy": 0.05371693011947331,
+      "kl_proxy": 0.05531268109404159,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.6.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.18415910005569458,
+      "worst_row_max_abs": 0.18415910005569458,
+      "raw_rms_rel": 0.313931,
+      "raw_mse": 9.87648600130342e-05,
+      "h_sqnr_db": 30.0256,
+      "h_proxy": 0.0009941338640672328,
+      "kl_proxy": 0.0009941338640672328,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.6.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.0784296989440918,
+      "worst_row_max_abs": 0.0784296989440918,
+      "raw_rms_rel": 0.305855,
+      "raw_mse": 5.971948121441528e-05,
+      "h_sqnr_db": 14.1724,
+      "h_proxy": 0.03826168412359491,
+      "kl_proxy": 0.03826168412359491,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.6.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.18388748168945312,
+      "worst_row_max_abs": 0.18388748168945312,
+      "raw_rms_rel": 0.305173,
+      "raw_mse": 5.995015817461535e-05,
+      "h_sqnr_db": 16.6993,
+      "h_proxy": 0.021383030775073173,
+      "kl_proxy": 0.03878948255459183,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.7.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.08642470091581345,
+      "worst_row_max_abs": 0.08642470091581345,
+      "raw_rms_rel": 0.306187,
+      "raw_mse": 6.102297629695386e-05,
+      "h_sqnr_db": 20.4491,
+      "h_proxy": 0.009017526794174068,
+      "kl_proxy": 0.008858949806082534,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.7.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.0673627257347107,
+      "worst_row_max_abs": 0.0673627257347107,
+      "raw_rms_rel": 0.308587,
+      "raw_mse": 6.608353578485548e-05,
+      "h_sqnr_db": 19.623,
+      "h_proxy": 0.010906988617902104,
+      "kl_proxy": 0.010906988617902104,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.7.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.0509117990732193,
+      "worst_row_max_abs": 0.0509117990732193,
+      "raw_rms_rel": 0.306275,
+      "raw_mse": 8.523857104592025e-05,
+      "h_sqnr_db": 13.9599,
+      "h_proxy": 0.04017981471532585,
+      "kl_proxy": 0.04017981471532585,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.7.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.09370870888233185,
+      "worst_row_max_abs": 0.09370870888233185,
+      "raw_rms_rel": 0.305252,
+      "raw_mse": 6.480458250734955e-05,
+      "h_sqnr_db": 14.1654,
+      "h_proxy": 0.038322656453568936,
+      "kl_proxy": 0.037944458718854816,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.7.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.09764314442873001,
+      "worst_row_max_abs": 0.09764314442873001,
+      "raw_rms_rel": 0.312856,
+      "raw_mse": 9.505118941888213e-05,
+      "h_sqnr_db": 29.9291,
+      "h_proxy": 0.0010164668421775499,
+      "kl_proxy": 0.0010164668421775499,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.7.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.09170544147491455,
+      "worst_row_max_abs": 0.09170544147491455,
+      "raw_rms_rel": 0.306601,
+      "raw_mse": 6.119978934293613e-05,
+      "h_sqnr_db": 14.5506,
+      "h_proxy": 0.0350702458753676,
+      "kl_proxy": 0.0350702458753676,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.7.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.08949100971221924,
+      "worst_row_max_abs": 0.08949100971221924,
+      "raw_rms_rel": 0.305371,
+      "raw_mse": 6.074381963117048e-05,
+      "h_sqnr_db": 13.9095,
+      "h_proxy": 0.040649060888427395,
+      "kl_proxy": 0.04126390659020697,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.8.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.07234090566635132,
+      "worst_row_max_abs": 0.07234090566635132,
+      "raw_rms_rel": 0.305752,
+      "raw_mse": 6.293271144386381e-05,
+      "h_sqnr_db": 20.201,
+      "h_proxy": 0.00954778230466714,
+      "kl_proxy": 0.009380830618165683,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.8.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.07281889021396637,
+      "worst_row_max_abs": 0.07281889021396637,
+      "raw_rms_rel": 0.307315,
+      "raw_mse": 6.871936784591526e-05,
+      "h_sqnr_db": 19.0264,
+      "h_proxy": 0.012513081906947082,
+      "kl_proxy": 0.012513081906947082,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.8.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.054151564836502075,
+      "worst_row_max_abs": 0.054151564836502075,
+      "raw_rms_rel": 0.306349,
+      "raw_mse": 8.426481508649886e-05,
+      "h_sqnr_db": 14.6366,
+      "h_proxy": 0.034382346517970966,
+      "kl_proxy": 0.034382346517970966,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.8.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.11060276627540588,
+      "worst_row_max_abs": 0.11060276627540588,
+      "raw_rms_rel": 0.305075,
+      "raw_mse": 6.800418486818671e-05,
+      "h_sqnr_db": 14.9308,
+      "h_proxy": 0.03213033065147253,
+      "kl_proxy": 0.033457000945502066,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.8.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.05995762720704079,
+      "worst_row_max_abs": 0.05995762720704079,
+      "raw_rms_rel": 0.307983,
+      "raw_mse": 7.698076660744846e-05,
+      "h_sqnr_db": 19.7967,
+      "h_proxy": 0.010479244849206154,
+      "kl_proxy": 0.010479244849206154,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.8.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.06813246011734009,
+      "worst_row_max_abs": 0.06813246011734009,
+      "raw_rms_rel": 0.306811,
+      "raw_mse": 6.600646884180605e-05,
+      "h_sqnr_db": 14.9131,
+      "h_proxy": 0.03226191254530135,
+      "kl_proxy": 0.03226191254530135,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.8.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.10002100467681885,
+      "worst_row_max_abs": 0.10002100467681885,
+      "raw_rms_rel": 0.305191,
+      "raw_mse": 6.592166027985513e-05,
+      "h_sqnr_db": 14.4431,
+      "h_proxy": 0.03594947996346286,
+      "kl_proxy": 0.03753209310480389,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.9.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.07950340211391449,
+      "worst_row_max_abs": 0.07950340211391449,
+      "raw_rms_rel": 0.305614,
+      "raw_mse": 6.008793570799753e-05,
+      "h_sqnr_db": 19.3076,
+      "h_proxy": 0.01172854063408207,
+      "kl_proxy": 0.011704085203462783,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.9.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.056988704949617386,
+      "worst_row_max_abs": 0.056988704949617386,
+      "raw_rms_rel": 0.307258,
+      "raw_mse": 6.415648385882378e-05,
+      "h_sqnr_db": 18.6923,
+      "h_proxy": 0.013513417480797475,
+      "kl_proxy": 0.013513417480797475,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.9.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.057650934904813766,
+      "worst_row_max_abs": 0.057650934904813766,
+      "raw_rms_rel": 0.304974,
+      "raw_mse": 8.570958743803203e-05,
+      "h_sqnr_db": 14.1472,
+      "h_proxy": 0.03848406457865845,
+      "kl_proxy": 0.03848406457865845,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.9.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.171051025390625,
+      "worst_row_max_abs": 0.171051025390625,
+      "raw_rms_rel": 0.304957,
+      "raw_mse": 6.604808731935918e-05,
+      "h_sqnr_db": 14.7319,
+      "h_proxy": 0.03363659666126784,
+      "kl_proxy": 0.03450629185264208,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.9.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.08063884824514389,
+      "worst_row_max_abs": 0.08063884824514389,
+      "raw_rms_rel": 0.309331,
+      "raw_mse": 8.739248005440459e-05,
+      "h_sqnr_db": 22.5255,
+      "h_proxy": 0.005590473540064846,
+      "kl_proxy": 0.005590473540064846,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.9.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.062446773052215576,
+      "worst_row_max_abs": 0.062446773052215576,
+      "raw_rms_rel": 0.307224,
+      "raw_mse": 6.234077591216192e-05,
+      "h_sqnr_db": 15.0953,
+      "h_proxy": 0.03093633982369902,
+      "kl_proxy": 0.03093633982369902,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.9.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.11288619041442871,
+      "worst_row_max_abs": 0.11288619041442871,
+      "raw_rms_rel": 0.305273,
+      "raw_mse": 6.138472235761583e-05,
+      "h_sqnr_db": 14.9282,
+      "h_proxy": 0.032149818620756235,
+      "kl_proxy": 0.03287259363928746,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.10.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.06721228361129761,
+      "worst_row_max_abs": 0.06721228361129761,
+      "raw_rms_rel": 0.30636,
+      "raw_mse": 6.365011358866468e-05,
+      "h_sqnr_db": 21.2591,
+      "h_proxy": 0.007483206515704339,
+      "kl_proxy": 0.007617733004012289,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.10.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.06667599081993103,
+      "worst_row_max_abs": 0.06667599081993103,
+      "raw_rms_rel": 0.307288,
+      "raw_mse": 6.771805055905133e-05,
+      "h_sqnr_db": 20.3281,
+      "h_proxy": 0.00927233504762473,
+      "kl_proxy": 0.00927233504762473,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.10.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.05639898404479027,
+      "worst_row_max_abs": 0.05639898404479027,
+      "raw_rms_rel": 0.306164,
+      "raw_mse": 8.44137102831155e-05,
+      "h_sqnr_db": 15.2131,
+      "h_proxy": 0.03010854035927303,
+      "kl_proxy": 0.03010854035927303,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.10.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.12278467416763306,
+      "worst_row_max_abs": 0.12278467416763306,
+      "raw_rms_rel": 0.305214,
+      "raw_mse": 6.856582331238315e-05,
+      "h_sqnr_db": 15.4506,
+      "h_proxy": 0.028506362414495102,
+      "kl_proxy": 0.028527622401785097,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.10.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.0999760627746582,
+      "worst_row_max_abs": 0.0999760627746582,
+      "raw_rms_rel": 0.308266,
+      "raw_mse": 8.4573810454458e-05,
+      "h_sqnr_db": 21.4562,
+      "h_proxy": 0.007151296059423348,
+      "kl_proxy": 0.007151296059423348,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.10.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.07336688041687012,
+      "worst_row_max_abs": 0.07336688041687012,
+      "raw_rms_rel": 0.306746,
+      "raw_mse": 6.419335113605484e-05,
+      "h_sqnr_db": 15.3932,
+      "h_proxy": 0.028885523360841006,
+      "kl_proxy": 0.028885523360841006,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.10.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.08953019231557846,
+      "worst_row_max_abs": 0.08953019231557846,
+      "raw_rms_rel": 0.305162,
+      "raw_mse": 6.356489029712975e-05,
+      "h_sqnr_db": 14.9712,
+      "h_proxy": 0.03183345576476982,
+      "kl_proxy": 0.03223050672406112,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.11.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.07386092096567154,
+      "worst_row_max_abs": 0.07386092096567154,
+      "raw_rms_rel": 0.305708,
+      "raw_mse": 6.366471643559635e-05,
+      "h_sqnr_db": 20.4821,
+      "h_proxy": 0.008949315579184198,
+      "kl_proxy": 0.008913237705520058,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.11.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.0755719542503357,
+      "worst_row_max_abs": 0.0755719542503357,
+      "raw_rms_rel": 0.307401,
+      "raw_mse": 6.904342444613576e-05,
+      "h_sqnr_db": 19.3992,
+      "h_proxy": 0.011483720838889832,
+      "kl_proxy": 0.011483720838889832,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.11.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.054133400321006775,
+      "worst_row_max_abs": 0.054133400321006775,
+      "raw_rms_rel": 0.305254,
+      "raw_mse": 8.576260006520897e-05,
+      "h_sqnr_db": 14.2191,
+      "h_proxy": 0.03785177609392032,
+      "kl_proxy": 0.03785177609392032,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.11.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.0980367511510849,
+      "worst_row_max_abs": 0.0980367511510849,
+      "raw_rms_rel": 0.30505,
+      "raw_mse": 6.768394814571366e-05,
+      "h_sqnr_db": 14.484,
+      "h_proxy": 0.03561254700174838,
+      "kl_proxy": 0.03650601277383387,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.11.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.09025085717439651,
+      "worst_row_max_abs": 0.09025085717439651,
+      "raw_rms_rel": 0.307624,
+      "raw_mse": 8.005737618077546e-05,
+      "h_sqnr_db": 20.8273,
+      "h_proxy": 0.00826553176360323,
+      "kl_proxy": 0.00826553176360323,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.11.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.05829736590385437,
+      "worst_row_max_abs": 0.05829736590385437,
+      "raw_rms_rel": 0.306621,
+      "raw_mse": 6.679829675704241e-05,
+      "h_sqnr_db": 15.1893,
+      "h_proxy": 0.03027372209704897,
+      "kl_proxy": 0.03027372209704897,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.11.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.15116429328918457,
+      "worst_row_max_abs": 0.15116429328918457,
+      "raw_rms_rel": 0.305009,
+      "raw_mse": 6.554806896019727e-05,
+      "h_sqnr_db": 14.7148,
+      "h_proxy": 0.03376883705252171,
+      "kl_proxy": 0.03419632532742526,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.12.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.07565921545028687,
+      "worst_row_max_abs": 0.07565921545028687,
+      "raw_rms_rel": 0.306198,
+      "raw_mse": 6.371995550580323e-05,
+      "h_sqnr_db": 21.4838,
+      "h_proxy": 0.007105921565638103,
+      "kl_proxy": 0.00711930105779145,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.12.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.059652239084243774,
+      "worst_row_max_abs": 0.059652239084243774,
+      "raw_rms_rel": 0.307904,
+      "raw_mse": 6.697882054140791e-05,
+      "h_sqnr_db": 20.3672,
+      "h_proxy": 0.009189228161945442,
+      "kl_proxy": 0.009189228161945442,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.12.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.05499599501490593,
+      "worst_row_max_abs": 0.05499599501490593,
+      "raw_rms_rel": 0.305875,
+      "raw_mse": 8.566896576667204e-05,
+      "h_sqnr_db": 14.8734,
+      "h_proxy": 0.032558250360778695,
+      "kl_proxy": 0.032558250360778695,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.12.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.11251991987228394,
+      "worst_row_max_abs": 0.11251991987228394,
+      "raw_rms_rel": 0.305567,
+      "raw_mse": 6.74992916174233e-05,
+      "h_sqnr_db": 15.3172,
+      "h_proxy": 0.0293957155414098,
+      "kl_proxy": 0.029763080115227904,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.12.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.08844900131225586,
+      "worst_row_max_abs": 0.08844900131225586,
+      "raw_rms_rel": 0.307078,
+      "raw_mse": 7.655224180780351e-05,
+      "h_sqnr_db": 20.1272,
+      "h_proxy": 0.009711256561156786,
+      "kl_proxy": 0.009711256561156786,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.12.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.06032586097717285,
+      "worst_row_max_abs": 0.06032586097717285,
+      "raw_rms_rel": 0.306387,
+      "raw_mse": 6.87491919961758e-05,
+      "h_sqnr_db": 15.1695,
+      "h_proxy": 0.030412618710642356,
+      "kl_proxy": 0.030412618710642356,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.12.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.09053939580917358,
+      "worst_row_max_abs": 0.09053939580917358,
+      "raw_rms_rel": 0.304914,
+      "raw_mse": 6.648735143244267e-05,
+      "h_sqnr_db": 14.4086,
+      "h_proxy": 0.03623583212772029,
+      "kl_proxy": 0.036310270380539945,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.13.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.08585046231746674,
+      "worst_row_max_abs": 0.08585046231746674,
+      "raw_rms_rel": 0.306999,
+      "raw_mse": 6.436021067202091e-05,
+      "h_sqnr_db": 20.2531,
+      "h_proxy": 0.00943377800301149,
+      "kl_proxy": 0.009296657335998293,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.13.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.0579800046980381,
+      "worst_row_max_abs": 0.0579800046980381,
+      "raw_rms_rel": 0.309473,
+      "raw_mse": 6.692896567983553e-05,
+      "h_sqnr_db": 19.4821,
+      "h_proxy": 0.011266419852975135,
+      "kl_proxy": 0.011266419852975135,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.13.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.05815713107585907,
+      "worst_row_max_abs": 0.05815713107585907,
+      "raw_rms_rel": 0.306472,
+      "raw_mse": 8.294614963233471e-05,
+      "h_sqnr_db": 15.0126,
+      "h_proxy": 0.03153135923188478,
+      "kl_proxy": 0.03153135923188478,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.13.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.09228785336017609,
+      "worst_row_max_abs": 0.09228785336017609,
+      "raw_rms_rel": 0.305032,
+      "raw_mse": 6.341617699945346e-05,
+      "h_sqnr_db": 14.9293,
+      "h_proxy": 0.032142074254573834,
+      "kl_proxy": 0.032009283711554634,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.13.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.07527104020118713,
+      "worst_row_max_abs": 0.07527104020118713,
+      "raw_rms_rel": 0.306915,
+      "raw_mse": 7.203008863143623e-05,
+      "h_sqnr_db": 19.0897,
+      "h_proxy": 0.012331759471490143,
+      "kl_proxy": 0.012331759471490143,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.13.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.05794205889105797,
+      "worst_row_max_abs": 0.05794205889105797,
+      "raw_rms_rel": 0.3066,
+      "raw_mse": 7.028625987004489e-05,
+      "h_sqnr_db": 15.3017,
+      "h_proxy": 0.029500282905590595,
+      "kl_proxy": 0.029500282905590595,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.13.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.10018232464790344,
+      "worst_row_max_abs": 0.10018232464790344,
+      "raw_rms_rel": 0.304782,
+      "raw_mse": 6.686126289423555e-05,
+      "h_sqnr_db": 14.1642,
+      "h_proxy": 0.03833354907425185,
+      "kl_proxy": 0.03849687935815511,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.14.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.0944354459643364,
+      "worst_row_max_abs": 0.0944354459643364,
+      "raw_rms_rel": 0.30668,
+      "raw_mse": 6.422466685762629e-05,
+      "h_sqnr_db": 21.9526,
+      "h_proxy": 0.006378783247619459,
+      "kl_proxy": 0.006224065151244571,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.14.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.05712118744850159,
+      "worst_row_max_abs": 0.05712118744850159,
+      "raw_rms_rel": 0.308367,
+      "raw_mse": 6.765435682609677e-05,
+      "h_sqnr_db": 21.3633,
+      "h_proxy": 0.0073058081952581694,
+      "kl_proxy": 0.0073058081952581694,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.14.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.05108688399195671,
+      "worst_row_max_abs": 0.05108688399195671,
+      "raw_rms_rel": 0.30666,
+      "raw_mse": 7.881505007389933e-05,
+      "h_sqnr_db": 16.1462,
+      "h_proxy": 0.0242874445758899,
+      "kl_proxy": 0.0242874445758899,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.14.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.11089414358139038,
+      "worst_row_max_abs": 0.11089414358139038,
+      "raw_rms_rel": 0.305911,
+      "raw_mse": 6.350583134917542e-05,
+      "h_sqnr_db": 14.9177,
+      "h_proxy": 0.0322279987143732,
+      "kl_proxy": 0.03498603742449506,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.14.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.11131119728088379,
+      "worst_row_max_abs": 0.11131119728088379,
+      "raw_rms_rel": 0.307046,
+      "raw_mse": 6.988363747950643e-05,
+      "h_sqnr_db": 19.2962,
+      "h_proxy": 0.011759182043363035,
+      "kl_proxy": 0.011759182043363035,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.14.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.07588416337966919,
+      "worst_row_max_abs": 0.07588416337966919,
+      "raw_rms_rel": 0.306742,
+      "raw_mse": 6.892476812936366e-05,
+      "h_sqnr_db": 15.3779,
+      "h_proxy": 0.028987143212986413,
+      "kl_proxy": 0.028987143212986413,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.14.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.10250282287597656,
+      "worst_row_max_abs": 0.10250282287597656,
+      "raw_rms_rel": 0.304754,
+      "raw_mse": 6.585930532310158e-05,
+      "h_sqnr_db": 13.9503,
+      "h_proxy": 0.04026846929646882,
+      "kl_proxy": 0.04033117490750245,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.15.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.11027106642723083,
+      "worst_row_max_abs": 0.11027106642723083,
+      "raw_rms_rel": 0.307194,
+      "raw_mse": 6.484952609753236e-05,
+      "h_sqnr_db": 21.2556,
+      "h_proxy": 0.007489314553434953,
+      "kl_proxy": 0.007446706783778888,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.15.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.07372286915779114,
+      "worst_row_max_abs": 0.07372286915779114,
+      "raw_rms_rel": 0.308728,
+      "raw_mse": 6.659410428255796e-05,
+      "h_sqnr_db": 20.9824,
+      "h_proxy": 0.007975576566522521,
+      "kl_proxy": 0.007975576566522521,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.15.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.05587165430188179,
+      "worst_row_max_abs": 0.05587165430188179,
+      "raw_rms_rel": 0.307255,
+      "raw_mse": 7.699348498135805e-05,
+      "h_sqnr_db": 16.4063,
+      "h_proxy": 0.022875479294288445,
+      "kl_proxy": 0.022875479294288445,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.15.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.08136995136737823,
+      "worst_row_max_abs": 0.08136995136737823,
+      "raw_rms_rel": 0.305851,
+      "raw_mse": 5.988681368762627e-05,
+      "h_sqnr_db": 14.2757,
+      "h_proxy": 0.03736238344721646,
+      "kl_proxy": 0.03872351472736556,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.15.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.07723981142044067,
+      "worst_row_max_abs": 0.07723981142044067,
+      "raw_rms_rel": 0.307056,
+      "raw_mse": 6.517984729725868e-05,
+      "h_sqnr_db": 18.8849,
+      "h_proxy": 0.012927325087780632,
+      "kl_proxy": 0.012927325087780632,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.15.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.11099040508270264,
+      "worst_row_max_abs": 0.11099040508270264,
+      "raw_rms_rel": 0.306947,
+      "raw_mse": 6.766033766325563e-05,
+      "h_sqnr_db": 15.4082,
+      "h_proxy": 0.028785834934085687,
+      "kl_proxy": 0.028785834934085687,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.15.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.1002964973449707,
+      "worst_row_max_abs": 0.1002964973449707,
+      "raw_rms_rel": 0.304814,
+      "raw_mse": 6.532484258059412e-05,
+      "h_sqnr_db": 14.1807,
+      "h_proxy": 0.03818837681157971,
+      "kl_proxy": 0.0393427635202372,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.16.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.08291154354810715,
+      "worst_row_max_abs": 0.08291154354810715,
+      "raw_rms_rel": 0.307905,
+      "raw_mse": 6.102225597715005e-05,
+      "h_sqnr_db": 21.4935,
+      "h_proxy": 0.00709008377253135,
+      "kl_proxy": 0.006942555604387179,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.16.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.0657949298620224,
+      "worst_row_max_abs": 0.0657949298620224,
+      "raw_rms_rel": 0.309436,
+      "raw_mse": 6.274363840930164e-05,
+      "h_sqnr_db": 20.8705,
+      "h_proxy": 0.008183752946912268,
+      "kl_proxy": 0.008183752946912268,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.16.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.057554613798856735,
+      "worst_row_max_abs": 0.057554613798856735,
+      "raw_rms_rel": 0.307524,
+      "raw_mse": 7.710019417572767e-05,
+      "h_sqnr_db": 16.1567,
+      "h_proxy": 0.024228754779994456,
+      "kl_proxy": 0.024228754779994456,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.16.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.14737486839294434,
+      "worst_row_max_abs": 0.14737486839294434,
+      "raw_rms_rel": 0.30624,
+      "raw_mse": 6.313702033367008e-05,
+      "h_sqnr_db": 14.5121,
+      "h_proxy": 0.035382779213382336,
+      "kl_proxy": 0.03933673853721146,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.16.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.13025447726249695,
+      "worst_row_max_abs": 0.13025447726249695,
+      "raw_rms_rel": 0.307255,
+      "raw_mse": 6.763296551071107e-05,
+      "h_sqnr_db": 19.767,
+      "h_proxy": 0.010551236856807622,
+      "kl_proxy": 0.010551236856807622,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.16.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.17316730320453644,
+      "worst_row_max_abs": 0.17316730320453644,
+      "raw_rms_rel": 0.306967,
+      "raw_mse": 6.767937156837434e-05,
+      "h_sqnr_db": 15.6113,
+      "h_proxy": 0.027470749054128458,
+      "kl_proxy": 0.027470749054128458,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.16.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.2986004054546356,
+      "worst_row_max_abs": 0.2986004054546356,
+      "raw_rms_rel": 0.303358,
+      "raw_mse": 6.356252561090514e-05,
+      "h_sqnr_db": 38.8733,
+      "h_proxy": 0.00012962041922951368,
+      "kl_proxy": 0.0018275234002441943,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.17.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.08964512497186661,
+      "worst_row_max_abs": 0.08964512497186661,
+      "raw_rms_rel": 0.307635,
+      "raw_mse": 6.26055698376149e-05,
+      "h_sqnr_db": 20.6002,
+      "h_proxy": 0.008709170337428815,
+      "kl_proxy": 0.008502186790120478,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.17.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.06571902334690094,
+      "worst_row_max_abs": 0.06571902334690094,
+      "raw_rms_rel": 0.308661,
+      "raw_mse": 5.9649864851962775e-05,
+      "h_sqnr_db": 20.3275,
+      "h_proxy": 0.009273600905108847,
+      "kl_proxy": 0.009273600905108847,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.17.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.052416086196899414,
+      "worst_row_max_abs": 0.052416086196899414,
+      "raw_rms_rel": 0.307339,
+      "raw_mse": 7.383700722130015e-05,
+      "h_sqnr_db": 15.8916,
+      "h_proxy": 0.025753439317193344,
+      "kl_proxy": 0.025753439317193344,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.17.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.15041857957839966,
+      "worst_row_max_abs": 0.15041857957839966,
+      "raw_rms_rel": 0.305957,
+      "raw_mse": 6.226565892575309e-05,
+      "h_sqnr_db": 14.7433,
+      "h_proxy": 0.03354846646291136,
+      "kl_proxy": 0.03842302506804165,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.17.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.08456677198410034,
+      "worst_row_max_abs": 0.08456677198410034,
+      "raw_rms_rel": 0.306961,
+      "raw_mse": 6.606350507354364e-05,
+      "h_sqnr_db": 18.7768,
+      "h_proxy": 0.013253086155852732,
+      "kl_proxy": 0.013253086155852732,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.17.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.07254588603973389,
+      "worst_row_max_abs": 0.07254588603973389,
+      "raw_rms_rel": 0.306877,
+      "raw_mse": 6.840006972197443e-05,
+      "h_sqnr_db": 15.443,
+      "h_proxy": 0.02855617821796079,
+      "kl_proxy": 0.02855617821796079,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.17.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.1152239516377449,
+      "worst_row_max_abs": 0.1152239516377449,
+      "raw_rms_rel": 0.304753,
+      "raw_mse": 6.474342080764472e-05,
+      "h_sqnr_db": 13.9281,
+      "h_proxy": 0.040475221891897145,
+      "kl_proxy": 0.04141719405776645,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.18.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.09676671028137207,
+      "worst_row_max_abs": 0.09676671028137207,
+      "raw_rms_rel": 0.307792,
+      "raw_mse": 6.1025632021483034e-05,
+      "h_sqnr_db": 21.1074,
+      "h_proxy": 0.007749229423690461,
+      "kl_proxy": 0.007716091009194329,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.18.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.05993541330099106,
+      "worst_row_max_abs": 0.05993541330099106,
+      "raw_rms_rel": 0.309334,
+      "raw_mse": 6.190761632751673e-05,
+      "h_sqnr_db": 21.0093,
+      "h_proxy": 0.007926258614722783,
+      "kl_proxy": 0.007926258614722783,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.18.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.050934672355651855,
+      "worst_row_max_abs": 0.050934672355651855,
+      "raw_rms_rel": 0.307523,
+      "raw_mse": 7.728014315944165e-05,
+      "h_sqnr_db": 16.2509,
+      "h_proxy": 0.023708858186103396,
+      "kl_proxy": 0.023708858186103396,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.18.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.11101903021335602,
+      "worst_row_max_abs": 0.11101903021335602,
+      "raw_rms_rel": 0.306099,
+      "raw_mse": 6.243432289920747e-05,
+      "h_sqnr_db": 13.7446,
+      "h_proxy": 0.04222258050111652,
+      "kl_proxy": 0.04479258280584008,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.18.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.0787462592124939,
+      "worst_row_max_abs": 0.0787462592124939,
+      "raw_rms_rel": 0.307182,
+      "raw_mse": 6.520347960758954e-05,
+      "h_sqnr_db": 18.6758,
+      "h_proxy": 0.013565124786517481,
+      "kl_proxy": 0.013565124786517481,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.18.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.07269924879074097,
+      "worst_row_max_abs": 0.07269924879074097,
+      "raw_rms_rel": 0.307203,
+      "raw_mse": 6.854587991256267e-05,
+      "h_sqnr_db": 15.5297,
+      "h_proxy": 0.02799187475860519,
+      "kl_proxy": 0.02799187475860519,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.18.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.11255040764808655,
+      "worst_row_max_abs": 0.11255040764808655,
+      "raw_rms_rel": 0.30493,
+      "raw_mse": 6.475873669842258e-05,
+      "h_sqnr_db": 14.1322,
+      "h_proxy": 0.03861729668695735,
+      "kl_proxy": 0.039777560433908066,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.19.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.09092163294553757,
+      "worst_row_max_abs": 0.09092163294553757,
+      "raw_rms_rel": 0.310276,
+      "raw_mse": 6.302051770035177e-05,
+      "h_sqnr_db": 22.857,
+      "h_proxy": 0.0051796613156766865,
+      "kl_proxy": 0.005020147318880362,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.19.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.06367961317300797,
+      "worst_row_max_abs": 0.06367961317300797,
+      "raw_rms_rel": 0.311511,
+      "raw_mse": 5.8772107877302915e-05,
+      "h_sqnr_db": 23.0151,
+      "h_proxy": 0.004994511108811715,
+      "kl_proxy": 0.004994511108811715,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.19.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.05206373333930969,
+      "worst_row_max_abs": 0.05206373333930969,
+      "raw_rms_rel": 0.309695,
+      "raw_mse": 7.56161316530779e-05,
+      "h_sqnr_db": 17.1369,
+      "h_proxy": 0.019333587863643836,
+      "kl_proxy": 0.019333587863643836,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.19.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.09131854772567749,
+      "worst_row_max_abs": 0.09131854772567749,
+      "raw_rms_rel": 0.307161,
+      "raw_mse": 6.394562660716474e-05,
+      "h_sqnr_db": 16.8059,
+      "h_proxy": 0.020864719057279397,
+      "kl_proxy": 0.022264564109835176,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.19.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.08865132182836533,
+      "worst_row_max_abs": 0.08865132182836533,
+      "raw_rms_rel": 0.307498,
+      "raw_mse": 6.492897955467924e-05,
+      "h_sqnr_db": 18.9928,
+      "h_proxy": 0.012610039245132211,
+      "kl_proxy": 0.012610039245132211,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.19.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.15239036083221436,
+      "worst_row_max_abs": 0.15239036083221436,
+      "raw_rms_rel": 0.307571,
+      "raw_mse": 6.96081988280639e-05,
+      "h_sqnr_db": 16.0755,
+      "h_proxy": 0.024685948969135146,
+      "kl_proxy": 0.024685948969135146,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.19.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.12833702564239502,
+      "worst_row_max_abs": 0.12833702564239502,
+      "raw_rms_rel": 0.305423,
+      "raw_mse": 6.517236033687368e-05,
+      "h_sqnr_db": 14.7824,
+      "h_proxy": 0.03324793130827764,
+      "kl_proxy": 0.034763032069557755,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.20.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.12036940455436707,
+      "worst_row_max_abs": 0.12036940455436707,
+      "raw_rms_rel": 0.31027,
+      "raw_mse": 6.690059672109783e-05,
+      "h_sqnr_db": 22.3146,
+      "h_proxy": 0.0058686684749729495,
+      "kl_proxy": 0.005943103457394797,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.20.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.06401798874139786,
+      "worst_row_max_abs": 0.06401798874139786,
+      "raw_rms_rel": 0.311428,
+      "raw_mse": 5.8584861108101904e-05,
+      "h_sqnr_db": 22.2347,
+      "h_proxy": 0.005977680049871304,
+      "kl_proxy": 0.005977680049871304,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.20.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.05088586360216141,
+      "worst_row_max_abs": 0.05088586360216141,
+      "raw_rms_rel": 0.310426,
+      "raw_mse": 7.647225720575079e-05,
+      "h_sqnr_db": 17.5642,
+      "h_proxy": 0.017521780905639155,
+      "kl_proxy": 0.017521780905639155,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.20.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.10514401644468307,
+      "worst_row_max_abs": 0.10514401644468307,
+      "raw_rms_rel": 0.307517,
+      "raw_mse": 6.16880934103392e-05,
+      "h_sqnr_db": 15.7981,
+      "h_proxy": 0.026314235351216096,
+      "kl_proxy": 0.03359497967847758,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.20.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.08591936528682709,
+      "worst_row_max_abs": 0.08591936528682709,
+      "raw_rms_rel": 0.307788,
+      "raw_mse": 6.384050357155502e-05,
+      "h_sqnr_db": 19.4679,
+      "h_proxy": 0.011303509574644618,
+      "kl_proxy": 0.011303509574644618,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.20.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.07469040155410767,
+      "worst_row_max_abs": 0.07469040155410767,
+      "raw_rms_rel": 0.307999,
+      "raw_mse": 7.008216925896704e-05,
+      "h_sqnr_db": 16.1138,
+      "h_proxy": 0.024469195954649386,
+      "kl_proxy": 0.024469195954649386,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.20.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.09988710284233093,
+      "worst_row_max_abs": 0.09988710284233093,
+      "raw_rms_rel": 0.305586,
+      "raw_mse": 6.61993253743276e-05,
+      "h_sqnr_db": 14.945,
+      "h_proxy": 0.03202554864117816,
+      "kl_proxy": 0.032485932408260275,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.21.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.11991366744041443,
+      "worst_row_max_abs": 0.11991366744041443,
+      "raw_rms_rel": 0.311199,
+      "raw_mse": 6.568600656464696e-05,
+      "h_sqnr_db": 23.0131,
+      "h_proxy": 0.004996829926904318,
+      "kl_proxy": 0.004955617695433234,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.21.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.05529966577887535,
+      "worst_row_max_abs": 0.05529966577887535,
+      "raw_rms_rel": 0.312181,
+      "raw_mse": 5.8812838688027114e-05,
+      "h_sqnr_db": 23.2967,
+      "h_proxy": 0.0046808887836928175,
+      "kl_proxy": 0.0046808887836928175,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.21.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.05377525836229324,
+      "worst_row_max_abs": 0.05377525836229324,
+      "raw_rms_rel": 0.311223,
+      "raw_mse": 7.503667438868433e-05,
+      "h_sqnr_db": 17.8537,
+      "h_proxy": 0.016392078957184385,
+      "kl_proxy": 0.016392078957184385,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.21.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.07883279025554657,
+      "worst_row_max_abs": 0.07883279025554657,
+      "raw_rms_rel": 0.307431,
+      "raw_mse": 6.012246012687683e-05,
+      "h_sqnr_db": 15.5315,
+      "h_proxy": 0.027980255336296174,
+      "kl_proxy": 0.03153304730862321,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.21.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.08561772108078003,
+      "worst_row_max_abs": 0.08561772108078003,
+      "raw_rms_rel": 0.308521,
+      "raw_mse": 6.246694829314947e-05,
+      "h_sqnr_db": 19.9582,
+      "h_proxy": 0.01009681615446138,
+      "kl_proxy": 0.01009681615446138,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.21.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.05625370144844055,
+      "worst_row_max_abs": 0.05625370144844055,
+      "raw_rms_rel": 0.308907,
+      "raw_mse": 7.031829591142014e-05,
+      "h_sqnr_db": 16.35,
+      "h_proxy": 0.02317402507360588,
+      "kl_proxy": 0.02317402507360588,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.21.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.10127270221710205,
+      "worst_row_max_abs": 0.10127270221710205,
+      "raw_rms_rel": 0.306208,
+      "raw_mse": 6.758739618817344e-05,
+      "h_sqnr_db": 16.1394,
+      "h_proxy": 0.02432552287436156,
+      "kl_proxy": 0.02687242184384538,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.22.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.10251471400260925,
+      "worst_row_max_abs": 0.10251471400260925,
+      "raw_rms_rel": 0.317303,
+      "raw_mse": 6.620085332542658e-05,
+      "h_sqnr_db": 25.1405,
+      "h_proxy": 0.0030616384877918713,
+      "kl_proxy": 0.0030259564581701895,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.22.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.08030162751674652,
+      "worst_row_max_abs": 0.08030162751674652,
+      "raw_rms_rel": 0.316565,
+      "raw_mse": 5.671684994013049e-05,
+      "h_sqnr_db": 24.3545,
+      "h_proxy": 0.003669060345709848,
+      "kl_proxy": 0.003669060345709848,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.22.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.059730127453804016,
+      "worst_row_max_abs": 0.059730127453804016,
+      "raw_rms_rel": 0.316945,
+      "raw_mse": 7.823904161341488e-05,
+      "h_sqnr_db": 18.434,
+      "h_proxy": 0.01434172991481364,
+      "kl_proxy": 0.01434172991481364,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.22.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.08173547685146332,
+      "worst_row_max_abs": 0.08173547685146332,
+      "raw_rms_rel": 0.309933,
+      "raw_mse": 6.387611210811883e-05,
+      "h_sqnr_db": 17.4351,
+      "h_proxy": 0.018050715533451195,
+      "kl_proxy": 0.022578196846222448,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.22.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.0724642276763916,
+      "worst_row_max_abs": 0.0724642276763916,
+      "raw_rms_rel": 0.309354,
+      "raw_mse": 6.56903866911307e-05,
+      "h_sqnr_db": 20.9107,
+      "h_proxy": 0.008108371449742559,
+      "kl_proxy": 0.008108371449742559,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.22.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.1334930658340454,
+      "worst_row_max_abs": 0.1334930658340454,
+      "raw_rms_rel": 0.309915,
+      "raw_mse": 7.353497494477779e-05,
+      "h_sqnr_db": 17.6333,
+      "h_proxy": 0.0172453090284935,
+      "kl_proxy": 0.0172453090284935,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.22.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.1449754238128662,
+      "worst_row_max_abs": 0.1449754238128662,
+      "raw_rms_rel": 0.307852,
+      "raw_mse": 6.941720494069159e-05,
+      "h_sqnr_db": 17.5568,
+      "h_proxy": 0.01755173184925193,
+      "kl_proxy": 0.017474003127549737,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.23.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.11793040484189987,
+      "worst_row_max_abs": 0.11793040484189987,
+      "raw_rms_rel": 0.317663,
+      "raw_mse": 7.386686047539115e-05,
+      "h_sqnr_db": 25.3014,
+      "h_proxy": 0.002950255897447712,
+      "kl_proxy": 0.002944970933623219,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.23.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.05514108017086983,
+      "worst_row_max_abs": 0.05514108017086983,
+      "raw_rms_rel": 0.317628,
+      "raw_mse": 6.26291730441153e-05,
+      "h_sqnr_db": 24.9441,
+      "h_proxy": 0.003203258757306795,
+      "kl_proxy": 0.003203258757306795,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.23.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.05705830827355385,
+      "worst_row_max_abs": 0.05705830827355385,
+      "raw_rms_rel": 0.316814,
+      "raw_mse": 8.06737007224001e-05,
+      "h_sqnr_db": 18.2671,
+      "h_proxy": 0.014903624289381282,
+      "kl_proxy": 0.014903624289381282,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.23.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.08460137248039246,
+      "worst_row_max_abs": 0.08460137248039246,
+      "raw_rms_rel": 0.312042,
+      "raw_mse": 6.931812094990164e-05,
+      "h_sqnr_db": 17.6046,
+      "h_proxy": 0.017359420639624257,
+      "kl_proxy": 0.01991668147088368,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.23.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.07526575028896332,
+      "worst_row_max_abs": 0.07526575028896332,
+      "raw_rms_rel": 0.311096,
+      "raw_mse": 6.916413985891268e-05,
+      "h_sqnr_db": 21.5014,
+      "h_proxy": 0.007077183394732389,
+      "kl_proxy": 0.007077183394732389,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.23.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.06154816970229149,
+      "worst_row_max_abs": 0.06154816970229149,
+      "raw_rms_rel": 0.311426,
+      "raw_mse": 7.478914631064981e-05,
+      "h_sqnr_db": 18.1334,
+      "h_proxy": 0.01536943880360304,
+      "kl_proxy": 0.01536943880360304,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.23.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.08717885613441467,
+      "worst_row_max_abs": 0.08717885613441467,
+      "raw_rms_rel": 0.309626,
+      "raw_mse": 7.159591768868268e-05,
+      "h_sqnr_db": 19.0626,
+      "h_proxy": 0.012409070938487959,
+      "kl_proxy": 0.012697234909108408,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.24.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.11844944208860397,
+      "worst_row_max_abs": 0.11844944208860397,
+      "raw_rms_rel": 0.324364,
+      "raw_mse": 7.757263665553182e-05,
+      "h_sqnr_db": 26.1618,
+      "h_proxy": 0.00242002941480276,
+      "kl_proxy": 0.0023384664755643856,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.24.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.06408821791410446,
+      "worst_row_max_abs": 0.06408821791410446,
+      "raw_rms_rel": 0.324188,
+      "raw_mse": 6.447928899433464e-05,
+      "h_sqnr_db": 24.8315,
+      "h_proxy": 0.003287366997381071,
+      "kl_proxy": 0.003287366997381071,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.24.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.06595167517662048,
+      "worst_row_max_abs": 0.06595167517662048,
+      "raw_rms_rel": 0.324083,
+      "raw_mse": 8.038106898311526e-05,
+      "h_sqnr_db": 20.1037,
+      "h_proxy": 0.009764070972555026,
+      "kl_proxy": 0.009764070972555026,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.24.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.08441908657550812,
+      "worst_row_max_abs": 0.08441908657550812,
+      "raw_rms_rel": 0.31462,
+      "raw_mse": 7.120281225070357e-05,
+      "h_sqnr_db": 17.9837,
+      "h_proxy": 0.01590861357123523,
+      "kl_proxy": 0.018144134290880944,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.24.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.07501214742660522,
+      "worst_row_max_abs": 0.07501214742660522,
+      "raw_rms_rel": 0.312758,
+      "raw_mse": 7.187584560597315e-05,
+      "h_sqnr_db": 21.8113,
+      "h_proxy": 0.006589716063438035,
+      "kl_proxy": 0.006589716063438035,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.24.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.08252033591270447,
+      "worst_row_max_abs": 0.08252033591270447,
+      "raw_rms_rel": 0.312979,
+      "raw_mse": 7.586034917039797e-05,
+      "h_sqnr_db": 18.4573,
+      "h_proxy": 0.014265091263492239,
+      "kl_proxy": 0.014265091263492239,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.24.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.1120072603225708,
+      "worst_row_max_abs": 0.1120072603225708,
+      "raw_rms_rel": 0.311237,
+      "raw_mse": 7.359548908425495e-05,
+      "h_sqnr_db": 20.8485,
+      "h_proxy": 0.008225189454405762,
+      "kl_proxy": 0.009236015887272533,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.25.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.0970548689365387,
+      "worst_row_max_abs": 0.0970548689365387,
+      "raw_rms_rel": 0.32151,
+      "raw_mse": 6.850881618447602e-05,
+      "h_sqnr_db": 25.408,
+      "h_proxy": 0.002878741722564841,
+      "kl_proxy": 0.002926046273710984,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.25.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.06711924076080322,
+      "worst_row_max_abs": 0.06711924076080322,
+      "raw_rms_rel": 0.322096,
+      "raw_mse": 6.606867827940732e-05,
+      "h_sqnr_db": 24.7718,
+      "h_proxy": 0.0033329115983444946,
+      "kl_proxy": 0.0033329115983444946,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.25.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.05708737671375275,
+      "worst_row_max_abs": 0.05708737671375275,
+      "raw_rms_rel": 0.322596,
+      "raw_mse": 8.728032116778195e-05,
+      "h_sqnr_db": 19.7862,
+      "h_proxy": 0.010504592646693345,
+      "kl_proxy": 0.010504592646693345,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.25.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.07026361674070358,
+      "worst_row_max_abs": 0.07026361674070358,
+      "raw_rms_rel": 0.312936,
+      "raw_mse": 6.821363786002621e-05,
+      "h_sqnr_db": 17.7834,
+      "h_proxy": 0.016659299762812985,
+      "kl_proxy": 0.01706485839754503,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.25.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.10726749897003174,
+      "worst_row_max_abs": 0.10726749897003174,
+      "raw_rms_rel": 0.314307,
+      "raw_mse": 7.398896559607238e-05,
+      "h_sqnr_db": 22.0852,
+      "h_proxy": 0.006187029796762206,
+      "kl_proxy": 0.006187029796762206,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.25.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.06466689705848694,
+      "worst_row_max_abs": 0.06466689705848694,
+      "raw_rms_rel": 0.314422,
+      "raw_mse": 7.700275455135852e-05,
+      "h_sqnr_db": 18.6865,
+      "h_proxy": 0.013531487432165286,
+      "kl_proxy": 0.013531487432165286,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.25.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.08790116012096405,
+      "worst_row_max_abs": 0.08790116012096405,
+      "raw_rms_rel": 0.311979,
+      "raw_mse": 7.465454837074503e-05,
+      "h_sqnr_db": 21.0234,
+      "h_proxy": 0.00790065099881063,
+      "kl_proxy": 0.008279318375446033,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.26.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.10013572871685028,
+      "worst_row_max_abs": 0.10013572871685028,
+      "raw_rms_rel": 0.327924,
+      "raw_mse": 7.251379429362714e-05,
+      "h_sqnr_db": 26.0306,
+      "h_proxy": 0.0024942723727770515,
+      "kl_proxy": 0.002424661197575163,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.26.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.06355451047420502,
+      "worst_row_max_abs": 0.06355451047420502,
+      "raw_rms_rel": 0.327834,
+      "raw_mse": 6.615911843255162e-05,
+      "h_sqnr_db": 24.6008,
+      "h_proxy": 0.003466701764670147,
+      "kl_proxy": 0.003466701764670147,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.26.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.061628133058547974,
+      "worst_row_max_abs": 0.061628133058547974,
+      "raw_rms_rel": 0.328469,
+      "raw_mse": 8.838623762130737e-05,
+      "h_sqnr_db": 20.662,
+      "h_proxy": 0.008586132449497326,
+      "kl_proxy": 0.008586132449497326,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.26.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.06480085849761963,
+      "worst_row_max_abs": 0.06480085849761963,
+      "raw_rms_rel": 0.314145,
+      "raw_mse": 7.044567610137165e-05,
+      "h_sqnr_db": 18.1819,
+      "h_proxy": 0.015198701178984001,
+      "kl_proxy": 0.015875380524271395,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.26.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.06979753077030182,
+      "worst_row_max_abs": 0.06979753077030182,
+      "raw_rms_rel": 0.316211,
+      "raw_mse": 7.54577704356052e-05,
+      "h_sqnr_db": 22.8176,
+      "h_proxy": 0.005226905657326422,
+      "kl_proxy": 0.005226905657326422,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.26.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.16153550148010254,
+      "worst_row_max_abs": 0.16153550148010254,
+      "raw_rms_rel": 0.316398,
+      "raw_mse": 7.943150558276102e-05,
+      "h_sqnr_db": 19.0694,
+      "h_proxy": 0.01238965370939894,
+      "kl_proxy": 0.01238965370939894,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.26.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.092007115483284,
+      "worst_row_max_abs": 0.092007115483284,
+      "raw_rms_rel": 0.312667,
+      "raw_mse": 7.642290438525379e-05,
+      "h_sqnr_db": 21.4975,
+      "h_proxy": 0.007083571899780574,
+      "kl_proxy": 0.007754451444777292,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.27.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.09915293753147125,
+      "worst_row_max_abs": 0.09915293753147125,
+      "raw_rms_rel": 0.33014,
+      "raw_mse": 7.259941048687324e-05,
+      "h_sqnr_db": 26.4495,
+      "h_proxy": 0.0022649176777009266,
+      "kl_proxy": 0.0022415140922555313,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.27.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.06310523301362991,
+      "worst_row_max_abs": 0.06310523301362991,
+      "raw_rms_rel": 0.329776,
+      "raw_mse": 6.278444197960198e-05,
+      "h_sqnr_db": 25.577,
+      "h_proxy": 0.002768884065961416,
+      "kl_proxy": 0.002768884065961416,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.27.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.054957058280706406,
+      "worst_row_max_abs": 0.054957058280706406,
+      "raw_rms_rel": 0.331533,
+      "raw_mse": 8.733409777050838e-05,
+      "h_sqnr_db": 21.0425,
+      "h_proxy": 0.007866010185547032,
+      "kl_proxy": 0.007866010185547032,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.27.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.0728612020611763,
+      "worst_row_max_abs": 0.0728612020611763,
+      "raw_rms_rel": 0.316013,
+      "raw_mse": 6.876907718833536e-05,
+      "h_sqnr_db": 18.5005,
+      "h_proxy": 0.014123879257895685,
+      "kl_proxy": 0.014426455210593159,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.27.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.07064631581306458,
+      "worst_row_max_abs": 0.07064631581306458,
+      "raw_rms_rel": 0.317397,
+      "raw_mse": 7.585479033878073e-05,
+      "h_sqnr_db": 23.284,
+      "h_proxy": 0.004694652101136158,
+      "kl_proxy": 0.004694652101136158,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.27.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.06520748138427734,
+      "worst_row_max_abs": 0.06520748138427734,
+      "raw_rms_rel": 0.317859,
+      "raw_mse": 8.161424193531275e-05,
+      "h_sqnr_db": 19.6087,
+      "h_proxy": 0.010942750923342829,
+      "kl_proxy": 0.010942750923342829,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.27.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.09652149677276611,
+      "worst_row_max_abs": 0.09652149677276611,
+      "raw_rms_rel": 0.314457,
+      "raw_mse": 7.859587640268728e-05,
+      "h_sqnr_db": 22.2954,
+      "h_proxy": 0.005894643090852657,
+      "kl_proxy": 0.006229504933967053,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.28.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.09766917675733566,
+      "worst_row_max_abs": 0.09766917675733566,
+      "raw_rms_rel": 0.33099,
+      "raw_mse": 7.648307655472308e-05,
+      "h_sqnr_db": 27.0996,
+      "h_proxy": 0.0019500385934780344,
+      "kl_proxy": 0.0019365155504521413,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.28.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.056753676384687424,
+      "worst_row_max_abs": 0.056753676384687424,
+      "raw_rms_rel": 0.331198,
+      "raw_mse": 6.651290459558368e-05,
+      "h_sqnr_db": 26.7083,
+      "h_proxy": 0.0021338577247796402,
+      "kl_proxy": 0.0021338577247796402,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.28.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.06540152430534363,
+      "worst_row_max_abs": 0.06540152430534363,
+      "raw_rms_rel": 0.33266,
+      "raw_mse": 9.5064562628977e-05,
+      "h_sqnr_db": 21.5508,
+      "h_proxy": 0.006997102925165332,
+      "kl_proxy": 0.006997102925165332,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.28.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.08774702250957489,
+      "worst_row_max_abs": 0.08774702250957489,
+      "raw_rms_rel": 0.321134,
+      "raw_mse": 7.038338662823662e-05,
+      "h_sqnr_db": 18.9361,
+      "h_proxy": 0.012775793423838937,
+      "kl_proxy": 0.012543472599850954,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.28.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.06588256359100342,
+      "worst_row_max_abs": 0.06588256359100342,
+      "raw_rms_rel": 0.31885,
+      "raw_mse": 7.570382877020165e-05,
+      "h_sqnr_db": 23.5679,
+      "h_proxy": 0.004397557691212983,
+      "kl_proxy": 0.004397557691212983,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.28.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.10621857643127441,
+      "worst_row_max_abs": 0.10621857643127441,
+      "raw_rms_rel": 0.319648,
+      "raw_mse": 8.398822683375329e-05,
+      "h_sqnr_db": 20.372,
+      "h_proxy": 0.009179190978033583,
+      "kl_proxy": 0.009179190978033583,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.28.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.0936058759689331,
+      "worst_row_max_abs": 0.0936058759689331,
+      "raw_rms_rel": 0.31587,
+      "raw_mse": 8.074963261606172e-05,
+      "h_sqnr_db": 23.0436,
+      "h_proxy": 0.004961762058899156,
+      "kl_proxy": 0.0054318063278864575,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.29.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.11438009142875671,
+      "worst_row_max_abs": 0.11438009142875671,
+      "raw_rms_rel": 0.343541,
+      "raw_mse": 8.56659171404317e-05,
+      "h_sqnr_db": 27.9545,
+      "h_proxy": 0.0016015898667307324,
+      "kl_proxy": 0.0015746101718183115,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.29.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.07773981988430023,
+      "worst_row_max_abs": 0.07773981988430023,
+      "raw_rms_rel": 0.344,
+      "raw_mse": 6.859414133941755e-05,
+      "h_sqnr_db": 26.8994,
+      "h_proxy": 0.0020420380652353067,
+      "kl_proxy": 0.0020420380652353067,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.29.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.07720378041267395,
+      "worst_row_max_abs": 0.07720378041267395,
+      "raw_rms_rel": 0.344433,
+      "raw_mse": 9.215265890816227e-05,
+      "h_sqnr_db": 23.5284,
+      "h_proxy": 0.004437722589916711,
+      "kl_proxy": 0.004437722589916711,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.29.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.06863678246736526,
+      "worst_row_max_abs": 0.06863678246736526,
+      "raw_rms_rel": 0.320567,
+      "raw_mse": 7.3633884312585e-05,
+      "h_sqnr_db": 20.1083,
+      "h_proxy": 0.00975363508088072,
+      "kl_proxy": 0.010049989006467565,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.29.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.09141039848327637,
+      "worst_row_max_abs": 0.09141039848327637,
+      "raw_rms_rel": 0.320575,
+      "raw_mse": 7.652329804841429e-05,
+      "h_sqnr_db": 24.0416,
+      "h_proxy": 0.003943090539592884,
+      "kl_proxy": 0.003943090539592884,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.29.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.07710111141204834,
+      "worst_row_max_abs": 0.07710111141204834,
+      "raw_rms_rel": 0.321548,
+      "raw_mse": 8.66951304487884e-05,
+      "h_sqnr_db": 20.4921,
+      "h_proxy": 0.00892875701534756,
+      "kl_proxy": 0.00892875701534756,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.29.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.10806442052125931,
+      "worst_row_max_abs": 0.10806442052125931,
+      "raw_rms_rel": 0.316344,
+      "raw_mse": 8.277769666165113e-05,
+      "h_sqnr_db": 24.2888,
+      "h_proxy": 0.003724943078415424,
+      "kl_proxy": 0.004464820188013027,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.30.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.11224126815795898,
+      "worst_row_max_abs": 0.11224126815795898,
+      "raw_rms_rel": 0.345973,
+      "raw_mse": 7.729532808298245e-05,
+      "h_sqnr_db": 29.4478,
+      "h_proxy": 0.0011355742394629977,
+      "kl_proxy": 0.0011391174356571883,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.30.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.07158799469470978,
+      "worst_row_max_abs": 0.07158799469470978,
+      "raw_rms_rel": 0.347777,
+      "raw_mse": 7.533785537816584e-05,
+      "h_sqnr_db": 28.5244,
+      "h_proxy": 0.0014046198491977622,
+      "kl_proxy": 0.0014046198491977622,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.30.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.0757327526807785,
+      "worst_row_max_abs": 0.0757327526807785,
+      "raw_rms_rel": 0.348259,
+      "raw_mse": 0.00010710359492804855,
+      "h_sqnr_db": 22.8473,
+      "h_proxy": 0.005191179951782709,
+      "kl_proxy": 0.005191179951782709,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.30.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.09709952771663666,
+      "worst_row_max_abs": 0.09709952771663666,
+      "raw_rms_rel": 0.325629,
+      "raw_mse": 7.539572834502906e-05,
+      "h_sqnr_db": 21.1018,
+      "h_proxy": 0.007759261590787912,
+      "kl_proxy": 0.008614256245531637,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.30.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.07999610900878906,
+      "worst_row_max_abs": 0.07999610900878906,
+      "raw_rms_rel": 0.320757,
+      "raw_mse": 7.587818981846794e-05,
+      "h_sqnr_db": 23.7878,
+      "h_proxy": 0.004180399789403639,
+      "kl_proxy": 0.004180399789403639,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.30.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.07426315546035767,
+      "worst_row_max_abs": 0.07426315546035767,
+      "raw_rms_rel": 0.322007,
+      "raw_mse": 8.825653640087694e-05,
+      "h_sqnr_db": 21.0443,
+      "h_proxy": 0.007862741879935884,
+      "kl_proxy": 0.007862741879935884,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.30.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.13572585582733154,
+      "worst_row_max_abs": 0.13572585582733154,
+      "raw_rms_rel": 0.317711,
+      "raw_mse": 8.485773287247866e-05,
+      "h_sqnr_db": 25.4852,
+      "h_proxy": 0.002828009638911489,
+      "kl_proxy": 0.0037156626096555858,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.31.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.1269790679216385,
+      "worst_row_max_abs": 0.1269790679216385,
+      "raw_rms_rel": 0.34964,
+      "raw_mse": 7.997093780431896e-05,
+      "h_sqnr_db": 30.0898,
+      "h_proxy": 0.0009795255911337736,
+      "kl_proxy": 0.0009436285166765938,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.31.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.08035880327224731,
+      "worst_row_max_abs": 0.08035880327224731,
+      "raw_rms_rel": 0.352344,
+      "raw_mse": 7.236001692945138e-05,
+      "h_sqnr_db": 28.2923,
+      "h_proxy": 0.0014817345736967819,
+      "kl_proxy": 0.0014817345736967819,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.31.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.07641809433698654,
+      "worst_row_max_abs": 0.07641809433698654,
+      "raw_rms_rel": 0.353117,
+      "raw_mse": 0.00011513260687934235,
+      "h_sqnr_db": 23.7607,
+      "h_proxy": 0.004206541719312749,
+      "kl_proxy": 0.004206541719312749,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.31.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.08197540789842606,
+      "worst_row_max_abs": 0.08197540789842606,
+      "raw_rms_rel": 0.328164,
+      "raw_mse": 8.016021456569433e-05,
+      "h_sqnr_db": 21.435,
+      "h_proxy": 0.007186179951905439,
+      "kl_proxy": 0.008227671362727089,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.31.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.07847511768341064,
+      "worst_row_max_abs": 0.07847511768341064,
+      "raw_rms_rel": 0.32042,
+      "raw_mse": 7.444980292348191e-05,
+      "h_sqnr_db": 23.2996,
+      "h_proxy": 0.00467775402449221,
+      "kl_proxy": 0.00467775402449221,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.31.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.08151572942733765,
+      "worst_row_max_abs": 0.08151572942733765,
+      "raw_rms_rel": 0.322134,
+      "raw_mse": 8.966162567958236e-05,
+      "h_sqnr_db": 20.9207,
+      "h_proxy": 0.008089627535021947,
+      "kl_proxy": 0.008089627535021947,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.31.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.11395886540412903,
+      "worst_row_max_abs": 0.11395886540412903,
+      "raw_rms_rel": 0.318697,
+      "raw_mse": 8.725382940610871e-05,
+      "h_sqnr_db": 25.7546,
+      "h_proxy": 0.0026579248804377486,
+      "kl_proxy": 0.003323406568465196,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.32.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.1229468435049057,
+      "worst_row_max_abs": 0.1229468435049057,
+      "raw_rms_rel": 0.354434,
+      "raw_mse": 8.127863111440092e-05,
+      "h_sqnr_db": 30.372,
+      "h_proxy": 0.000917908894440329,
+      "kl_proxy": 0.0009119997677100511,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.32.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.08276556432247162,
+      "worst_row_max_abs": 0.08276556432247162,
+      "raw_rms_rel": 0.357352,
+      "raw_mse": 7.528199785156175e-05,
+      "h_sqnr_db": 29.0195,
+      "h_proxy": 0.0012532882851501068,
+      "kl_proxy": 0.0012532882851501068,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.32.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.0856158435344696,
+      "worst_row_max_abs": 0.0856158435344696,
+      "raw_rms_rel": 0.357715,
+      "raw_mse": 0.0001155446661869064,
+      "h_sqnr_db": 24.2954,
+      "h_proxy": 0.003719308092114394,
+      "kl_proxy": 0.003719308092114394,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.32.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.10410187393426895,
+      "worst_row_max_abs": 0.10410187393426895,
+      "raw_rms_rel": 0.333594,
+      "raw_mse": 8.171921945177019e-05,
+      "h_sqnr_db": 21.9506,
+      "h_proxy": 0.006381760856505071,
+      "kl_proxy": 0.006864651933352393,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.32.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.09037134051322937,
+      "worst_row_max_abs": 0.09037134051322937,
+      "raw_rms_rel": 0.320432,
+      "raw_mse": 7.275804819073528e-05,
+      "h_sqnr_db": 23.0765,
+      "h_proxy": 0.004924410857474502,
+      "kl_proxy": 0.004924410857474502,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.32.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.07407596707344055,
+      "worst_row_max_abs": 0.07407596707344055,
+      "raw_rms_rel": 0.322521,
+      "raw_mse": 9.033572860062122e-05,
+      "h_sqnr_db": 21.2268,
+      "h_proxy": 0.007539051121340123,
+      "kl_proxy": 0.007539051121340123,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.32.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.09375578165054321,
+      "worst_row_max_abs": 0.09375578165054321,
+      "raw_rms_rel": 0.319875,
+      "raw_mse": 8.79442086443305e-05,
+      "h_sqnr_db": 25.6646,
+      "h_proxy": 0.0027135806536757474,
+      "kl_proxy": 0.0030109795060572517,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.33.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.1318696290254593,
+      "worst_row_max_abs": 0.1318696290254593,
+      "raw_rms_rel": 0.365748,
+      "raw_mse": 8.371352305402979e-05,
+      "h_sqnr_db": 30.6166,
+      "h_proxy": 0.0008676313165040617,
+      "kl_proxy": 0.0008508682301815191,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.33.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.08085371553897858,
+      "worst_row_max_abs": 0.08085371553897858,
+      "raw_rms_rel": 0.37007,
+      "raw_mse": 6.842368020443246e-05,
+      "h_sqnr_db": 28.2566,
+      "h_proxy": 0.0014939793691823322,
+      "kl_proxy": 0.0014939793691823322,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.33.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.0991990864276886,
+      "worst_row_max_abs": 0.0991990864276886,
+      "raw_rms_rel": 0.377542,
+      "raw_mse": 0.00014220386219676584,
+      "h_sqnr_db": 25.0004,
+      "h_proxy": 0.003161965791079161,
+      "kl_proxy": 0.003161965791079161,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.33.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.1242634654045105,
+      "worst_row_max_abs": 0.1242634654045105,
+      "raw_rms_rel": 0.333393,
+      "raw_mse": 8.808511483948678e-05,
+      "h_sqnr_db": 23.2754,
+      "h_proxy": 0.004703971581550245,
+      "kl_proxy": 0.0053183933617449684,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.33.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.09674310684204102,
+      "worst_row_max_abs": 0.09674310684204102,
+      "raw_rms_rel": 0.320859,
+      "raw_mse": 7.141741662053391e-05,
+      "h_sqnr_db": 23.3977,
+      "h_proxy": 0.004573271428542331,
+      "kl_proxy": 0.004573271428542331,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.33.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.08476319909095764,
+      "worst_row_max_abs": 0.08476319909095764,
+      "raw_rms_rel": 0.323289,
+      "raw_mse": 9.093660628423095e-05,
+      "h_sqnr_db": 22.1828,
+      "h_proxy": 0.006049470184808909,
+      "kl_proxy": 0.006049470184808909,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.33.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.12333683669567108,
+      "worst_row_max_abs": 0.12333683669567108,
+      "raw_rms_rel": 0.321658,
+      "raw_mse": 8.731052366783842e-05,
+      "h_sqnr_db": 26.9921,
+      "h_proxy": 0.001998894915731303,
+      "kl_proxy": 0.0023589557794021078,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.34.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.13809356093406677,
+      "worst_row_max_abs": 0.13809356093406677,
+      "raw_rms_rel": 0.362549,
+      "raw_mse": 8.000692469067872e-05,
+      "h_sqnr_db": 30.882,
+      "h_proxy": 0.0008162039832593694,
+      "kl_proxy": 0.0008214025262934314,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.34.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.0858236700296402,
+      "worst_row_max_abs": 0.0858236700296402,
+      "raw_rms_rel": 0.363898,
+      "raw_mse": 7.316366099985316e-05,
+      "h_sqnr_db": 29.5168,
+      "h_proxy": 0.0011176828589204752,
+      "kl_proxy": 0.0011176828589204752,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.34.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.11027543991804123,
+      "worst_row_max_abs": 0.11027543991804123,
+      "raw_rms_rel": 0.367047,
+      "raw_mse": 0.00013276690151542425,
+      "h_sqnr_db": 24.6819,
+      "h_proxy": 0.0034026246382195965,
+      "kl_proxy": 0.0034026246382195965,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.34.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.16380378603935242,
+      "worst_row_max_abs": 0.16380378603935242,
+      "raw_rms_rel": 0.350924,
+      "raw_mse": 9.056899580173194e-05,
+      "h_sqnr_db": 27.4088,
+      "h_proxy": 0.0018160296339896885,
+      "kl_proxy": 0.0024132785334126244,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.34.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.086742103099823,
+      "worst_row_max_abs": 0.086742103099823,
+      "raw_rms_rel": 0.321645,
+      "raw_mse": 7.303788879653439e-05,
+      "h_sqnr_db": 24.9378,
+      "h_proxy": 0.003207927548536346,
+      "kl_proxy": 0.003207927548536346,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.34.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.09412960708141327,
+      "worst_row_max_abs": 0.09412960708141327,
+      "raw_rms_rel": 0.323545,
+      "raw_mse": 8.858676301315427e-05,
+      "h_sqnr_db": 25.7539,
+      "h_proxy": 0.0026583091487389523,
+      "kl_proxy": 0.0026583091487389523,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.34.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.5461466312408447,
+      "worst_row_max_abs": 0.5461466312408447,
+      "raw_rms_rel": 0.323198,
+      "raw_mse": 8.029842138057575e-05,
+      "h_sqnr_db": 35.453,
+      "h_proxy": 0.0002849052453628867,
+      "kl_proxy": 0.0011473395807557536,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.35.self_attn.q_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.11881320178508759,
+      "worst_row_max_abs": 0.11881320178508759,
+      "raw_rms_rel": 0.346942,
+      "raw_mse": 7.258793630171567e-05,
+      "h_sqnr_db": 31.1729,
+      "h_proxy": 0.0007633313035472704,
+      "kl_proxy": 0.0008078037299733981,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.35.self_attn.k_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.06786707043647766,
+      "worst_row_max_abs": 0.06786707043647766,
+      "raw_rms_rel": 0.34744,
+      "raw_mse": 7.185364665929228e-05,
+      "h_sqnr_db": 30.4132,
+      "h_proxy": 0.0009092524602159881,
+      "kl_proxy": 0.0009092524602159881,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.35.self_attn.v_proj",
+      "kind": "attn",
+      "shape_hf": [
+        1024,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        1024
+      ],
+      "max_abs_delta": 0.07937375456094742,
+      "worst_row_max_abs": 0.07937375456094742,
+      "raw_rms_rel": 0.349667,
+      "raw_mse": 0.00010595737694529817,
+      "h_sqnr_db": 23.1134,
+      "h_proxy": 0.004882645559043803,
+      "kl_proxy": 0.004882645559043803,
+      "kl_note": "no-matching-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.35.self_attn.o_proj",
+      "kind": "attn",
+      "shape_hf": [
+        4096,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        4096
+      ],
+      "max_abs_delta": 0.2828868627548218,
+      "worst_row_max_abs": 0.2828868627548218,
+      "raw_rms_rel": 0.344335,
+      "raw_mse": 7.769196236040443e-05,
+      "h_sqnr_db": 27.1253,
+      "h_proxy": 0.0019385006280529863,
+      "kl_proxy": 0.003312540310990682,
+      "kl_note": "sens"
+    },
+    {
+      "key": "model.layers.35.mlp.gate_proj",
+      "kind": "gate_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.12287601828575134,
+      "worst_row_max_abs": 0.12287601828575134,
+      "raw_rms_rel": 0.324116,
+      "raw_mse": 7.834124699002132e-05,
+      "h_sqnr_db": 28.9018,
+      "h_proxy": 0.0012877274334655848,
+      "kl_proxy": 0.0012877274334655848,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.35.mlp.up_proj",
+      "kind": "up_proj",
+      "shape_hf": [
+        12288,
+        4096
+      ],
+      "shape_engine": [
+        4096,
+        12288
+      ],
+      "max_abs_delta": 0.16439175605773926,
+      "worst_row_max_abs": 0.16439175605773926,
+      "raw_rms_rel": 0.324369,
+      "raw_mse": 8.56608894537203e-05,
+      "h_sqnr_db": 27.646,
+      "h_proxy": 0.0017194880404383735,
+      "kl_proxy": 0.0017194880404383735,
+      "kl_note": "scalar-sens->H-proxy"
+    },
+    {
+      "key": "model.layers.35.mlp.down_proj",
+      "kind": "down_proj",
+      "shape_hf": [
+        4096,
+        12288
+      ],
+      "shape_engine": [
+        12288,
+        4096
+      ],
+      "max_abs_delta": 0.19619154930114746,
+      "worst_row_max_abs": 0.19619154930114746,
+      "raw_rms_rel": 0.319761,
+      "raw_mse": 6.39586360193789e-05,
+      "h_sqnr_db": 38.2483,
+      "h_proxy": 0.00014968313221942498,
+      "kl_proxy": 0.00016484866044958556,
+      "kl_note": "sens"
+    }
+  ]
+}

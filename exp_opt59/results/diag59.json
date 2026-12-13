@@ -1,0 +1,94 @@
+{
+  "audit": {
+    "model.layers.1.self_attn.q_proj": {
+      "cal_sequences": 1,
+      "cal_seq_len": 2048,
+      "rows": 512,
+      "rank_1e3": 283.0,
+      "rank_1e6": 510.0,
+      "eff_rank": 5.6,
+      "eig_max": 1.1858961582183838,
+      "eig_min": -3.125605871900916e-07,
+      "tail_energy_beyond512": 100.0001
+    },
+    "model.layers.1.self_attn.k_proj": {
+      "cal_sequences": 1,
+      "cal_seq_len": 2048,
+      "rows": 512,
+      "rank_1e3": 283.0,
+      "rank_1e6": 510.0,
+      "eff_rank": 5.6,
+      "eig_max": 1.1858961582183838,
+      "eig_min": -3.125605871900916e-07,
+      "tail_energy_beyond512": 100.0001
+    }
+  },
+  "modules": {
+    "model.layers.1.self_attn.q_proj": {
+      "exp55_on_cal": {
+        "total": 0.421813540160656,
+        "diag": 0.609866201877594,
+        "off": -0.18805266171693802,
+        "diag_pct": 144.58,
+        "sqnr": 20.016
+      },
+      "exp55_on_eval": {
+        "total": 0.41899867355823517,
+        "diag": 0.5771129727363586,
+        "off": -0.15811429917812347,
+        "diag_pct": 137.74,
+        "sqnr": 19.851
+      },
+      "exl3_on_eval": {
+        "total": 0.07896338123828173,
+        "diag": 0.3223320245742798,
+        "off": -0.24336864333599806,
+        "diag_pct": 408.2,
+        "sqnr": 27.099
+      },
+      "broad_fallback": true,
+      "broad_on_eval": {
+        "total": 0.42111853137612343,
+        "diag": 0.6236932277679443,
+        "off": -0.2025746963918209,
+        "diag_pct": 148.1,
+        "sqnr": 19.829
+      },
+      "broad_rms": 0.3157,
+      "broad_maxd": 0.0829
+    },
+    "model.layers.1.self_attn.k_proj": {
+      "exp55_on_cal": {
+        "total": 0.1270844116806984,
+        "diag": 0.21332967281341553,
+        "off": -0.08624526113271713,
+        "diag_pct": 167.86,
+        "sqnr": 20.26
+      },
+      "exp55_on_eval": {
+        "total": 0.12795767188072205,
+        "diag": 0.20354202389717102,
+        "off": -0.07558435201644897,
+        "diag_pct": 159.07,
+        "sqnr": 20.074
+      },
+      "exl3_on_eval": {
+        "total": 0.02391378302127123,
+        "diag": 0.104774609208107,
+        "off": -0.08086082618683577,
+        "diag_pct": 438.13,
+        "sqnr": 27.358
+      },
+      "broad_fallback": false,
+      "broad_on_eval": {
+        "total": 0.1235058419406414,
+        "diag": 0.2013155221939087,
+        "off": -0.07780968025326729,
+        "diag_pct": 163.0,
+        "sqnr": 20.228
+      },
+      "broad_rms": 0.3286,
+      "broad_maxd": 0.0949
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "families": {
+    "attn_qkv": {
+      "blk128": [
+        true,
+        25.9905
+      ],
+      "blk4096": [
+        true,
+        25.9155
+      ],
+      "pick": 128
+    },
+    "mlp_gu": {
+      "blk128": [
+        true,
+        24.80666666666667
+      ],
+      "blk4096": [
+        true,
+        24.741
+      ],
+      "pick": 128
+    }
+  },
+  "blk4096_od": true,
+  "proactive": true
+}
