@@ -1,0 +1,120 @@
+{"kind": "parity", "shape": "q", "key": "model.layers.1.self_attn.q_proj", "mode": 2, "lut": 0, "cos": 0.4551694095134735, "rel_L2": 1.046988844871521, "maxdiff": 7.517022132873535}
+{"kind": "parity", "shape": "q", "key": "model.layers.1.self_attn.q_proj", "mode": 2, "lut": 1, "cos": 0.99281245470047, "rel_L2": 0.11983124911785126, "maxdiff": 0.8039142489433289}
+{"kind": "bench", "shape": "q", "key": "model.layers.1.self_attn.q_proj", "mode": 0, "lut": 0, "label": "loadonly", "median_us": 28.4, "eff_GBs": 147.7, "pct_peak": 23.1, "ncopy": 22}
+{"kind": "bench", "shape": "q", "key": "model.layers.1.self_attn.q_proj", "mode": 1, "lut": 0, "label": "treeonly", "median_us": 299.2, "eff_GBs": 14.0, "pct_peak": 2.2, "ncopy": 22}
+{"kind": "bench", "shape": "q", "key": "model.layers.1.self_attn.q_proj", "mode": 2, "lut": 0, "label": "A", "median_us": 2226.2, "eff_GBs": 1.9, "pct_peak": 0.3, "ncopy": 22}
+{"kind": "bench", "shape": "q", "key": "model.layers.1.self_attn.q_proj", "mode": 2, "lut": 1, "label": "B", "median_us": 670.9, "eff_GBs": 6.3, "pct_peak": 1.0, "ncopy": 22}
+{"kind": "parity", "shape": "k", "key": "model.layers.1.self_attn.k_proj", "mode": 2, "lut": 0, "cos": 0.4667276442050934, "rel_L2": 1.0245052576065063, "maxdiff": 5.003879070281982}
+{"kind": "parity", "shape": "k", "key": "model.layers.1.self_attn.k_proj", "mode": 2, "lut": 1, "cos": 0.9935009479522705, "rel_L2": 0.11427389085292816, "maxdiff": 0.6160098910331726}
+{"kind": "bench", "shape": "k", "key": "model.layers.1.self_attn.k_proj", "mode": 0, "lut": 0, "label": "loadonly", "median_us": 15.2, "eff_GBs": 69.2, "pct_peak": 10.8, "ncopy": 86}
+{"kind": "bench", "shape": "k", "key": "model.layers.1.self_attn.k_proj", "mode": 1, "lut": 0, "label": "treeonly", "median_us": 98.6, "eff_GBs": 10.6, "pct_peak": 1.7, "ncopy": 86}
+{"kind": "bench", "shape": "k", "key": "model.layers.1.self_attn.k_proj", "mode": 2, "lut": 0, "label": "A", "median_us": 734.4, "eff_GBs": 1.4, "pct_peak": 0.2, "ncopy": 86}
+{"kind": "bench", "shape": "k", "key": "model.layers.1.self_attn.k_proj", "mode": 2, "lut": 1, "label": "B", "median_us": 255.0, "eff_GBs": 4.1, "pct_peak": 0.6, "ncopy": 86}
+{"kind": "parity", "shape": "gate", "key": "model.layers.1.mlp.gate_proj", "mode": 2, "lut": 0, "cos": 0.45683324337005615, "rel_L2": 1.030264139175415, "maxdiff": 6.2024922370910645}
+{"kind": "parity", "shape": "gate", "key": "model.layers.1.mlp.gate_proj", "mode": 2, "lut": 1, "cos": 0.993312418460846, "rel_L2": 0.11558728665113449, "maxdiff": 0.7401232719421387}
+{"kind": "bench", "shape": "gate", "key": "model.layers.1.mlp.gate_proj", "mode": 0, "lut": 0, "label": "loadonly", "median_us": 63.6, "eff_GBs": 197.7, "pct_peak": 30.9, "ncopy": 8}
+{"kind": "bench", "shape": "gate", "key": "model.layers.1.mlp.gate_proj", "mode": 1, "lut": 0, "label": "treeonly", "median_us": 738.9, "eff_GBs": 17.0, "pct_peak": 2.7, "ncopy": 8}
+{"kind": "bench", "shape": "gate", "key": "model.layers.1.mlp.gate_proj", "mode": 2, "lut": 0, "label": "A", "median_us": 6354.0, "eff_GBs": 2.0, "pct_peak": 0.3, "ncopy": 8}
+{"kind": "bench", "shape": "gate", "key": "model.layers.1.mlp.gate_proj", "mode": 2, "lut": 1, "label": "B", "median_us": 1807.8, "eff_GBs": 7.0, "pct_peak": 1.1, "ncopy": 8}
+{"kind": "parity", "shape": "down", "key": "model.layers.1.mlp.down_proj", "mode": 2, "lut": 0, "cos": 0.462113618850708, "rel_L2": 1.023526668548584, "maxdiff": 7.551118850708008}
+{"kind": "parity", "shape": "down", "key": "model.layers.1.mlp.down_proj", "mode": 2, "lut": 1, "cos": 0.9927784204483032, "rel_L2": 0.12029089778661728, "maxdiff": 0.8266878724098206}
+{"kind": "bench", "shape": "down", "key": "model.layers.1.mlp.down_proj", "mode": 0, "lut": 0, "label": "loadonly", "median_us": 176.5, "eff_GBs": 71.3, "pct_peak": 11.1, "ncopy": 8}
+{"kind": "bench", "shape": "down", "key": "model.layers.1.mlp.down_proj", "mode": 1, "lut": 0, "label": "treeonly", "median_us": 2395.5, "eff_GBs": 5.3, "pct_peak": 0.8, "ncopy": 8}
+{"kind": "bench", "shape": "down", "key": "model.layers.1.mlp.down_proj", "mode": 2, "lut": 0, "label": "A", "median_us": 25469.7, "eff_GBs": 0.5, "pct_peak": 0.1, "ncopy": 8}
+{"kind": "bench", "shape": "down", "key": "model.layers.1.mlp.down_proj", "mode": 2, "lut": 1, "label": "B", "median_us": 5687.0, "eff_GBs": 2.2, "pct_peak": 0.3, "ncopy": 8}
+{"kind": "parity", "shape": "q", "key": "model.layers.1.self_attn.q_proj", "mode": 2, "lut": 0, "cos": 0.9999997615814209, "rel_L2": 3.775797381422308e-07, "maxdiff": 2.384185791015625e-06}
+{"kind": "parity", "shape": "q", "key": "model.layers.1.self_attn.q_proj", "mode": 2, "lut": 1, "cos": 0.9999997615814209, "rel_L2": 3.775797381422308e-07, "maxdiff": 2.384185791015625e-06}
+{"kind": "bench", "shape": "q", "key": "model.layers.1.self_attn.q_proj", "mode": 0, "lut": 0, "label": "loadonly", "median_us": 28.8, "eff_GBs": 145.4, "pct_peak": 22.7, "ncopy": 22}
+{"kind": "bench", "shape": "q", "key": "model.layers.1.self_attn.q_proj", "mode": 1, "lut": 0, "label": "treeonly", "median_us": 160.4, "eff_GBs": 26.1, "pct_peak": 4.1, "ncopy": 22}
+{"kind": "bench", "shape": "q", "key": "model.layers.1.self_attn.q_proj", "mode": 2, "lut": 0, "label": "A", "median_us": 1537.7, "eff_GBs": 2.7, "pct_peak": 0.4, "ncopy": 22}
+{"kind": "bench", "shape": "q", "key": "model.layers.1.self_attn.q_proj", "mode": 2, "lut": 1, "label": "B", "median_us": 430.4, "eff_GBs": 9.7, "pct_peak": 1.5, "ncopy": 22}
+{"kind": "parity", "shape": "k", "key": "model.layers.1.self_attn.k_proj", "mode": 2, "lut": 0, "cos": 0.9999999403953552, "rel_L2": 3.710858607064438e-07, "maxdiff": 2.1457672119140625e-06}
+{"kind": "parity", "shape": "k", "key": "model.layers.1.self_attn.k_proj", "mode": 2, "lut": 1, "cos": 0.9999999403953552, "rel_L2": 3.710858607064438e-07, "maxdiff": 2.1457672119140625e-06}
+{"kind": "bench", "shape": "k", "key": "model.layers.1.self_attn.k_proj", "mode": 0, "lut": 0, "label": "loadonly", "median_us": 16.0, "eff_GBs": 65.7, "pct_peak": 10.3, "ncopy": 86}
+{"kind": "bench", "shape": "k", "key": "model.layers.1.self_attn.k_proj", "mode": 1, "lut": 0, "label": "treeonly", "median_us": 60.2, "eff_GBs": 17.4, "pct_peak": 2.7, "ncopy": 86}
+{"kind": "bench", "shape": "k", "key": "model.layers.1.self_attn.k_proj", "mode": 2, "lut": 0, "label": "A", "median_us": 503.7, "eff_GBs": 2.1, "pct_peak": 0.3, "ncopy": 86}
+{"kind": "bench", "shape": "k", "key": "model.layers.1.self_attn.k_proj", "mode": 2, "lut": 1, "label": "B", "median_us": 146.0, "eff_GBs": 7.2, "pct_peak": 1.1, "ncopy": 86}
+{"kind": "parity", "shape": "gate", "key": "model.layers.1.mlp.gate_proj", "mode": 2, "lut": 0, "cos": 0.9999997615814209, "rel_L2": 3.612808541220147e-07, "maxdiff": 2.8014183044433594e-06}
+{"kind": "parity", "shape": "gate", "key": "model.layers.1.mlp.gate_proj", "mode": 2, "lut": 1, "cos": 0.9999997615814209, "rel_L2": 3.612808541220147e-07, "maxdiff": 2.8014183044433594e-06}
+{"kind": "bench", "shape": "gate", "key": "model.layers.1.mlp.gate_proj", "mode": 0, "lut": 0, "label": "loadonly", "median_us": 63.3, "eff_GBs": 198.8, "pct_peak": 31.1, "ncopy": 8}
+{"kind": "bench", "shape": "gate", "key": "model.layers.1.mlp.gate_proj", "mode": 1, "lut": 0, "label": "treeonly", "median_us": 363.7, "eff_GBs": 34.6, "pct_peak": 5.4, "ncopy": 8}
+{"kind": "bench", "shape": "gate", "key": "model.layers.1.mlp.gate_proj", "mode": 2, "lut": 0, "label": "A", "median_us": 4372.7, "eff_GBs": 2.9, "pct_peak": 0.4, "ncopy": 8}
+{"kind": "bench", "shape": "gate", "key": "model.layers.1.mlp.gate_proj", "mode": 2, "lut": 1, "label": "B", "median_us": 1130.6, "eff_GBs": 11.1, "pct_peak": 1.7, "ncopy": 8}
+{"kind": "parity", "shape": "down", "key": "model.layers.1.mlp.down_proj", "mode": 2, "lut": 0, "cos": 0.9999997019767761, "rel_L2": 4.435186156115378e-07, "maxdiff": 3.814697265625e-06}
+{"kind": "parity", "shape": "down", "key": "model.layers.1.mlp.down_proj", "mode": 2, "lut": 1, "cos": 0.9999997019767761, "rel_L2": 4.435186156115378e-07, "maxdiff": 3.814697265625e-06}
+{"kind": "bench", "shape": "down", "key": "model.layers.1.mlp.down_proj", "mode": 0, "lut": 0, "label": "loadonly", "median_us": 177.0, "eff_GBs": 71.1, "pct_peak": 11.1, "ncopy": 8}
+{"kind": "bench", "shape": "down", "key": "model.layers.1.mlp.down_proj", "mode": 1, "lut": 0, "label": "treeonly", "median_us": 1144.6, "eff_GBs": 11.0, "pct_peak": 1.7, "ncopy": 8}
+{"kind": "bench", "shape": "down", "key": "model.layers.1.mlp.down_proj", "mode": 2, "lut": 0, "label": "A", "median_us": 20377.9, "eff_GBs": 0.6, "pct_peak": 0.1, "ncopy": 8}
+{"kind": "bench", "shape": "down", "key": "model.layers.1.mlp.down_proj", "mode": 2, "lut": 1, "label": "B", "median_us": 3428.4, "eff_GBs": 3.7, "pct_peak": 0.6, "ncopy": 8}
+{"kind": "parity", "shape": "q", "key": "model.layers.1.self_attn.q_proj", "mode": 2, "lut": 0, "cos": 0.9996705055236816, "rel_L2": 0.0256639514118433, "maxdiff": 0.14800497889518738}
+{"kind": "parity", "shape": "q", "key": "model.layers.1.self_attn.q_proj", "mode": 2, "lut": 1, "cos": 0.9995402693748474, "rel_L2": 0.030325300991535187, "maxdiff": 0.161225825548172}
+{"kind": "bench", "shape": "q", "key": "model.layers.1.self_attn.q_proj", "mode": 0, "lut": 0, "label": "loadonly", "median_us": 32.2, "eff_GBs": 130.4, "pct_peak": 20.4, "ncopy": 22}
+{"kind": "bench", "shape": "q", "key": "model.layers.1.self_attn.q_proj", "mode": 1, "lut": 0, "label": "treeonly", "median_us": 151.1, "eff_GBs": 27.8, "pct_peak": 4.3, "ncopy": 22}
+{"kind": "bench", "shape": "q", "key": "model.layers.1.self_attn.q_proj", "mode": 2, "lut": 0, "label": "A", "median_us": 2625.4, "eff_GBs": 1.6, "pct_peak": 0.2, "ncopy": 22}
+{"kind": "bench", "shape": "q", "key": "model.layers.1.self_attn.q_proj", "mode": 2, "lut": 1, "label": "B", "median_us": 617.6, "eff_GBs": 6.8, "pct_peak": 1.1, "ncopy": 22}
+{"kind": "parity", "shape": "k", "key": "model.layers.1.self_attn.k_proj", "mode": 2, "lut": 0, "cos": 0.9996656179428101, "rel_L2": 0.025901002809405327, "maxdiff": 0.1420263648033142}
+{"kind": "parity", "shape": "k", "key": "model.layers.1.self_attn.k_proj", "mode": 2, "lut": 1, "cos": 0.9995676279067993, "rel_L2": 0.029448622837662697, "maxdiff": 0.15525293350219727}
+{"kind": "bench", "shape": "k", "key": "model.layers.1.self_attn.k_proj", "mode": 0, "lut": 0, "label": "loadonly", "median_us": 20.7, "eff_GBs": 50.7, "pct_peak": 7.9, "ncopy": 86}
+{"kind": "bench", "shape": "k", "key": "model.layers.1.self_attn.k_proj", "mode": 1, "lut": 0, "label": "treeonly", "median_us": 54.2, "eff_GBs": 19.4, "pct_peak": 3.0, "ncopy": 86}
+{"kind": "bench", "shape": "k", "key": "model.layers.1.self_attn.k_proj", "mode": 2, "lut": 0, "label": "A", "median_us": 747.8, "eff_GBs": 1.4, "pct_peak": 0.2, "ncopy": 86}
+{"kind": "bench", "shape": "k", "key": "model.layers.1.self_attn.k_proj", "mode": 2, "lut": 1, "label": "B", "median_us": 194.5, "eff_GBs": 5.4, "pct_peak": 0.8, "ncopy": 86}
+{"kind": "parity", "shape": "gate", "key": "model.layers.1.mlp.gate_proj", "mode": 2, "lut": 0, "cos": 0.9996903538703918, "rel_L2": 0.02488028071820736, "maxdiff": 0.1608562171459198}
+{"kind": "parity", "shape": "gate", "key": "model.layers.1.mlp.gate_proj", "mode": 2, "lut": 1, "cos": 0.9995530247688293, "rel_L2": 0.02990209124982357, "maxdiff": 0.19658303260803223}
+{"kind": "bench", "shape": "gate", "key": "model.layers.1.mlp.gate_proj", "mode": 0, "lut": 0, "label": "loadonly", "median_us": 72.1, "eff_GBs": 174.5, "pct_peak": 27.3, "ncopy": 8}
+{"kind": "bench", "shape": "gate", "key": "model.layers.1.mlp.gate_proj", "mode": 1, "lut": 0, "label": "treeonly", "median_us": 358.9, "eff_GBs": 35.1, "pct_peak": 5.5, "ncopy": 8}
+{"kind": "bench", "shape": "gate", "key": "model.layers.1.mlp.gate_proj", "mode": 2, "lut": 0, "label": "A", "median_us": 7734.9, "eff_GBs": 1.6, "pct_peak": 0.3, "ncopy": 8}
+{"kind": "bench", "shape": "gate", "key": "model.layers.1.mlp.gate_proj", "mode": 2, "lut": 1, "label": "B", "median_us": 1650.9, "eff_GBs": 7.6, "pct_peak": 1.2, "ncopy": 8}
+{"kind": "parity", "shape": "down", "key": "model.layers.1.mlp.down_proj", "mode": 2, "lut": 0, "cos": 0.9997003078460693, "rel_L2": 0.024475514888763428, "maxdiff": 0.24187231063842773}
+{"kind": "parity", "shape": "down", "key": "model.layers.1.mlp.down_proj", "mode": 2, "lut": 1, "cos": 0.9995967149734497, "rel_L2": 0.028388554230332375, "maxdiff": 0.24796128273010254}
+{"kind": "bench", "shape": "down", "key": "model.layers.1.mlp.down_proj", "mode": 0, "lut": 0, "label": "loadonly", "median_us": 198.3, "eff_GBs": 63.5, "pct_peak": 9.9, "ncopy": 8}
+{"kind": "bench", "shape": "down", "key": "model.layers.1.mlp.down_proj", "mode": 1, "lut": 0, "label": "treeonly", "median_us": 1124.9, "eff_GBs": 11.2, "pct_peak": 1.7, "ncopy": 8}
+{"kind": "bench", "shape": "down", "key": "model.layers.1.mlp.down_proj", "mode": 2, "lut": 0, "label": "A", "median_us": 26205.7, "eff_GBs": 0.5, "pct_peak": 0.1, "ncopy": 8}
+{"kind": "bench", "shape": "down", "key": "model.layers.1.mlp.down_proj", "mode": 2, "lut": 1, "label": "B", "median_us": 4508.7, "eff_GBs": 2.8, "pct_peak": 0.4, "ncopy": 8}
+{"kind": "parity", "shape": "q", "key": "model.layers.1.self_attn.q_proj", "mode": 2, "lut": 0, "cos": 0.9999997615814209, "rel_L2": 3.775797381422308e-07, "maxdiff": 2.384185791015625e-06}
+{"kind": "parity", "shape": "q", "key": "model.layers.1.self_attn.q_proj", "mode": 2, "lut": 1, "cos": 0.9999997615814209, "rel_L2": 3.775797381422308e-07, "maxdiff": 2.384185791015625e-06}
+{"kind": "bench", "shape": "q", "key": "model.layers.1.self_attn.q_proj", "mode": 0, "lut": 0, "label": "loadonly", "median_us": 32.4, "eff_GBs": 129.5, "pct_peak": 20.2, "ncopy": 22}
+{"kind": "bench", "shape": "q", "key": "model.layers.1.self_attn.q_proj", "mode": 1, "lut": 0, "label": "treeonly", "median_us": 152.9, "eff_GBs": 27.4, "pct_peak": 4.3, "ncopy": 22}
+{"kind": "bench", "shape": "q", "key": "model.layers.1.self_attn.q_proj", "mode": 2, "lut": 0, "label": "A", "median_us": 2682.1, "eff_GBs": 1.6, "pct_peak": 0.2, "ncopy": 22}
+{"kind": "bench", "shape": "q", "key": "model.layers.1.self_attn.q_proj", "mode": 2, "lut": 1, "label": "B", "median_us": 621.5, "eff_GBs": 6.7, "pct_peak": 1.1, "ncopy": 22}
+{"kind": "parity", "shape": "k", "key": "model.layers.1.self_attn.k_proj", "mode": 2, "lut": 0, "cos": 0.9999999403953552, "rel_L2": 3.710858607064438e-07, "maxdiff": 2.1457672119140625e-06}
+{"kind": "parity", "shape": "k", "key": "model.layers.1.self_attn.k_proj", "mode": 2, "lut": 1, "cos": 0.9999999403953552, "rel_L2": 3.710858607064438e-07, "maxdiff": 2.1457672119140625e-06}
+{"kind": "bench", "shape": "k", "key": "model.layers.1.self_attn.k_proj", "mode": 0, "lut": 0, "label": "loadonly", "median_us": 22.2, "eff_GBs": 47.3, "pct_peak": 7.4, "ncopy": 86}
+{"kind": "bench", "shape": "k", "key": "model.layers.1.self_attn.k_proj", "mode": 1, "lut": 0, "label": "treeonly", "median_us": 54.6, "eff_GBs": 19.2, "pct_peak": 3.0, "ncopy": 86}
+{"kind": "bench", "shape": "k", "key": "model.layers.1.self_attn.k_proj", "mode": 2, "lut": 0, "label": "A", "median_us": 798.4, "eff_GBs": 1.3, "pct_peak": 0.2, "ncopy": 86}
+{"kind": "bench", "shape": "k", "key": "model.layers.1.self_attn.k_proj", "mode": 2, "lut": 1, "label": "B", "median_us": 200.4, "eff_GBs": 5.2, "pct_peak": 0.8, "ncopy": 86}
+{"kind": "parity", "shape": "gate", "key": "model.layers.1.mlp.gate_proj", "mode": 2, "lut": 0, "cos": 0.9999997615814209, "rel_L2": 3.612808541220147e-07, "maxdiff": 2.8014183044433594e-06}
+{"kind": "parity", "shape": "gate", "key": "model.layers.1.mlp.gate_proj", "mode": 2, "lut": 1, "cos": 0.9999997615814209, "rel_L2": 3.612808541220147e-07, "maxdiff": 2.8014183044433594e-06}
+{"kind": "bench", "shape": "gate", "key": "model.layers.1.mlp.gate_proj", "mode": 0, "lut": 0, "label": "loadonly", "median_us": 71.0, "eff_GBs": 177.2, "pct_peak": 27.7, "ncopy": 8}
+{"kind": "bench", "shape": "gate", "key": "model.layers.1.mlp.gate_proj", "mode": 1, "lut": 0, "label": "treeonly", "median_us": 361.4, "eff_GBs": 34.8, "pct_peak": 5.4, "ncopy": 8}
+{"kind": "bench", "shape": "gate", "key": "model.layers.1.mlp.gate_proj", "mode": 2, "lut": 0, "label": "A", "median_us": 7839.0, "eff_GBs": 1.6, "pct_peak": 0.3, "ncopy": 8}
+{"kind": "bench", "shape": "gate", "key": "model.layers.1.mlp.gate_proj", "mode": 2, "lut": 1, "label": "B", "median_us": 1668.4, "eff_GBs": 7.5, "pct_peak": 1.2, "ncopy": 8}
+{"kind": "parity", "shape": "down", "key": "model.layers.1.mlp.down_proj", "mode": 2, "lut": 0, "cos": 0.9999997019767761, "rel_L2": 4.435186156115378e-07, "maxdiff": 3.814697265625e-06}
+{"kind": "parity", "shape": "down", "key": "model.layers.1.mlp.down_proj", "mode": 2, "lut": 1, "cos": 0.9999997019767761, "rel_L2": 4.435186156115378e-07, "maxdiff": 3.814697265625e-06}
+{"kind": "bench", "shape": "down", "key": "model.layers.1.mlp.down_proj", "mode": 0, "lut": 0, "label": "loadonly", "median_us": 198.1, "eff_GBs": 63.5, "pct_peak": 9.9, "ncopy": 8}
+{"kind": "bench", "shape": "down", "key": "model.layers.1.mlp.down_proj", "mode": 1, "lut": 0, "label": "treeonly", "median_us": 1136.6, "eff_GBs": 11.1, "pct_peak": 1.7, "ncopy": 8}
+{"kind": "bench", "shape": "down", "key": "model.layers.1.mlp.down_proj", "mode": 2, "lut": 0, "label": "A", "median_us": 21493.6, "eff_GBs": 0.6, "pct_peak": 0.1, "ncopy": 8}
+{"kind": "bench", "shape": "down", "key": "model.layers.1.mlp.down_proj", "mode": 2, "lut": 1, "label": "B", "median_us": 5302.4, "eff_GBs": 2.4, "pct_peak": 0.4, "ncopy": 8}
+{"kind": "parity", "shape": "q", "key": "model.layers.1.self_attn.q_proj", "mode": 2, "lut": 0, "cos": 0.9999997615814209, "rel_L2": 3.775797381422308e-07, "maxdiff": 2.384185791015625e-06}
+{"kind": "parity", "shape": "q", "key": "model.layers.1.self_attn.q_proj", "mode": 2, "lut": 1, "cos": 0.9999997615814209, "rel_L2": 3.775797381422308e-07, "maxdiff": 2.384185791015625e-06}
+{"kind": "bench", "shape": "q", "key": "model.layers.1.self_attn.q_proj", "mode": 0, "lut": 0, "label": "loadonly", "median_us": 15.5, "eff_GBs": 270.3, "pct_peak": 42.2, "ncopy": 22}
+{"kind": "bench", "shape": "q", "key": "model.layers.1.self_attn.q_proj", "mode": 1, "lut": 0, "label": "treeonly", "median_us": 130.6, "eff_GBs": 32.1, "pct_peak": 5.0, "ncopy": 22}
+{"kind": "bench", "shape": "q", "key": "model.layers.1.self_attn.q_proj", "mode": 2, "lut": 0, "label": "A", "median_us": 2636.3, "eff_GBs": 1.6, "pct_peak": 0.2, "ncopy": 22}
+{"kind": "bench", "shape": "q", "key": "model.layers.1.self_attn.q_proj", "mode": 2, "lut": 1, "label": "B", "median_us": 541.9, "eff_GBs": 7.7, "pct_peak": 1.2, "ncopy": 22}
+{"kind": "parity", "shape": "k", "key": "model.layers.1.self_attn.k_proj", "mode": 2, "lut": 0, "cos": 0.9999999403953552, "rel_L2": 3.710858607064438e-07, "maxdiff": 2.1457672119140625e-06}
+{"kind": "parity", "shape": "k", "key": "model.layers.1.self_attn.k_proj", "mode": 2, "lut": 1, "cos": 0.9999999403953552, "rel_L2": 3.710858607064438e-07, "maxdiff": 2.1457672119140625e-06}
+{"kind": "bench", "shape": "k", "key": "model.layers.1.self_attn.k_proj", "mode": 0, "lut": 0, "label": "loadonly", "median_us": 14.1, "eff_GBs": 74.5, "pct_peak": 11.6, "ncopy": 86}
+{"kind": "bench", "shape": "k", "key": "model.layers.1.self_attn.k_proj", "mode": 1, "lut": 0, "label": "treeonly", "median_us": 49.2, "eff_GBs": 21.3, "pct_peak": 3.3, "ncopy": 86}
+{"kind": "bench", "shape": "k", "key": "model.layers.1.self_attn.k_proj", "mode": 2, "lut": 0, "label": "A", "median_us": 777.2, "eff_GBs": 1.3, "pct_peak": 0.2, "ncopy": 86}
+{"kind": "bench", "shape": "k", "key": "model.layers.1.self_attn.k_proj", "mode": 2, "lut": 1, "label": "B", "median_us": 193.8, "eff_GBs": 5.4, "pct_peak": 0.8, "ncopy": 86}
+{"kind": "parity", "shape": "gate", "key": "model.layers.1.mlp.gate_proj", "mode": 2, "lut": 0, "cos": 0.9999997615814209, "rel_L2": 3.612808541220147e-07, "maxdiff": 2.8014183044433594e-06}
+{"kind": "parity", "shape": "gate", "key": "model.layers.1.mlp.gate_proj", "mode": 2, "lut": 1, "cos": 0.9999997615814209, "rel_L2": 3.612808541220147e-07, "maxdiff": 2.8014183044433594e-06}
+{"kind": "bench", "shape": "gate", "key": "model.layers.1.mlp.gate_proj", "mode": 0, "lut": 0, "label": "loadonly", "median_us": 28.7, "eff_GBs": 438.7, "pct_peak": 68.6, "ncopy": 8}
+{"kind": "bench", "shape": "gate", "key": "model.layers.1.mlp.gate_proj", "mode": 1, "lut": 0, "label": "treeonly", "median_us": 296.6, "eff_GBs": 42.4, "pct_peak": 6.6, "ncopy": 8}
+{"kind": "bench", "shape": "gate", "key": "model.layers.1.mlp.gate_proj", "mode": 2, "lut": 0, "label": "A", "median_us": 7720.7, "eff_GBs": 1.6, "pct_peak": 0.3, "ncopy": 8}
+{"kind": "bench", "shape": "gate", "key": "model.layers.1.mlp.gate_proj", "mode": 2, "lut": 1, "label": "B", "median_us": 1449.4, "eff_GBs": 8.7, "pct_peak": 1.4, "ncopy": 8}
+{"kind": "parity", "shape": "down", "key": "model.layers.1.mlp.down_proj", "mode": 2, "lut": 0, "cos": 0.9999997019767761, "rel_L2": 4.435186156115378e-07, "maxdiff": 3.814697265625e-06}
+{"kind": "parity", "shape": "down", "key": "model.layers.1.mlp.down_proj", "mode": 2, "lut": 1, "cos": 0.9999997019767761, "rel_L2": 4.435186156115378e-07, "maxdiff": 3.814697265625e-06}
+{"kind": "bench", "shape": "down", "key": "model.layers.1.mlp.down_proj", "mode": 0, "lut": 0, "label": "loadonly", "median_us": 36.4, "eff_GBs": 345.7, "pct_peak": 54.0, "ncopy": 8}
+{"kind": "bench", "shape": "down", "key": "model.layers.1.mlp.down_proj", "mode": 1, "lut": 0, "label": "treeonly", "median_us": 317.5, "eff_GBs": 39.6, "pct_peak": 6.2, "ncopy": 8}
+{"kind": "bench", "shape": "down", "key": "model.layers.1.mlp.down_proj", "mode": 2, "lut": 0, "label": "A", "median_us": 8352.9, "eff_GBs": 1.5, "pct_peak": 0.2, "ncopy": 8}
+{"kind": "bench", "shape": "down", "key": "model.layers.1.mlp.down_proj", "mode": 2, "lut": 1, "label": "B", "median_us": 1707.6, "eff_GBs": 7.4, "pct_peak": 1.2, "ncopy": 8}

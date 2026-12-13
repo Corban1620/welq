@@ -1,0 +1,14 @@
+{"kind": "versions", "torch": "2.15.0+rocm10.2.0", "hip": "7.17.26434", "triton": "3.9.0", "hipcc": "HIP version: 7.16.0-4f6d503", "device": ["Marketing Name:          AMD Radeon RX 9070 XT"], "gfx": ["Name:                    gfx1201", "Name:                    amdgcn-amd-amdhsa--gfx1201"], "torch_device": "AMD Radeon RX 9070 XT"}
+{"kind": "shells", "key": "model.layers.1.self_attn.q_proj", "n_codes": 2097152, "frac_k_le9": 0.9948210716247559, "mean_k": 3.7755870819091797, "max_k": 16}
+{"kind": "shells", "key": "model.layers.1.self_attn.k_proj", "n_codes": 524288, "frac_k_le9": 0.9950122833251953, "mean_k": 3.7801284790039062, "max_k": 16}
+{"kind": "shells", "key": "model.layers.1.self_attn.v_proj", "n_codes": 524288, "frac_k_le9": 0.9948501586914062, "mean_k": 3.7822189331054688, "max_k": 17}
+{"kind": "shells", "key": "model.layers.1.self_attn.o_proj", "n_codes": 2097152, "frac_k_le9": 0.9947495460510254, "mean_k": 3.775254726409912, "max_k": 17}
+{"kind": "shells", "key": "model.layers.1.mlp.gate_proj", "n_codes": 6291456, "frac_k_le9": 0.9946769078572592, "mean_k": 3.800104300181071, "max_k": 17}
+{"kind": "shells", "key": "model.layers.1.mlp.up_proj", "n_codes": 6291456, "frac_k_le9": 0.9948296546936035, "mean_k": 3.777462641398112, "max_k": 17}
+{"kind": "shells", "key": "model.layers.1.mlp.down_proj", "n_codes": 6291456, "frac_k_le9": 0.9943170547485352, "mean_k": 3.8304686546325684, "max_k": 17}
+{"kind": "shells_total_L1", "frac_k_le9": 0.9946527895720109, "n_codes": 24117248}
+{"kind": "exl3_kernel", "so_files": [], "available": false}
+{"kind": "bf16_baseline", "shape": "q_o", "M": 4096, "N": 4096, "ncopy": 8, "pool_MB": 268, "median_us": 63.7, "eff_GBs": 526.6, "pct_peak": 82.3}
+{"kind": "bf16_baseline", "shape": "k_v", "M": 1024, "N": 4096, "ncopy": 31, "pool_MB": 260, "median_us": 23.4, "eff_GBs": 359.1, "pct_peak": 56.1}
+{"kind": "bf16_baseline", "shape": "gate_up", "M": 12288, "N": 4096, "ncopy": 3, "pool_MB": 302, "median_us": 169.4, "eff_GBs": 594.4, "pct_peak": 92.9}
+{"kind": "bf16_baseline", "shape": "down", "M": 4096, "N": 12288, "ncopy": 3, "pool_MB": 302, "median_us": 169.2, "eff_GBs": 594.8, "pct_peak": 92.9}
