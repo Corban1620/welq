@@ -1,0 +1,13 @@
+{"job": "A1_p075", "built": "../exp_opt94/work/patch_A1_p075_dir", "n": 6}
+{"job": "A1_p100", "built": "../exp_opt94/work/patch_A1_p100_dir", "n": 6}
+{"job": "B1_p075", "built": "../exp_opt94/work/patch_B1_p075_dir", "n": 6}
+{"job": "B1_p100", "built": "../exp_opt94/work/patch_B1_p100_dir", "n": 6}
+{"job": "B2_eps005", "built": "../exp_opt94/work/patch_B2_eps005_dir", "n": 6}
+{"job": "B2_eps020", "built": "../exp_opt94/work/patch_B2_eps020_dir", "n": 6}
+{"job": "B3_iter0", "built": "../exp_opt94/work/patch_B3_iter0_dir", "n": 6}
+{"job": "A2_a002_p075", "built": "../exp_opt94/work/patch_A2_a002_p075_dir", "n": 6}
+{"job": "A2_a002_p100", "built": "../exp_opt94/work/patch_A2_a002_p100_dir", "n": 6}
+{"job": "A2_a010_p075", "built": "../exp_opt94/work/patch_A2_a010_p075_dir", "n": 6}
+{"job": "A2_a010_p100", "built": "../exp_opt94/work/patch_A2_a010_p100_dir", "n": 6}
+{"job": "C_quad", "built": "patch_C_quad_dir", "n": 24}
+{"job": "D_best", "built": "patch_D_best_dir", "n": 24}
