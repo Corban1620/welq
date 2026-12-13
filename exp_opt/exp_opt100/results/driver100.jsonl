@@ -1,0 +1,112 @@
+{"kind": "parity", "shape": "q", "label": "Prefix8_Prefix8_B", "cos": 0.9937013387680054, "rel_L2": 0.16680042445659637, "maxdiff": 42.05448913574219}
+{"kind": "parity", "shape": "q", "label": "E8P_fixed16", "cos": 1.0000001192092896, "rel_L2": 3.68246304560671e-07, "maxdiff": 7.62939453125e-05, "c_e8p": 1.05}
+{"kind": "bench", "shape": "q", "label": "prefix_load", "median_us": 15.4, "eff_GBs": 273.1, "pbytes": 4194304}
+{"kind": "bench", "shape": "q", "label": "prefix_T32_U8_g", "median_us": 37.6, "eff_GBs": 111.4, "pbytes": 4194304}
+{"kind": "bench", "shape": "q", "label": "prefix_T32_U8_lds", "median_us": 39.3, "eff_GBs": 106.8, "pbytes": 4194304}
+{"kind": "bench", "shape": "q", "label": "prefix_T32_U2_g", "median_us": 39.0, "eff_GBs": 107.7, "pbytes": 4194304}
+{"kind": "bench", "shape": "q", "label": "prefix_T32_U1_g", "median_us": 39.7, "eff_GBs": 105.6, "pbytes": 4194304}
+{"kind": "bench", "shape": "q", "label": "prefix_T16_U8_g", "median_us": 34.3, "eff_GBs": 122.4, "pbytes": 4194304}
+{"kind": "bench", "shape": "q", "label": "e8p_load", "median_us": 15.2, "eff_GBs": 275.2, "pbytes": 4194304}
+{"kind": "bench", "shape": "q", "label": "e8p_T32", "median_us": 26.0, "eff_GBs": 161.3, "pbytes": 4194304}
+{"kind": "bench", "shape": "q", "label": "e8p_T16", "median_us": 25.3, "eff_GBs": 165.7, "pbytes": 4194304}
+{"kind": "bench", "shape": "q", "label": "BF16matvec", "median_us": 55.2}
+{"kind": "parity", "shape": "k", "label": "Prefix8_Prefix8_B", "cos": 0.9931829571723938, "rel_L2": 0.16391198337078094, "maxdiff": 36.41117858886719}
+{"kind": "parity", "shape": "k", "label": "E8P_fixed16", "cos": 0.9999999403953552, "rel_L2": 3.80213094786086e-07, "maxdiff": 7.62939453125e-05, "c_e8p": 1.05}
+{"kind": "bench", "shape": "k", "label": "prefix_load", "median_us": 11.9, "eff_GBs": 88.0, "pbytes": 1048576}
+{"kind": "bench", "shape": "k", "label": "prefix_T32_U8_g", "median_us": 13.8, "eff_GBs": 76.0, "pbytes": 1048576}
+{"kind": "bench", "shape": "k", "label": "prefix_T32_U8_lds", "median_us": 15.6, "eff_GBs": 67.0, "pbytes": 1048576}
+{"kind": "bench", "shape": "k", "label": "prefix_T32_U2_g", "median_us": 14.3, "eff_GBs": 73.4, "pbytes": 1048576}
+{"kind": "bench", "shape": "k", "label": "prefix_T32_U1_g", "median_us": 14.4, "eff_GBs": 72.8, "pbytes": 1048576}
+{"kind": "bench", "shape": "k", "label": "prefix_T16_U8_g", "median_us": 15.2, "eff_GBs": 68.8, "pbytes": 1048576}
+{"kind": "bench", "shape": "k", "label": "e8p_load", "median_us": 10.0, "eff_GBs": 104.9, "pbytes": 1048576}
+{"kind": "bench", "shape": "k", "label": "e8p_T32", "median_us": 13.1, "eff_GBs": 79.9, "pbytes": 1048576}
+{"kind": "bench", "shape": "k", "label": "e8p_T16", "median_us": 13.2, "eff_GBs": 79.7, "pbytes": 1048576}
+{"kind": "bench", "shape": "k", "label": "BF16matvec", "median_us": 27.2}
+{"kind": "parity", "shape": "gate", "label": "Prefix8_Prefix8_B", "cos": 0.9942113161087036, "rel_L2": 0.16636575758457184, "maxdiff": 59.09906005859375}
+{"kind": "parity", "shape": "gate", "label": "E8P_fixed16", "cos": 1.0000001192092896, "rel_L2": 3.4811833415915316e-07, "maxdiff": 0.0001068115234375, "c_e8p": 1.05}
+{"kind": "bench", "shape": "gate", "label": "prefix_load", "median_us": 28.8, "eff_GBs": 437.5, "pbytes": 12582912}
+{"kind": "bench", "shape": "gate", "label": "prefix_T32_U8_g", "median_us": 79.8, "eff_GBs": 157.8, "pbytes": 12582912}
+{"kind": "bench", "shape": "gate", "label": "prefix_T32_U8_lds", "median_us": 81.7, "eff_GBs": 154.1, "pbytes": 12582912}
+{"kind": "bench", "shape": "gate", "label": "prefix_T32_U2_g", "median_us": 72.6, "eff_GBs": 173.4, "pbytes": 12582912}
+{"kind": "bench", "shape": "gate", "label": "prefix_T32_U1_g", "median_us": 68.0, "eff_GBs": 184.9, "pbytes": 12582912}
+{"kind": "bench", "shape": "gate", "label": "prefix_T16_U8_g", "median_us": 63.3, "eff_GBs": 198.7, "pbytes": 12582912}
+{"kind": "bench", "shape": "gate", "label": "e8p_load", "median_us": 28.0, "eff_GBs": 450.0, "pbytes": 12582912}
+{"kind": "bench", "shape": "gate", "label": "e8p_T32", "median_us": 47.7, "eff_GBs": 263.9, "pbytes": 12582912}
+{"kind": "bench", "shape": "gate", "label": "e8p_T16", "median_us": 45.2, "eff_GBs": 278.1, "pbytes": 12582912}
+{"kind": "bench", "shape": "gate", "label": "prefix_T8_U8_g", "median_us": 69.0, "eff_GBs": 182.5, "pbytes": 12582912}
+{"kind": "bench", "shape": "gate", "label": "prefix_T4_U8_g", "median_us": 77.2, "eff_GBs": 163.0, "pbytes": 12582912}
+{"kind": "bench", "shape": "gate", "label": "prefix_T32_U8_L1", "median_us": 120.0, "eff_GBs": 104.9, "pbytes": 12582912}
+{"kind": "bench", "shape": "gate", "label": "e8p_T8", "median_us": 47.0, "eff_GBs": 267.9, "pbytes": 12582912}
+{"kind": "bench", "shape": "gate", "label": "BF16matvec", "median_us": 169.3}
+{"kind": "parity", "shape": "down", "label": "Prefix8_Prefix8_B", "cos": 0.9941057562828064, "rel_L2": 0.17195291817188263, "maxdiff": 78.512939453125}
+{"kind": "parity", "shape": "down", "label": "E8P_fixed16", "cos": 0.9999998807907104, "rel_L2": 3.845207459107769e-07, "maxdiff": 0.00013065338134765625, "c_e8p": 1.05}
+{"kind": "bench", "shape": "down", "label": "prefix_load", "median_us": 37.0, "eff_GBs": 340.1, "pbytes": 12582912}
+{"kind": "bench", "shape": "down", "label": "prefix_T32_U8_g", "median_us": 80.1, "eff_GBs": 157.1, "pbytes": 12582912}
+{"kind": "bench", "shape": "down", "label": "prefix_T32_U8_lds", "median_us": 79.2, "eff_GBs": 159.0, "pbytes": 12582912}
+{"kind": "bench", "shape": "down", "label": "prefix_T32_U2_g", "median_us": 87.8, "eff_GBs": 143.3, "pbytes": 12582912}
+{"kind": "bench", "shape": "down", "label": "prefix_T32_U1_g", "median_us": 85.8, "eff_GBs": 146.7, "pbytes": 12582912}
+{"kind": "bench", "shape": "down", "label": "prefix_T16_U8_g", "median_us": 69.1, "eff_GBs": 182.0, "pbytes": 12582912}
+{"kind": "bench", "shape": "down", "label": "e8p_load", "median_us": 36.7, "eff_GBs": 342.7, "pbytes": 12582912}
+{"kind": "bench", "shape": "down", "label": "e8p_T32", "median_us": 53.0, "eff_GBs": 237.4, "pbytes": 12582912}
+{"kind": "bench", "shape": "down", "label": "e8p_T16", "median_us": 49.0, "eff_GBs": 256.8, "pbytes": 12582912}
+{"kind": "bench", "shape": "down", "label": "prefix_T8_U8_g", "median_us": 76.7, "eff_GBs": 164.0, "pbytes": 12582912}
+{"kind": "bench", "shape": "down", "label": "prefix_T4_U8_g", "median_us": 96.8, "eff_GBs": 130.0, "pbytes": 12582912}
+{"kind": "bench", "shape": "down", "label": "prefix_T32_U8_L1", "median_us": 313.5, "eff_GBs": 40.1, "pbytes": 12582912}
+{"kind": "bench", "shape": "down", "label": "e8p_T8", "median_us": 49.3, "eff_GBs": 255.1, "pbytes": 12582912}
+{"kind": "bench", "shape": "down", "label": "BF16matvec", "median_us": 168.0}
+{"kind": "parity", "shape": "q", "label": "Prefix8_Prefix8_B", "cos": 1.0000001192092896, "rel_L2": 3.560089112397691e-07, "maxdiff": 9.1552734375e-05}
+{"kind": "parity", "shape": "q", "label": "E8P_fixed16", "cos": 1.0000001192092896, "rel_L2": 3.68246304560671e-07, "maxdiff": 7.62939453125e-05, "c_e8p": 1.05}
+{"kind": "bench", "shape": "q", "label": "prefix_load", "median_us": 15.8, "eff_GBs": 266.1, "pbytes": 4194304}
+{"kind": "bench", "shape": "q", "label": "prefix_T32_U8_g", "median_us": 38.3, "eff_GBs": 109.5, "pbytes": 4194304}
+{"kind": "bench", "shape": "q", "label": "prefix_T32_U8_lds", "median_us": 39.8, "eff_GBs": 105.3, "pbytes": 4194304}
+{"kind": "bench", "shape": "q", "label": "prefix_T32_U2_g", "median_us": 39.2, "eff_GBs": 106.9, "pbytes": 4194304}
+{"kind": "bench", "shape": "q", "label": "prefix_T32_U1_g", "median_us": 39.8, "eff_GBs": 105.3, "pbytes": 4194304}
+{"kind": "bench", "shape": "q", "label": "prefix_T16_U8_g", "median_us": 35.5, "eff_GBs": 118.1, "pbytes": 4194304}
+{"kind": "bench", "shape": "q", "label": "e8p_load", "median_us": 15.6, "eff_GBs": 269.6, "pbytes": 4194304}
+{"kind": "bench", "shape": "q", "label": "e8p_T32", "median_us": 26.2, "eff_GBs": 160.1, "pbytes": 4194304}
+{"kind": "bench", "shape": "q", "label": "e8p_T16", "median_us": 25.5, "eff_GBs": 164.6, "pbytes": 4194304}
+{"kind": "bench", "shape": "q", "label": "BF16matvec", "median_us": 55.3}
+{"kind": "parity", "shape": "k", "label": "Prefix8_Prefix8_B", "cos": 0.9999998807907104, "rel_L2": 3.7376028672042594e-07, "maxdiff": 8.392333984375e-05}
+{"kind": "parity", "shape": "k", "label": "E8P_fixed16", "cos": 0.9999999403953552, "rel_L2": 3.80213094786086e-07, "maxdiff": 7.62939453125e-05, "c_e8p": 1.05}
+{"kind": "bench", "shape": "k", "label": "prefix_load", "median_us": 11.7, "eff_GBs": 89.8, "pbytes": 1048576}
+{"kind": "bench", "shape": "k", "label": "prefix_T32_U8_g", "median_us": 13.7, "eff_GBs": 76.4, "pbytes": 1048576}
+{"kind": "bench", "shape": "k", "label": "prefix_T32_U8_lds", "median_us": 15.5, "eff_GBs": 67.7, "pbytes": 1048576}
+{"kind": "bench", "shape": "k", "label": "prefix_T32_U2_g", "median_us": 14.2, "eff_GBs": 73.8, "pbytes": 1048576}
+{"kind": "bench", "shape": "k", "label": "prefix_T32_U1_g", "median_us": 14.4, "eff_GBs": 72.8, "pbytes": 1048576}
+{"kind": "bench", "shape": "k", "label": "prefix_T16_U8_g", "median_us": 15.4, "eff_GBs": 68.3, "pbytes": 1048576}
+{"kind": "bench", "shape": "k", "label": "e8p_load", "median_us": 9.8, "eff_GBs": 106.6, "pbytes": 1048576}
+{"kind": "bench", "shape": "k", "label": "e8p_T32", "median_us": 13.0, "eff_GBs": 80.9, "pbytes": 1048576}
+{"kind": "bench", "shape": "k", "label": "e8p_T16", "median_us": 13.0, "eff_GBs": 80.4, "pbytes": 1048576}
+{"kind": "bench", "shape": "k", "label": "BF16matvec", "median_us": 26.9}
+{"kind": "parity", "shape": "gate", "label": "Prefix8_Prefix8_B", "cos": 1.0000001192092896, "rel_L2": 3.4793987424563966e-07, "maxdiff": 0.0001220703125}
+{"kind": "parity", "shape": "gate", "label": "E8P_fixed16", "cos": 1.0000001192092896, "rel_L2": 3.4811833415915316e-07, "maxdiff": 0.0001068115234375, "c_e8p": 1.05}
+{"kind": "bench", "shape": "gate", "label": "prefix_load", "median_us": 28.6, "eff_GBs": 440.0, "pbytes": 12582912}
+{"kind": "bench", "shape": "gate", "label": "prefix_T32_U8_g", "median_us": 79.6, "eff_GBs": 158.2, "pbytes": 12582912}
+{"kind": "bench", "shape": "gate", "label": "prefix_T32_U8_lds", "median_us": 80.1, "eff_GBs": 157.1, "pbytes": 12582912}
+{"kind": "bench", "shape": "gate", "label": "prefix_T32_U2_g", "median_us": 75.2, "eff_GBs": 167.3, "pbytes": 12582912}
+{"kind": "bench", "shape": "gate", "label": "prefix_T32_U1_g", "median_us": 67.3, "eff_GBs": 187.0, "pbytes": 12582912}
+{"kind": "bench", "shape": "gate", "label": "prefix_T16_U8_g", "median_us": 65.2, "eff_GBs": 193.0, "pbytes": 12582912}
+{"kind": "bench", "shape": "gate", "label": "e8p_load", "median_us": 27.8, "eff_GBs": 452.6, "pbytes": 12582912}
+{"kind": "bench", "shape": "gate", "label": "e8p_T32", "median_us": 47.8, "eff_GBs": 263.0, "pbytes": 12582912}
+{"kind": "bench", "shape": "gate", "label": "e8p_T16", "median_us": 45.2, "eff_GBs": 278.6, "pbytes": 12582912}
+{"kind": "bench", "shape": "gate", "label": "prefix_T8_U8_g", "median_us": 70.8, "eff_GBs": 177.7, "pbytes": 12582912}
+{"kind": "bench", "shape": "gate", "label": "prefix_T4_U8_g", "median_us": 80.4, "eff_GBs": 156.6, "pbytes": 12582912}
+{"kind": "bench", "shape": "gate", "label": "prefix_T32_U8_L1", "median_us": 126.1, "eff_GBs": 99.8, "pbytes": 12582912}
+{"kind": "bench", "shape": "gate", "label": "e8p_T8", "median_us": 47.1, "eff_GBs": 267.3, "pbytes": 12582912}
+{"kind": "bench", "shape": "gate", "label": "BF16matvec", "median_us": 169.9}
+{"kind": "parity", "shape": "down", "label": "Prefix8_Prefix8_B", "cos": 1.0, "rel_L2": 3.7624911897182756e-07, "maxdiff": 0.00018310546875}
+{"kind": "parity", "shape": "down", "label": "E8P_fixed16", "cos": 0.9999998807907104, "rel_L2": 3.845207459107769e-07, "maxdiff": 0.00013065338134765625, "c_e8p": 1.05}
+{"kind": "bench", "shape": "down", "label": "prefix_load", "median_us": 37.0, "eff_GBs": 340.1, "pbytes": 12582912}
+{"kind": "bench", "shape": "down", "label": "prefix_T32_U8_g", "median_us": 81.8, "eff_GBs": 153.8, "pbytes": 12582912}
+{"kind": "bench", "shape": "down", "label": "prefix_T32_U8_lds", "median_us": 80.3, "eff_GBs": 156.7, "pbytes": 12582912}
+{"kind": "bench", "shape": "down", "label": "prefix_T32_U2_g", "median_us": 82.2, "eff_GBs": 153.1, "pbytes": 12582912}
+{"kind": "bench", "shape": "down", "label": "prefix_T32_U1_g", "median_us": 87.4, "eff_GBs": 143.9, "pbytes": 12582912}
+{"kind": "bench", "shape": "down", "label": "prefix_T16_U8_g", "median_us": 72.0, "eff_GBs": 174.9, "pbytes": 12582912}
+{"kind": "bench", "shape": "down", "label": "e8p_load", "median_us": 36.4, "eff_GBs": 346.1, "pbytes": 12582912}
+{"kind": "bench", "shape": "down", "label": "e8p_T32", "median_us": 53.6, "eff_GBs": 234.8, "pbytes": 12582912}
+{"kind": "bench", "shape": "down", "label": "e8p_T16", "median_us": 49.6, "eff_GBs": 253.5, "pbytes": 12582912}
+{"kind": "bench", "shape": "down", "label": "prefix_T8_U8_g", "median_us": 80.0, "eff_GBs": 157.2, "pbytes": 12582912}
+{"kind": "bench", "shape": "down", "label": "prefix_T4_U8_g", "median_us": 100.9, "eff_GBs": 124.7, "pbytes": 12582912}
+{"kind": "bench", "shape": "down", "label": "prefix_T32_U8_L1", "median_us": 319.2, "eff_GBs": 39.4, "pbytes": 12582912}
+{"kind": "bench", "shape": "down", "label": "e8p_T8", "median_us": 49.7, "eff_GBs": 253.3, "pbytes": 12582912}
+{"kind": "bench", "shape": "down", "label": "BF16matvec", "median_us": 167.3}

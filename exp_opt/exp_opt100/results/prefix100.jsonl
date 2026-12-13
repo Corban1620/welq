@@ -1,0 +1,26 @@
+{"kind": "templates", "count": 2384, "Smax": 80, "max_u": 7, "max_norm2": 80}
+{"kind": "bijection", "templates": 2384, "points": 610304, "distinct": 610304, "roundtrip_err": 0.0}
+{"kind": "gtest", "config": "Prefix8_A", "sqnr_db": 9.712, "rms_pct": 32.688, "bpw": 1.9595, "max_wsum": 110, "lut_kb": 9.14, "max_points": 599040, "niters": 30}
+{"kind": "gtest", "config": "Prefix8_B", "sqnr_db": 10.1, "rms_pct": 31.261, "bpw": 1.9694, "max_wsum": 112, "lut_kb": 4.66, "max_points": 305152, "niters": 30}
+{"kind": "gtest", "config": "Prefix8_C", "sqnr_db": 9.889, "rms_pct": 32.029, "bpw": 1.9784, "max_wsum": 112, "lut_kb": 9.28, "max_points": 608256, "niters": 30}
+{"kind": "gtest", "config": "Prefix8_D", "sqnr_db": 9.859, "rms_pct": 32.139, "bpw": 1.9797, "max_wsum": 112, "lut_kb": 9.31, "max_points": 610304, "niters": 30}
+{"kind": "gtest", "config": "Prefix4_C", "sqnr_db": 9.697, "rms_pct": 32.744, "bpw": 1.9512, "max_wsum": 56, "lut_kb": 9.28, "max_points": 608256, "niters": 30}
+{"kind": "gtest", "config": "E8P_fixed16", "sqnr_db": 5.767, "rms_pct": 51.482, "bpw": 2.0, "lut_kb": 1.0, "max_points": 65536, "Delta": 0.55}
+{"kind": "gtest", "config": "E8P_fixed16", "sqnr_db": 9.757, "rms_pct": 32.521, "bpw": 2.0, "lut_kb": 1.0, "max_points": 65536, "Delta": 1.1}
+{"kind": "gtest", "config": "Sphere8_K32_ref", "sqnr_db": 12.853, "rms_pct": 22.77, "scale": 1.1763, "note": "global-scale CS+CodecGPU approx (exp77 B0=10.353dB source-labeled)"}
+{"kind": "decode_exact", "config": "Prefix8_B", "maxerr": 0.0, "best": "Prefix8_B"}
+{"kind": "gtest", "config": "E8P_fixed16", "sqnr_db": 9.757, "rms_pct": 32.521, "bpw": 2.0, "lut_kb": 1.0, "max_points": 65536, "Delta": 1.1}
+{"kind": "gtest", "config": "E8P_fixed16", "sqnr_db": 9.757, "rms_pct": 32.521, "bpw": 2.0, "lut_kb": 1.0, "max_points": 65536, "Delta": 1.1}
+{"kind": "gtest", "config": "Sphere8_K32_ref", "sqnr_db": 12.853, "rms_pct": 22.77, "scale": 1.1763, "note": "global-scale CS+CodecGPU approx (exp77 B0=10.353dB source-labeled)"}
+{"kind": "decode_exact", "config": "Prefix8_B", "maxerr": 0.0, "best": "Prefix8_B"}
+{"kind": "gtest", "config": "E8P_fixed16", "sqnr_db": 9.757, "rms_pct": 32.521, "bpw": 2.0, "lut_kb": 1.0, "max_points": 65536, "Delta": 1.1}
+{"kind": "gtest", "config": "Sphere8_K32_ref", "sqnr_db": 12.853, "rms_pct": 22.77, "scale": 1.1763, "note": "global-scale CS+CodecGPU approx (exp77 B0=10.353dB source-labeled)"}
+{"kind": "decode_exact", "config": "Prefix8_B", "maxerr": 0.0, "best": "Prefix8_B"}
+{"kind": "gtest", "config": "E8P_fixed16", "sqnr_db": 9.757, "rms_pct": 32.521, "bpw": 2.0, "lut_kb": 1.0, "max_points": 65536, "Delta": 1.1}
+{"kind": "gtest", "config": "Sphere8_K32_ref", "sqnr_db": 12.853, "rms_pct": 22.77, "scale": 1.1763, "note": "global-scale CS+CodecGPU approx (exp77 B0=10.353dB source-labeled)"}
+{"kind": "decode_exact", "config": "Prefix8_B", "maxerr": 0.0, "best": "Prefix8_B"}
+{"kind": "gtest", "config": "E8P_fixed16", "sqnr_db": 9.757, "rms_pct": 32.521, "bpw": 2.0, "lut_kb": 1.0, "max_points": 65536, "Delta": 1.1}
+{"kind": "gtest", "config": "E8P_fixed16", "sqnr_db": 9.757, "rms_pct": 32.521, "bpw": 2.0, "lut_kb": 1.0, "max_points": 65536, "Delta": 1.1}
+{"kind": "gtest", "config": "Sphere8_K32_ref", "sqnr_db": 12.853, "rms_pct": 22.77, "scale": 1.1763, "note": "global-scale CS+CodecGPU approx (exp77 B0=10.353dB source-labeled)"}
+{"kind": "decode_exact", "config": "Prefix8_B", "maxerr": 0.0, "best": "Prefix8_B"}
+{"kind": "pack_roundtrip", "config": "Prefix8_B", "bad": 0, "bit_error": 0.0}

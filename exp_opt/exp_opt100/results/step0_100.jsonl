@@ -1,0 +1,4 @@
+{"kind": "step0", "label": "Dk9_unroll8_ref", "uroll": 8, "median_us": 624.3, "eff_GBs": 20.2}
+{"kind": "step0", "label": "Dk9_unroll8_ref_mainonly", "uroll": 8, "median_us": 607.3}
+{"kind": "step0", "label": "Dk9_unroll1", "uroll": 1, "median_us": 1155.3, "eff_GBs": 10.9}
+{"kind": "step0", "label": "Dk9_unroll1_mainonly", "uroll": 1, "median_us": 1140.9}
