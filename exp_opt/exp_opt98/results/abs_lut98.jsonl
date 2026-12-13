@@ -1,0 +1,52 @@
+{"kind": "shell", "k": 0, "H": 0, "I": {"0": 1}, "Nk": 1, "entries": 1}
+{"kind": "shell", "k": 0, "H": 0, "I": {"0": 1}, "Nk": 1, "entries": 1}
+{"kind": "shell", "k": 1, "H": 1, "I": {"2": 28}, "Nk": 240, "entries": 29}
+{"kind": "shell", "k": 2, "H": 8, "I": {"1": 8, "4": 70}, "Nk": 2160, "entries": 86}
+{"kind": "shell", "k": 3, "H": 28, "I": {"3": 168, "6": 28}, "Nk": 6720, "entries": 224}
+{"kind": "shell", "k": 4, "H": 64, "I": {"2": 28, "5": 280, "8": 1}, "Nk": 17520, "entries": 373}
+{"kind": "shell", "k": 5, "H": 126, "I": {"2": 56, "4": 420, "7": 56}, "Nk": 30240, "entries": 658}
+{"kind": "shell", "k": 6, "H": 224, "I": {"3": 56, "4": 280, "6": 420}, "Nk": 60480, "entries": 980}
+{"kind": "shell", "k": 7, "H": 344, "I": {"3": 336, "5": 560, "6": 168, "8": 28}, "Nk": 82560, "entries": 1436}
+{"kind": "shell", "k": 8, "H": 512, "I": {"1": 8, "4": 70, "5": 1120, "7": 280, "8": 8}, "Nk": 140400, "entries": 1998}
+{"kind": "shell", "k": 9, "H": 757, "I": {"2": 28, "3": 168, "4": 840, "6": 420, "7": 336}, "Nk": 181680, "entries": 2549}
+{"kind": "hitrate", "key": "model.layers.1.self_attn.q_proj", "frac_k_le7": 0.965667724609375, "frac_k_le8": 0.9866275787353516, "frac_k_le9": 0.9948210716247559}
+{"kind": "hitrate", "key": "model.layers.1.self_attn.k_proj", "frac_k_le7": 0.9658012390136719, "frac_k_le8": 0.9868679046630859, "frac_k_le9": 0.9950122833251953}
+{"kind": "hitrate", "key": "model.layers.1.self_attn.v_proj", "frac_k_le7": 0.9658927917480469, "frac_k_le8": 0.9868488311767578, "frac_k_le9": 0.9948501586914062}
+{"kind": "hitrate", "key": "model.layers.1.self_attn.o_proj", "frac_k_le7": 0.9657683372497559, "frac_k_le8": 0.9865670204162598, "frac_k_le9": 0.9947495460510254}
+{"kind": "hitrate", "key": "model.layers.1.mlp.gate_proj", "frac_k_le7": 0.9646368026733398, "frac_k_le8": 0.986306349436442, "frac_k_le9": 0.9946769078572592}
+{"kind": "hitrate", "key": "model.layers.1.mlp.up_proj", "frac_k_le7": 0.9655892054239908, "frac_k_le8": 0.9866108894348145, "frac_k_le9": 0.9948296546936035}
+{"kind": "hitrate", "key": "model.layers.1.mlp.down_proj", "frac_k_le7": 0.963167667388916, "frac_k_le8": 0.9855062166849772, "frac_k_le9": 0.9943170547485352}
+{"kind": "shell", "k": 0, "H": 0, "I": {"0": 1}, "Nk": 1, "entries": 1}
+{"kind": "shell", "k": 1, "H": 1, "I": {"2": 28}, "Nk": 240, "entries": 29}
+{"kind": "shell", "k": 2, "H": 8, "I": {"1": 8, "4": 70}, "Nk": 2160, "entries": 86}
+{"kind": "shell", "k": 3, "H": 28, "I": {"3": 168, "6": 28}, "Nk": 6720, "entries": 224}
+{"kind": "shell", "k": 4, "H": 64, "I": {"2": 28, "5": 280, "8": 1}, "Nk": 17520, "entries": 373}
+{"kind": "shell", "k": 5, "H": 126, "I": {"2": 56, "4": 420, "7": 56}, "Nk": 30240, "entries": 658}
+{"kind": "shell", "k": 6, "H": 224, "I": {"3": 56, "4": 280, "6": 420}, "Nk": 60480, "entries": 980}
+{"kind": "shell", "k": 7, "H": 344, "I": {"3": 336, "5": 560, "6": 168, "8": 28}, "Nk": 82560, "entries": 1436}
+{"kind": "shell", "k": 8, "H": 512, "I": {"1": 8, "4": 70, "5": 1120, "7": 280, "8": 8}, "Nk": 140400, "entries": 1998}
+{"kind": "shell", "k": 9, "H": 757, "I": {"2": 28, "3": 168, "4": 840, "6": 420, "7": 336}, "Nk": 181680, "entries": 2549}
+{"kind": "hitrate", "key": "model.layers.1.self_attn.q_proj", "frac_k_le7": 0.965667724609375, "frac_k_le8": 0.9866275787353516, "frac_k_le9": 0.9948210716247559}
+{"kind": "hitrate", "key": "model.layers.1.self_attn.k_proj", "frac_k_le7": 0.9658012390136719, "frac_k_le8": 0.9868679046630859, "frac_k_le9": 0.9950122833251953}
+{"kind": "hitrate", "key": "model.layers.1.self_attn.v_proj", "frac_k_le7": 0.9658927917480469, "frac_k_le8": 0.9868488311767578, "frac_k_le9": 0.9948501586914062}
+{"kind": "hitrate", "key": "model.layers.1.self_attn.o_proj", "frac_k_le7": 0.9657683372497559, "frac_k_le8": 0.9865670204162598, "frac_k_le9": 0.9947495460510254}
+{"kind": "hitrate", "key": "model.layers.1.mlp.gate_proj", "frac_k_le7": 0.9646368026733398, "frac_k_le8": 0.986306349436442, "frac_k_le9": 0.9946769078572592}
+{"kind": "hitrate", "key": "model.layers.1.mlp.up_proj", "frac_k_le7": 0.9655892054239908, "frac_k_le8": 0.9866108894348145, "frac_k_le9": 0.9948296546936035}
+{"kind": "hitrate", "key": "model.layers.1.mlp.down_proj", "frac_k_le7": 0.963167667388916, "frac_k_le8": 0.9855062166849772, "frac_k_le9": 0.9943170547485352}
+{"kind": "shell", "k": 0, "H": 0, "I": {"0": 1}, "Nk": 1, "entries": 1}
+{"kind": "shell", "k": 1, "H": 1, "I": {"2": 28}, "Nk": 240, "entries": 29}
+{"kind": "shell", "k": 2, "H": 8, "I": {"1": 8, "4": 70}, "Nk": 2160, "entries": 86}
+{"kind": "shell", "k": 3, "H": 28, "I": {"3": 168, "6": 28}, "Nk": 6720, "entries": 224}
+{"kind": "shell", "k": 4, "H": 64, "I": {"2": 28, "5": 280, "8": 1}, "Nk": 17520, "entries": 373}
+{"kind": "shell", "k": 5, "H": 126, "I": {"2": 56, "4": 420, "7": 56}, "Nk": 30240, "entries": 658}
+{"kind": "shell", "k": 6, "H": 224, "I": {"3": 56, "4": 280, "6": 420}, "Nk": 60480, "entries": 980}
+{"kind": "shell", "k": 7, "H": 344, "I": {"3": 336, "5": 560, "6": 168, "8": 28}, "Nk": 82560, "entries": 1436}
+{"kind": "shell", "k": 8, "H": 512, "I": {"1": 8, "4": 70, "5": 1120, "7": 280, "8": 8}, "Nk": 140400, "entries": 1998}
+{"kind": "shell", "k": 9, "H": 757, "I": {"2": 28, "3": 168, "4": 840, "6": 420, "7": 336}, "Nk": 181680, "entries": 2549}
+{"kind": "hitrate", "key": "model.layers.1.self_attn.q_proj", "frac_k_le7": 0.965667724609375, "frac_k_le8": 0.9866275787353516, "frac_k_le9": 0.9948210716247559}
+{"kind": "hitrate", "key": "model.layers.1.self_attn.k_proj", "frac_k_le7": 0.9658012390136719, "frac_k_le8": 0.9868679046630859, "frac_k_le9": 0.9950122833251953}
+{"kind": "hitrate", "key": "model.layers.1.self_attn.v_proj", "frac_k_le7": 0.9658927917480469, "frac_k_le8": 0.9868488311767578, "frac_k_le9": 0.9948501586914062}
+{"kind": "hitrate", "key": "model.layers.1.self_attn.o_proj", "frac_k_le7": 0.9657683372497559, "frac_k_le8": 0.9865670204162598, "frac_k_le9": 0.9947495460510254}
+{"kind": "hitrate", "key": "model.layers.1.mlp.gate_proj", "frac_k_le7": 0.9646368026733398, "frac_k_le8": 0.986306349436442, "frac_k_le9": 0.9946769078572592}
+{"kind": "hitrate", "key": "model.layers.1.mlp.up_proj", "frac_k_le7": 0.9655892054239908, "frac_k_le8": 0.9866108894348145, "frac_k_le9": 0.9948296546936035}
+{"kind": "hitrate", "key": "model.layers.1.mlp.down_proj", "frac_k_le7": 0.963167667388916, "frac_k_le8": 0.9855062166849772, "frac_k_le9": 0.9943170547485352}

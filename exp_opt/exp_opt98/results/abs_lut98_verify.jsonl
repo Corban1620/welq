@@ -1,0 +1,4 @@
+{"kind": "reencode", "key": "model.layers.1.self_attn.q_proj", "maxdiff_kle9": 0, "frac_k_le9": 0.9948210716247559, "packed_differs": true}
+{"kind": "reencode", "key": "model.layers.1.self_attn.k_proj", "maxdiff_kle9": 0, "frac_k_le9": 0.9950122833251953, "packed_differs": true}
+{"kind": "reencode", "key": "model.layers.1.mlp.gate_proj", "maxdiff_kle9": 0, "frac_k_le9": 0.9946769078572592, "packed_differs": true}
+{"kind": "reencode", "key": "model.layers.1.mlp.down_proj", "maxdiff_kle9": 0, "frac_k_le9": 0.9943170547485352, "packed_differs": true}

@@ -1,0 +1,9 @@
+{"kernel": "../exp_opt97/scripts/gemv97.cu:215:0: Function Name: _Z14wht_pre_kernelPKfS0_S0_Pf", "line_../exp_opt97/scripts/gemv97.cu": "../exp_opt97/scripts/gemv97.cu:215:0:     VGPRs Spill: 0"}
+{"kernel": "../exp_opt97/scripts/gemv97.cu:232:0: Function Name: _Z15wht_post_kernelPKfS0_Pfi", "line_../exp_opt97/scripts/gemv97.cu": "../exp_opt97/scripts/gemv97.cu:311:0:     VGPRs Spill: 0"}
+{"kernel": "../exp_opt97/scripts/gemv97.cu:182:0: Function Name: _Z11gemv_kernelILi2ELi1EEvPKmPKfS3_Pfii6Tables", "line_../exp_opt97/scripts/gemv97.cu": "../exp_opt97/scripts/gemv97.cu:182:0:     VGPRs Spill: 1386"}
+{"kernel": "../exp_opt97/scripts/gemv97.cu:182:0: Function Name: _Z11gemv_kernelILi2ELi0EEvPKmPKfS3_Pfii6Tables", "line_../exp_opt97/scripts/gemv97.cu": "../exp_opt97/scripts/gemv97.cu:182:0:     VGPRs Spill: 657"}
+{"kernel": "../exp_opt97/scripts/gemv97.cu:182:0: Function Name: _Z11gemv_kernelILi1ELi0EEvPKmPKfS3_Pfii6Tables", "line_../exp_opt97/scripts/gemv97.cu": "../exp_opt97/scripts/gemv97.cu:182:0:     VGPRs Spill: 0"}
+{"kernel": "../exp_opt97/scripts/gemv97.cu:182:0: Function Name: _Z11gemv_kernelILi0ELi0EEvPKmPKfS3_Pfii6Tables", "line_../exp_opt97/scripts/gemv97.cu": "../exp_opt97/scripts/gemv97.cu:182:0:     VGPRs Spill: 0"}
+{"kind": "isa_divcalls", "__udivti3": 0, "__umodti3": 0, "__udivdi3": 0, "__umoddi3": 0}
+{"kind": "waves", "k_proj_M1024_blocks": 256, "down_M4096_blocks": 1024, "k_waves": 1024, "down_waves": 4096}
+{"kind": "versions", "torch": "2.15.0+rocm10.2.0", "hip": "7.17.26434", "triton": "3.9.0", "hipcc": "HIP version: 7.16.0-4f6d503", "device": ["Marketing Name:          AMD Radeon RX 9070 XT"], "gfx": ["Name:                    gfx1201", "Name:                    amdgcn-amd-amdhsa--gfx1201"], "torch_device": "AMD Radeon RX 9070 XT", "source": "exp_opt97/results/audit97.jsonl (toolchain unchanged)"}

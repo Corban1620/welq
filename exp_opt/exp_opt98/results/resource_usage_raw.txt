@@ -1,0 +1,80 @@
+../exp_opt97/scripts/gemv97.cu:215:0: Function Name: _Z14wht_pre_kernelPKfS0_S0_Pf
+../exp_opt97/scripts/gemv97.cu:215:0:     TotalSGPRs: 15
+../exp_opt97/scripts/gemv97.cu:215:0:     VGPRs: 27
+../exp_opt97/scripts/gemv97.cu:215:0:     ScratchSize [bytes/lane]: 0
+../exp_opt97/scripts/gemv97.cu:215:0:     Dynamic Stack: False
+../exp_opt97/scripts/gemv97.cu:215:0:     Occupancy [waves/SIMD]: 16
+../exp_opt97/scripts/gemv97.cu:215:0:     SGPRs Spill: 0
+../exp_opt97/scripts/gemv97.cu:215:0:     VGPRs Spill: 0
+../exp_opt97/scripts/gemv97.cu:215:0:     LDS Size [bytes/block]: 16384
+../exp_opt97/scripts/gemv97.cu:232:0: Function Name: _Z15wht_post_kernelPKfS0_Pfi
+../exp_opt97/scripts/gemv97.cu:232:0:     TotalSGPRs: 9
+../exp_opt97/scripts/gemv97.cu:232:0:     VGPRs: 9
+../exp_opt97/scripts/gemv97.cu:232:0:     ScratchSize [bytes/lane]: 0
+../exp_opt97/scripts/gemv97.cu:232:0:     Dynamic Stack: False
+../exp_opt97/scripts/gemv97.cu:232:0:     Occupancy [waves/SIMD]: 16
+../exp_opt97/scripts/gemv97.cu:232:0:     SGPRs Spill: 0
+../exp_opt97/scripts/gemv97.cu:232:0:     VGPRs Spill: 0
+../exp_opt97/scripts/gemv97.cu:232:0:     LDS Size [bytes/block]: 512
+../exp_opt97/scripts/gemv97.cu:282:0: Function Name: _Z18unpack_test_kernelPKmS0_PiPmi6Tables
+../exp_opt97/scripts/gemv97.cu:282:0:     TotalSGPRs: 50
+../exp_opt97/scripts/gemv97.cu:282:0:     VGPRs: 48
+../exp_opt97/scripts/gemv97.cu:282:0:     ScratchSize [bytes/lane]: 0
+../exp_opt97/scripts/gemv97.cu:282:0:     Dynamic Stack: False
+../exp_opt97/scripts/gemv97.cu:282:0:     Occupancy [waves/SIMD]: 16
+../exp_opt97/scripts/gemv97.cu:282:0:     SGPRs Spill: 0
+../exp_opt97/scripts/gemv97.cu:282:0:     VGPRs Spill: 0
+../exp_opt97/scripts/gemv97.cu:282:0:     LDS Size [bytes/block]: 0
+../exp_opt97/scripts/gemv97.cu:311:0: Function Name: _Z15div_test_kernelPKmS0_S0_S0_S0_PmS1_S1_i
+../exp_opt97/scripts/gemv97.cu:311:0:     TotalSGPRs: 18
+../exp_opt97/scripts/gemv97.cu:311:0:     VGPRs: 36
+../exp_opt97/scripts/gemv97.cu:311:0:     ScratchSize [bytes/lane]: 0
+../exp_opt97/scripts/gemv97.cu:311:0:     Dynamic Stack: False
+../exp_opt97/scripts/gemv97.cu:311:0:     Occupancy [waves/SIMD]: 16
+../exp_opt97/scripts/gemv97.cu:311:0:     SGPRs Spill: 0
+../exp_opt97/scripts/gemv97.cu:311:0:     VGPRs Spill: 0
+../exp_opt97/scripts/gemv97.cu:311:0:     LDS Size [bytes/block]: 0
+../exp_opt97/scripts/gemv97.cu:182:0: Function Name: _Z11gemv_kernelILi2ELi1EEvPKmPKfS3_Pfii6Tables
+../exp_opt97/scripts/gemv97.cu:182:0:     TotalSGPRs: 88
+../exp_opt97/scripts/gemv97.cu:182:0:     VGPRs: 192
+../exp_opt97/scripts/gemv97.cu:182:0:     ScratchSize [bytes/lane]: 2152
+../exp_opt97/scripts/gemv97.cu:182:0:     Dynamic Stack: False
+../exp_opt97/scripts/gemv97.cu:182:0:     Occupancy [waves/SIMD]: 8
+../exp_opt97/scripts/gemv97.cu:182:0:     SGPRs Spill: 0
+../exp_opt97/scripts/gemv97.cu:182:0:     VGPRs Spill: 1386
+../exp_opt97/scripts/gemv97.cu:182:0:     LDS Size [bytes/block]: 0
+../exp_opt97/scripts/gemv97.cu:182:0: Function Name: _Z11gemv_kernelILi2ELi0EEvPKmPKfS3_Pfii6Tables
+../exp_opt97/scripts/gemv97.cu:182:0:     TotalSGPRs: 84
+../exp_opt97/scripts/gemv97.cu:182:0:     VGPRs: 192
+../exp_opt97/scripts/gemv97.cu:182:0:     ScratchSize [bytes/lane]: 2180
+../exp_opt97/scripts/gemv97.cu:182:0:     Dynamic Stack: False
+../exp_opt97/scripts/gemv97.cu:182:0:     Occupancy [waves/SIMD]: 8
+../exp_opt97/scripts/gemv97.cu:182:0:     SGPRs Spill: 0
+../exp_opt97/scripts/gemv97.cu:182:0:     VGPRs Spill: 657
+../exp_opt97/scripts/gemv97.cu:182:0:     LDS Size [bytes/block]: 0
+../exp_opt97/scripts/gemv97.cu:182:0: Function Name: _Z11gemv_kernelILi1ELi0EEvPKmPKfS3_Pfii6Tables
+../exp_opt97/scripts/gemv97.cu:182:0:     TotalSGPRs: 51
+../exp_opt97/scripts/gemv97.cu:182:0:     VGPRs: 97
+../exp_opt97/scripts/gemv97.cu:182:0:     ScratchSize [bytes/lane]: 0
+../exp_opt97/scripts/gemv97.cu:182:0:     Dynamic Stack: False
+../exp_opt97/scripts/gemv97.cu:182:0:     Occupancy [waves/SIMD]: 12
+../exp_opt97/scripts/gemv97.cu:182:0:     SGPRs Spill: 0
+../exp_opt97/scripts/gemv97.cu:182:0:     VGPRs Spill: 0
+../exp_opt97/scripts/gemv97.cu:182:0:     LDS Size [bytes/block]: 0
+../exp_opt97/scripts/gemv97.cu:182:0: Function Name: _Z11gemv_kernelILi0ELi0EEvPKmPKfS3_Pfii6Tables
+../exp_opt97/scripts/gemv97.cu:182:0:     TotalSGPRs: 13
+../exp_opt97/scripts/gemv97.cu:182:0:     VGPRs: 24
+../exp_opt97/scripts/gemv97.cu:182:0:     ScratchSize [bytes/lane]: 0
+../exp_opt97/scripts/gemv97.cu:182:0:     Dynamic Stack: False
+../exp_opt97/scripts/gemv97.cu:182:0:     Occupancy [waves/SIMD]: 16
+../exp_opt97/scripts/gemv97.cu:182:0:     SGPRs Spill: 0
+../exp_opt97/scripts/gemv97.cu:182:0:     VGPRs Spill: 0
+../exp_opt97/scripts/gemv97.cu:182:0:     LDS Size [bytes/block]: 0
+../exp_opt97/scripts/gemv97.cu:271:3: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  271 |   hipFuncSetAttribute((const void*)kern, hipFuncAttributeMaxDynamicSharedMemorySize, (int)smem);
+      |   ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+1 warning generated when compiling for gfx1201.
+../exp_opt97/scripts/gemv97.cu:271:3: warning: ignoring return value of type 'hipError_t' declared with 'nodiscard' attribute [-Wunused-value]
+  271 |   hipFuncSetAttribute((const void*)kern, hipFuncAttributeMaxDynamicSharedMemorySize, (int)smem);
+      |   ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+1 warning generated when compiling for host.
