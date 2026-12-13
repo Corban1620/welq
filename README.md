@@ -1,9 +1,13 @@
-# welq — Wavefront Entangled Lattice Quantisation (WELQ) for LLMs
+# Wavefront Entangled Lattice Quantisation (WELQ) for LLMs
 
-Research code for **strictly-packed ~2.006 bpw weight quantization** of Qwen3-8B on a
-single AMD RX 9070 XT (gfx1201, 16 GB VRAM), pure PyTorch (no custom CUDA/ROCm kernels).
-The goal across 93 experiments: beat stock EXL3/QTIP at 2.0 bpw on paired
-WikiText-2 PPL/KLD — and, later, generalize off WikiText-2.
+Research code for **strictly-packed ~2.006 bpw weight quantization**, prototyped on
+Qwen3-8B on a single AMD RX 9070 XT (gfx1201, 16 GB VRAM), pure PyTorch (no custom
+CUDA/ROCm kernels). Across 93 experiments the aim has been to prototype and validate
+quantizer designs — beating stock EXL3/QTIP at 2.0 bpw on paired WikiText-2 PPL/KLD
+was the first milestone, not the final objective. WikiText-2 calibration is not
+great general-domain data, but it is a fine, cheap prototyping target; the later
+experiments (exp90–93) explicitly test whether the methods generalize off WikiText-2
+to C4 and LAMBADA, rather than overfitting to a single benchmark or a single model.
 
 ## Headline results (paired 20×1024 windows, 20,460 scored tokens vs BF16 teacher)
 
