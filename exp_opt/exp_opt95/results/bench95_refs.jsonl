@@ -1,0 +1,10 @@
+{"bench": "C4", "model": "teacher_bf16", "ppl": 15.3999072450237, "kld": 0.0, "source": "exp_opt92/results/bench92.jsonl"}
+{"bench": "C4", "model": "welq_v92", "ppl": 17.362234423247, "kld": 0.20724695602819718, "source": "exp_opt92/results/bench92.jsonl"}
+{"bench": "C4", "model": "welq_v89", "ppl": 18.099392800266447, "kld": 0.2518259467966745, "source": "exp_opt92/results/bench92.jsonl"}
+{"bench": "C4", "model": "stock_exl3", "ppl": 18.03439774616275, "kld": 0.22538025707793027, "source": "exp_opt92/results/bench92.jsonl"}
+{"bench": "OOD3", "model": "teacher_bf16", "ppl": 27.45659720531285, "kld": 0.0, "source": "exp_opt92/results/bench92.jsonl"}
+{"bench": "OOD3", "model": "welq_v92", "ppl": 30.80274350834578, "kld": 0.24846873651618248, "source": "exp_opt92/results/bench92.jsonl"}
+{"bench": "OOD3", "model": "welq_v89", "ppl": 31.59266163036758, "kld": 0.2823071260722618, "source": "exp_opt92/results/bench92.jsonl"}
+{"bench": "OOD3", "model": "stock_exl3", "ppl": 31.360661902332726, "kld": 0.23818493019916911, "source": "exp_opt92/results/bench92.jsonl"}
+{"bench": "WT2", "model": "welq_v89", "ppl": 11.447667872001738, "kld": 0.26618206438081354, "source": "../exp_opt89/results/model_v89.json"}
+{"bench": "WT2", "model": "welq_v92", "ppl": 12.139861904279217, "kld": 0.3121435312698081, "source": "../exp_opt92/results/model_v92.json"}

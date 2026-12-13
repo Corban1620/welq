@@ -1,0 +1,9 @@
+{"bench": "WT2", "model": "teacher_bf16", "ppl": 10.213168750064519, "kld": 0.0, "n_tokens": 20460}
+{"bench": "WT2", "model": "stock_exl3", "ppl": 12.10022976619626, "kld": 0.31168356827393773, "n_tokens": 20460}
+{"bench": "C4", "model": "teacher_bf16", "ppl": 15.3999072450237, "kld": 0.0, "n_tokens": 20460}
+{"bench": "C4", "model": "stock_exl3", "ppl": 18.03439774616275, "kld": 0.22538025707793027, "n_tokens": 20460}
+{"bench": "OOD3", "model": "teacher_bf16", "ppl": 27.45659720531285, "kld": 0.0, "n_tokens": 20460}
+{"bench": "WT2", "model": "welq_v95", "ppl": 11.80287078458252, "kld": 0.2987319580853743, "n_tokens": 20460}
+{"bench": "C4", "model": "welq_v95", "ppl": 17.24845783042667, "kld": 0.2044104821288108, "n_tokens": 20460}
+{"bench": "OOD3", "model": "welq_v95", "ppl": 30.864607929286656, "kld": 0.24478758274052267, "n_tokens": 20460}
+{"bench": "OOD3", "model": "stock_exl3", "ppl": 31.360661902332726, "kld": 0.23818493019916911, "n_tokens": 20460}
