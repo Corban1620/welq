@@ -1,0 +1,7 @@
+clang++: warning: argument unused during compilation: '--offload-arch=gfx1201' [-Wunused-command-line-argument]
+In file included from /run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt98/scripts/gemv98.cu:3:
+In file included from /run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt1/.venv/lib/python3.14/site-packages/torch/include/ATen/cuda/CUDAContext.h:4:
+/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt1/.venv/lib/python3.14/site-packages/torch/include/ATen/cuda/CUDAContextLight.h:9:10: fatal error: 'cuda_runtime_api.h' file not found
+    9 | #include <cuda_runtime_api.h>
+      |          ^~~~~~~~~~~~~~~~~~~~
+1 error generated.
