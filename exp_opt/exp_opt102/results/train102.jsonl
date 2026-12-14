@@ -1,0 +1,20 @@
+{"kind": "train", "config": "Sym8-1024-HT", "K": 1024, "secs": 3.4}
+{"kind": "train", "config": "Sym8-512-HT", "K": 512, "secs": 5.3}
+{"kind": "train", "config": "Sym8-2048-HT", "K": 2048, "secs": 11.5}
+{"kind": "train", "config": "Sym8-1024-Emp", "K": 1024, "secs": 22.3}
+{"kind": "train", "config": "E8-Core1024", "K": 1024, "pool": 40941, "secs": 24.7}
+{"kind": "gtest", "config": "Sym8-1024-HT", "sqnr_db": 10.079, "rms_pct": 31.338, "beta_star": 0.8324, "lut_kb": 16.0}
+{"kind": "gtest", "config": "Sym8-1024-Emp", "sqnr_db": 10.478, "rms_pct": 29.93, "beta_star": 1.0488, "lut_kb": 16.0}
+{"kind": "gtest", "config": "E8-Core1024", "sqnr_db": 9.521, "rms_pct": 33.415, "beta_star": 0.7, "lut_kb": 16.0}
+{"kind": "gtest", "config": "Sym8-512-HT", "sqnr_db": 9.325, "rms_pct": 34.177, "beta_star": 0.8324, "lut_kb": 8.0}
+{"kind": "train", "config": "Sym8-1024-HT", "K": 1024, "secs": 3.4}
+{"kind": "train", "config": "Sym8-512-HT", "K": 512, "secs": 5.3}
+{"kind": "train", "config": "Sym8-2048-HT", "K": 2048, "secs": 11.5}
+{"kind": "train", "config": "Sym8-1024-Emp", "K": 1024, "secs": 22.1}
+{"kind": "train", "config": "E8-Core1024", "K": 1024, "pool": 40941, "secs": 24.4}
+{"kind": "gtest", "config": "Sym8-1024-HT", "sqnr_db": 10.079, "rms_pct": 31.335, "beta_star": 0.8184, "lut_kb": 16.0}
+{"kind": "gtest", "config": "Sym8-1024-Emp", "sqnr_db": 10.464, "rms_pct": 29.976, "beta_star": 1.0704, "lut_kb": 16.0}
+{"kind": "gtest", "config": "E8-Core1024", "sqnr_db": 9.513, "rms_pct": 33.447, "beta_star": 0.6843, "lut_kb": 16.0}
+{"kind": "gtest", "config": "Sym8-512-HT", "sqnr_db": 9.326, "rms_pct": 34.175, "beta_star": 0.8184, "lut_kb": 8.0}
+{"kind": "gtest", "config": "Sym8-2048-HT", "sqnr_db": 10.108, "rms_pct": 31.231, "beta_star": 0.8184, "lut_kb": 32.0}
+{"kind": "exactness", "config": "Sym8-2048-HT", "checked": 4096, "code_mismatch": 0, "note": "top32-screened vs brute 65536"}

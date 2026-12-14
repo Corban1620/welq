@@ -1,0 +1,2 @@
+{"kind": "bonus", "key": "model.layers.1.self_attn.q_proj", "sq_plain_1024HT": 9.623, "sq_per16scale_4bit": 10.53, "gain_db": 0.907, "bpw_note": "plain 2.0063 vs +16w-scale 2.25"}
+{"kind": "bonus", "key": "model.layers.1.mlp.down_proj", "sq_plain_1024HT": 9.631, "sq_per16scale_4bit": 10.547, "gain_db": 0.915, "bpw_note": "plain 2.0063 vs +16w-scale 2.25"}
