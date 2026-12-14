@@ -1,0 +1,13 @@
+{"kind": "train", "config": "Sym8-256", "K": 256, "iters": 40, "samples": 2000000, "secs": 1.5}
+{"kind": "train", "config": "Sym8-512", "K": 512, "iters": 40, "samples": 2000000, "secs": 3.4}
+{"kind": "train", "config": "Sym8-1024", "K": 1024, "iters": 40, "samples": 2000000, "secs": 6.6}
+{"kind": "train", "config": "E8P_exact16", "K": 65536, "note": "exp100 256 templates x 256 signs, brute-force NN"}
+{"kind": "gtest", "config": "Sym8-256", "sqnr_db": 10.231, "rms_pct": 30.794, "beta_star": 1.0, "lut_kb": 4.0, "bpw": 2.0063}
+{"kind": "gtest", "config": "Sym8-512", "sqnr_db": 10.426, "rms_pct": 30.108, "beta_star": 1.0, "lut_kb": 8.0, "bpw": 2.0063}
+{"kind": "exactness", "config": "Sym8-512", "checked": 4096, "code_mismatch": 0, "sign_mismatch": 0}
+{"kind": "gtest", "config": "Sym8-1024", "sqnr_db": 10.48, "rms_pct": 29.921, "beta_star": 1.0, "lut_kb": 16.0, "bpw": 2.0063}
+{"kind": "exactness", "config": "Sym8-1024", "checked": 4096, "code_mismatch": 0, "sign_mismatch": 0}
+{"kind": "gtest", "config": "E8P_exact16", "sqnr_db": 10.38, "rms_pct": 30.268, "beta_star": 0.9635, "lut_kb": 4.0, "bpw": 2.0063}
+{"kind": "roundtrip", "config": "Sym8-256", "bad": 0, "bit_error": 0.0}
+{"kind": "roundtrip", "config": "Sym8-512", "bad": 0, "bit_error": 0.0}
+{"kind": "roundtrip", "config": "Sym8-1024", "bad": 0, "bit_error": 0.0}
