@@ -1,0 +1,9 @@
+{"kind": "train", "config": "V2-L16-2DLUT", "K": 4096, "note": "folded 2D kmeans"}
+{"kind": "train", "config": "V4-L16-Sym4", "K": 2048, "note": "folded 4D kmeans"}
+{"kind": "train", "config": "V2-L16-2DLUT", "K": 4096, "note": "folded 2D kmeans"}
+{"kind": "train", "config": "V4-L16-Sym4", "K": 2048, "note": "folded 4D kmeans"}
+{"kind": "gtest", "config": "V1-L16", "sqnr_db": 11.546, "rms_pct": 26.467, "beta_star": 1.0402, "lut_kb": 0.5, "viterbi_ms": 125592.6, "bit_error": 0.0}
+{"kind": "gtest", "config": "V2-L16-ICDF", "sqnr_db": 11.547, "rms_pct": 26.462, "beta_star": 1.0402, "lut_kb": 0.5, "viterbi_ms": 59263.3, "bit_error": 0.0}
+{"kind": "gtest", "config": "V2-L16-2DLUT", "sqnr_db": 11.466, "rms_pct": 26.711, "beta_star": 0.7, "lut_kb": 16.0, "viterbi_ms": 59272.8, "bit_error": 0.0}
+{"kind": "gtest", "config": "V2-L14-ICDF", "sqnr_db": 11.464, "rms_pct": 26.717, "beta_star": 1.0402, "lut_kb": 0.5, "viterbi_ms": 11368.2, "bit_error": 0.0}
+{"kind": "gtest", "config": "V4-L16-Sym4", "sqnr_db": 11.348, "rms_pct": 27.076, "beta_star": 0.8533, "lut_kb": 16.0, "viterbi_ms": 20234.9, "bit_error": 0.0}

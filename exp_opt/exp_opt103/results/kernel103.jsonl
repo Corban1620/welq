@@ -1,0 +1,699 @@
+{"kind": "wht", "what": "pre", "N": 4096, "median_us": 13.4}
+{"kind": "wht", "what": "pre", "N": 12288, "median_us": 13.6}
+{"kind": "wht", "what": "post", "M": 1024, "median_us": 9.3}
+{"kind": "wht", "what": "post", "M": 4096, "median_us": 9.3}
+{"kind": "wht", "what": "post", "M": 6144, "median_us": 9.3}
+{"kind": "wht", "what": "post", "M": 12288, "median_us": 9.4}
+{"kind": "wht", "what": "post", "M": 24576, "median_us": 9.4}
+{"kind": "wht", "what": "svscale_half", "N": 4096, "median_us": 11.7}
+{"kind": "wht", "what": "svscale_half", "N": 12288, "median_us": 11.7}
+{"kind": "parity", "shape": "q", "label": "V1-L16_fp32x", "cos": NaN, "rel_L2": 1.0, "maxdiff": 221.97789001464844}
+{"kind": "parity", "shape": "q", "label": "V1-L16_fp16x", "cos": 0.029728645458817482, "rel_L2": 196.14718627929688, "maxdiff": 141561.78125}
+{"kind": "bench", "shape": "q", "label": "V1-L16_T32U8LDS", "median_us": 43.5, "eff_GBs": 96.5}
+{"kind": "bench", "shape": "q", "label": "V1-L16_T32U8g", "median_us": 40.4, "eff_GBs": 103.8}
+{"kind": "bench", "shape": "q", "label": "V1-L16_T16U8LDS", "median_us": 4.9, "eff_GBs": 859.5}
+{"kind": "bench", "shape": "q", "label": "V1-L16_T8U8LDS", "median_us": 31.4, "eff_GBs": 133.6}
+{"kind": "bench", "shape": "q", "label": "V1-L16_load", "median_us": 4.9, "eff_GBs": 859.5}
+{"kind": "bench", "shape": "q", "label": "V1-L16_T32fp32x", "median_us": 4.8, "eff_GBs": 866.6}
+{"kind": "parity", "shape": "k", "label": "V1-L16_fp32x", "cos": NaN, "rel_L2": 1.0, "maxdiff": 224.02923583984375}
+{"kind": "parity", "shape": "k", "label": "V1-L16_fp16x", "cos": -0.06225248798727989, "rel_L2": 202.2646026611328, "maxdiff": 141543.3125}
+{"kind": "bench", "shape": "k", "label": "V1-L16_T32U8LDS", "median_us": 18.9, "eff_GBs": 55.5}
+{"kind": "bench", "shape": "k", "label": "V1-L16_T32U8g", "median_us": 18.1, "eff_GBs": 57.9}
+{"kind": "bench", "shape": "k", "label": "V1-L16_T16U8LDS", "median_us": 4.8, "eff_GBs": 216.6}
+{"kind": "bench", "shape": "k", "label": "V1-L16_T8U8LDS", "median_us": 17.2, "eff_GBs": 60.8}
+{"kind": "bench", "shape": "k", "label": "V1-L16_load", "median_us": 4.8, "eff_GBs": 216.6}
+{"kind": "bench", "shape": "k", "label": "V1-L16_T32fp32x", "median_us": 4.8, "eff_GBs": 216.6}
+{"kind": "parity", "shape": "gate", "label": "V1-L16_fp32x", "cos": NaN, "rel_L2": 1.0, "maxdiff": 290.01141357421875}
+{"kind": "parity", "shape": "gate", "label": "V1-L16_fp16x", "cos": 0.015528966672718525, "rel_L2": 196.22686767578125, "maxdiff": 141660.265625}
+{"kind": "bench", "shape": "gate", "label": "V1-L16_T32U8LDS", "median_us": 86.3, "eff_GBs": 145.8}
+{"kind": "bench", "shape": "gate", "label": "V1-L16_T32U8g", "median_us": 79.0, "eff_GBs": 159.4}
+{"kind": "bench", "shape": "gate", "label": "V1-L16_T16U8LDS", "median_us": 4.5, "eff_GBs": 2783.8}
+{"kind": "bench", "shape": "gate", "label": "V1-L16_T8U8LDS", "median_us": 58.4, "eff_GBs": 215.5}
+{"kind": "bench", "shape": "gate", "label": "V1-L16_load", "median_us": 4.6, "eff_GBs": 2759.4}
+{"kind": "bench", "shape": "gate", "label": "V1-L16_T32fp32x", "median_us": 4.5, "eff_GBs": 2783.8}
+{"kind": "parity", "shape": "down", "label": "V1-L16_fp32x", "cos": NaN, "rel_L2": 1.0, "maxdiff": 422.8150329589844}
+{"kind": "parity", "shape": "down", "label": "V1-L16_fp16x", "cos": -0.0005046722362749279, "rel_L2": 113.16830444335938, "maxdiff": 141997.21875}
+{"kind": "bench", "shape": "down", "label": "V1-L16_T32U8LDS", "median_us": 64.3, "eff_GBs": 195.8}
+{"kind": "bench", "shape": "down", "label": "V1-L16_T32U8g", "median_us": 60.7, "eff_GBs": 207.4}
+{"kind": "bench", "shape": "down", "label": "V1-L16_T16U8LDS", "median_us": 4.5, "eff_GBs": 2808.1}
+{"kind": "bench", "shape": "down", "label": "V1-L16_T8U8LDS", "median_us": 55.8, "eff_GBs": 225.3}
+{"kind": "bench", "shape": "down", "label": "V1-L16_load", "median_us": 4.5, "eff_GBs": 2783.8}
+{"kind": "bench", "shape": "down", "label": "V1-L16_T32fp32x", "median_us": 4.5, "eff_GBs": 2808.7}
+{"kind": "parity", "shape": "QKV", "label": "V1-L16_fp32x", "cos": NaN, "rel_L2": 1.0, "maxdiff": 241.09945678710938}
+{"kind": "parity", "shape": "QKV", "label": "V1-L16_fp16x", "cos": 0.003618005197495222, "rel_L2": 191.97430419921875, "maxdiff": 141552.375}
+{"kind": "bench", "shape": "QKV", "label": "V1-L16_T32U8LDS", "median_us": 48.2, "eff_GBs": 130.6}
+{"kind": "bench", "shape": "QKV", "label": "V1-L16_T32U8g", "median_us": 45.2, "eff_GBs": 139.2}
+{"kind": "bench", "shape": "QKV", "label": "V1-L16_T16U8LDS", "median_us": 4.5, "eff_GBs": 1404.3}
+{"kind": "bench", "shape": "QKV", "label": "V1-L16_T8U8LDS", "median_us": 36.4, "eff_GBs": 173.0}
+{"kind": "bench", "shape": "QKV", "label": "V1-L16_load", "median_us": 4.5, "eff_GBs": 1391.9}
+{"kind": "bench", "shape": "QKV", "label": "V1-L16_T32fp32x", "median_us": 4.4, "eff_GBs": 1417.0}
+{"kind": "parity", "shape": "O", "label": "V1-L16_fp32x", "cos": NaN, "rel_L2": 1.0, "maxdiff": 270.4377136230469}
+{"kind": "parity", "shape": "O", "label": "V1-L16_fp16x", "cos": 0.002267510164529085, "rel_L2": 189.72789001464844, "maxdiff": 141593.78125}
+{"kind": "bench", "shape": "O", "label": "V1-L16_T32U8LDS", "median_us": 42.3, "eff_GBs": 99.2}
+{"kind": "bench", "shape": "O", "label": "V1-L16_T32U8g", "median_us": 39.4, "eff_GBs": 106.5}
+{"kind": "bench", "shape": "O", "label": "V1-L16_T16U8LDS", "median_us": 4.8, "eff_GBs": 866.6}
+{"kind": "bench", "shape": "O", "label": "V1-L16_T8U8LDS", "median_us": 27.6, "eff_GBs": 152.2}
+{"kind": "bench", "shape": "O", "label": "V1-L16_load", "median_us": 4.5, "eff_GBs": 936.2}
+{"kind": "bench", "shape": "O", "label": "V1-L16_T32fp32x", "median_us": 4.5, "eff_GBs": 936.2}
+{"kind": "parity", "shape": "GateUp", "label": "V1-L16_fp32x", "cos": NaN, "rel_L2": 1.0, "maxdiff": 256.07843017578125}
+{"kind": "parity", "shape": "GateUp", "label": "V1-L16_fp16x", "cos": 0.027058718726038933, "rel_L2": 194.83558654785156, "maxdiff": 141594.859375}
+{"kind": "bench", "shape": "GateUp", "label": "V1-L16_T32U8LDS", "median_us": 156.3, "eff_GBs": 161.0}
+{"kind": "bench", "shape": "GateUp", "label": "V1-L16_T32U8g", "median_us": 149.0, "eff_GBs": 168.9}
+{"kind": "bench", "shape": "GateUp", "label": "V1-L16_T16U8LDS", "median_us": 4.5, "eff_GBs": 5567.7}
+{"kind": "bench", "shape": "GateUp", "label": "V1-L16_T8U8LDS", "median_us": 93.8, "eff_GBs": 268.3}
+{"kind": "bench", "shape": "GateUp", "label": "V1-L16_load", "median_us": 4.6, "eff_GBs": 5518.8}
+{"kind": "bench", "shape": "GateUp", "label": "V1-L16_T32fp32x", "median_us": 4.5, "eff_GBs": 5617.4}
+{"kind": "parity", "shape": "q", "label": "V2-L16-ICDF_fp32x", "cos": NaN, "rel_L2": 1.0, "maxdiff": 227.4574432373047}
+{"kind": "parity", "shape": "q", "label": "V2-L16-ICDF_fp16x", "cos": 0.41704127192497253, "rel_L2": 1.109802484512329, "maxdiff": 290.1250915527344}
+{"kind": "bench", "shape": "q", "label": "V2-L16-ICDF_T32U8LDS", "median_us": 55.4, "eff_GBs": 75.7}
+{"kind": "bench", "shape": "q", "label": "V2-L16-ICDF_T32U8g", "median_us": 50.9, "eff_GBs": 82.4}
+{"kind": "bench", "shape": "q", "label": "V2-L16-ICDF_T16U8LDS", "median_us": 4.8, "eff_GBs": 866.6}
+{"kind": "bench", "shape": "q", "label": "V2-L16-ICDF_T8U8LDS", "median_us": 4.8, "eff_GBs": 873.8}
+{"kind": "bench", "shape": "q", "label": "V2-L16-ICDF_load", "median_us": 4.6, "eff_GBs": 903.9}
+{"kind": "bench", "shape": "q", "label": "V2-L16-ICDF_T32fp32x", "median_us": 4.5, "eff_GBs": 927.9}
+{"kind": "parity", "shape": "k", "label": "V2-L16-ICDF_fp32x", "cos": NaN, "rel_L2": 1.0, "maxdiff": 217.4142303466797}
+{"kind": "parity", "shape": "k", "label": "V2-L16-ICDF_fp16x", "cos": 0.47180458903312683, "rel_L2": 1.0279167890548706, "maxdiff": 229.94976806640625}
+{"kind": "bench", "shape": "k", "label": "V2-L16-ICDF_T32U8LDS", "median_us": 22.7, "eff_GBs": 46.2}
+{"kind": "bench", "shape": "k", "label": "V2-L16-ICDF_T32U8g", "median_us": 21.4, "eff_GBs": 49.0}
+{"kind": "bench", "shape": "k", "label": "V2-L16-ICDF_T16U8LDS", "median_us": 4.8, "eff_GBs": 216.6}
+{"kind": "bench", "shape": "k", "label": "V2-L16-ICDF_T8U8LDS", "median_us": 4.8, "eff_GBs": 216.6}
+{"kind": "bench", "shape": "k", "label": "V2-L16-ICDF_load", "median_us": 4.8, "eff_GBs": 216.6}
+{"kind": "bench", "shape": "k", "label": "V2-L16-ICDF_T32fp32x", "median_us": 4.8, "eff_GBs": 218.5}
+{"kind": "parity", "shape": "gate", "label": "V2-L16-ICDF_fp32x", "cos": NaN, "rel_L2": 1.0, "maxdiff": 255.48287963867188}
+{"kind": "parity", "shape": "gate", "label": "V2-L16-ICDF_fp16x", "cos": 0.40757185220718384, "rel_L2": 1.111295223236084, "maxdiff": 303.0768127441406}
+{"kind": "bench", "shape": "gate", "label": "V2-L16-ICDF_T32U8LDS", "median_us": 124.1, "eff_GBs": 101.4}
+{"kind": "bench", "shape": "gate", "label": "V2-L16-ICDF_T32U8g", "median_us": 108.6, "eff_GBs": 115.9}
+{"kind": "bench", "shape": "gate", "label": "V2-L16-ICDF_T16U8LDS", "median_us": 4.6, "eff_GBs": 2759.4}
+{"kind": "bench", "shape": "gate", "label": "V2-L16-ICDF_T8U8LDS", "median_us": 4.5, "eff_GBs": 2808.7}
+{"kind": "bench", "shape": "gate", "label": "V2-L16-ICDF_load", "median_us": 4.4, "eff_GBs": 2834.0}
+{"kind": "bench", "shape": "gate", "label": "V2-L16-ICDF_T32fp32x", "median_us": 4.5, "eff_GBs": 2808.7}
+{"kind": "parity", "shape": "down", "label": "V2-L16-ICDF_fp32x", "cos": NaN, "rel_L2": 1.0, "maxdiff": 376.14398193359375}
+{"kind": "parity", "shape": "down", "label": "V2-L16-ICDF_fp16x", "cos": 0.4001489579677582, "rel_L2": 1.0975830554962158, "maxdiff": 515.79638671875}
+{"kind": "bench", "shape": "down", "label": "V2-L16-ICDF_T32U8LDS", "median_us": 88.5, "eff_GBs": 142.2}
+{"kind": "bench", "shape": "down", "label": "V2-L16-ICDF_T32U8g", "median_us": 80.7, "eff_GBs": 155.9}
+{"kind": "bench", "shape": "down", "label": "V2-L16-ICDF_T16U8LDS", "median_us": 4.6, "eff_GBs": 2759.4}
+{"kind": "bench", "shape": "down", "label": "V2-L16-ICDF_T8U8LDS", "median_us": 4.5, "eff_GBs": 2783.8}
+{"kind": "bench", "shape": "down", "label": "V2-L16-ICDF_load", "median_us": 4.5, "eff_GBs": 2808.7}
+{"kind": "bench", "shape": "down", "label": "V2-L16-ICDF_T32fp32x", "median_us": 4.5, "eff_GBs": 2783.8}
+{"kind": "parity", "shape": "QKV", "label": "V2-L16-ICDF_fp32x", "cos": NaN, "rel_L2": 1.0, "maxdiff": 246.2682342529297}
+{"kind": "parity", "shape": "QKV", "label": "V2-L16-ICDF_fp16x", "cos": 0.4307139813899994, "rel_L2": 1.0950050354003906, "maxdiff": 268.4095458984375}
+{"kind": "bench", "shape": "QKV", "label": "V2-L16-ICDF_T32U8LDS", "median_us": 75.7, "eff_GBs": 83.1}
+{"kind": "bench", "shape": "QKV", "label": "V2-L16-ICDF_T32U8g", "median_us": 70.5, "eff_GBs": 89.3}
+{"kind": "bench", "shape": "QKV", "label": "V2-L16-ICDF_T16U8LDS", "median_us": 4.8, "eff_GBs": 1310.7}
+{"kind": "bench", "shape": "QKV", "label": "V2-L16-ICDF_T8U8LDS", "median_us": 4.6, "eff_GBs": 1379.7}
+{"kind": "bench", "shape": "QKV", "label": "V2-L16-ICDF_load", "median_us": 4.5, "eff_GBs": 1404.3}
+{"kind": "bench", "shape": "QKV", "label": "V2-L16-ICDF_T32fp32x", "median_us": 4.5, "eff_GBs": 1404.3}
+{"kind": "parity", "shape": "O", "label": "V2-L16-ICDF_fp32x", "cos": NaN, "rel_L2": 1.0, "maxdiff": 217.1591339111328}
+{"kind": "parity", "shape": "O", "label": "V2-L16-ICDF_fp16x", "cos": 0.40721067786216736, "rel_L2": 1.1163811683654785, "maxdiff": 267.0822448730469}
+{"kind": "bench", "shape": "O", "label": "V2-L16-ICDF_T32U8LDS", "median_us": 55.1, "eff_GBs": 76.1}
+{"kind": "bench", "shape": "O", "label": "V2-L16-ICDF_T32U8g", "median_us": 50.9, "eff_GBs": 82.4}
+{"kind": "bench", "shape": "O", "label": "V2-L16-ICDF_T16U8LDS", "median_us": 4.8, "eff_GBs": 866.6}
+{"kind": "bench", "shape": "O", "label": "V2-L16-ICDF_T8U8LDS", "median_us": 4.8, "eff_GBs": 866.6}
+{"kind": "bench", "shape": "O", "label": "V2-L16-ICDF_load", "median_us": 4.8, "eff_GBs": 873.8}
+{"kind": "bench", "shape": "O", "label": "V2-L16-ICDF_T32fp32x", "median_us": 4.8, "eff_GBs": 866.6}
+{"kind": "parity", "shape": "GateUp", "label": "V2-L16-ICDF_fp32x", "cos": NaN, "rel_L2": 1.0, "maxdiff": 258.02008056640625}
+{"kind": "parity", "shape": "GateUp", "label": "V2-L16-ICDF_fp16x", "cos": 0.42429661750793457, "rel_L2": 1.0939972400665283, "maxdiff": 291.0452880859375}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L16-ICDF_T32U8LDS", "median_us": 221.6, "eff_GBs": 113.6}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L16-ICDF_T32U8g", "median_us": 205.8, "eff_GBs": 122.3}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L16-ICDF_T16U8LDS", "median_us": 4.6, "eff_GBs": 5518.8}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L16-ICDF_T8U8LDS", "median_us": 4.5, "eff_GBs": 5567.7}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L16-ICDF_load", "median_us": 4.5, "eff_GBs": 5567.7}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L16-ICDF_T32fp32x", "median_us": 4.5, "eff_GBs": 5617.4}
+{"kind": "parity", "shape": "q", "label": "V2-L14-ICDF_fp32x", "cos": NaN, "rel_L2": 1.0, "maxdiff": 221.54244995117188}
+{"kind": "parity", "shape": "q", "label": "V2-L14-ICDF_fp16x", "cos": 0.42781177163124084, "rel_L2": 1.0756728649139404, "maxdiff": 289.9732666015625}
+{"kind": "bench", "shape": "q", "label": "V2-L14-ICDF_T32U8LDS", "median_us": 55.8, "eff_GBs": 75.2}
+{"kind": "bench", "shape": "q", "label": "V2-L14-ICDF_T32U8g", "median_us": 50.9, "eff_GBs": 82.4}
+{"kind": "bench", "shape": "q", "label": "V2-L14-ICDF_T16U8LDS", "median_us": 4.8, "eff_GBs": 866.6}
+{"kind": "bench", "shape": "q", "label": "V2-L14-ICDF_T8U8LDS", "median_us": 4.8, "eff_GBs": 873.8}
+{"kind": "bench", "shape": "q", "label": "V2-L14-ICDF_load", "median_us": 4.6, "eff_GBs": 903.9}
+{"kind": "bench", "shape": "q", "label": "V2-L14-ICDF_T32fp32x", "median_us": 4.6, "eff_GBs": 919.8}
+{"kind": "parity", "shape": "k", "label": "V2-L14-ICDF_fp32x", "cos": NaN, "rel_L2": 1.0, "maxdiff": 243.84756469726562}
+{"kind": "parity", "shape": "k", "label": "V2-L14-ICDF_fp16x", "cos": 0.42259567975997925, "rel_L2": 1.0836069583892822, "maxdiff": 341.43890380859375}
+{"kind": "bench", "shape": "k", "label": "V2-L14-ICDF_T32U8LDS", "median_us": 22.8, "eff_GBs": 46.0}
+{"kind": "bench", "shape": "k", "label": "V2-L14-ICDF_T32U8g", "median_us": 21.1, "eff_GBs": 49.6}
+{"kind": "bench", "shape": "k", "label": "V2-L14-ICDF_T16U8LDS", "median_us": 4.8, "eff_GBs": 218.5}
+{"kind": "bench", "shape": "k", "label": "V2-L14-ICDF_T8U8LDS", "median_us": 4.8, "eff_GBs": 216.6}
+{"kind": "bench", "shape": "k", "label": "V2-L14-ICDF_load", "median_us": 4.8, "eff_GBs": 216.6}
+{"kind": "bench", "shape": "k", "label": "V2-L14-ICDF_T32fp32x", "median_us": 4.8, "eff_GBs": 216.6}
+{"kind": "parity", "shape": "gate", "label": "V2-L14-ICDF_fp32x", "cos": NaN, "rel_L2": 1.0, "maxdiff": 267.89654541015625}
+{"kind": "parity", "shape": "gate", "label": "V2-L14-ICDF_fp16x", "cos": 0.4309871792793274, "rel_L2": 1.0722216367721558, "maxdiff": 291.13702392578125}
+{"kind": "bench", "shape": "gate", "label": "V2-L14-ICDF_T32U8LDS", "median_us": 125.2, "eff_GBs": 100.5}
+{"kind": "bench", "shape": "gate", "label": "V2-L14-ICDF_T32U8g", "median_us": 109.7, "eff_GBs": 114.7}
+{"kind": "bench", "shape": "gate", "label": "V2-L14-ICDF_T16U8LDS", "median_us": 4.6, "eff_GBs": 2759.4}
+{"kind": "bench", "shape": "gate", "label": "V2-L14-ICDF_T8U8LDS", "median_us": 4.5, "eff_GBs": 2783.8}
+{"kind": "bench", "shape": "gate", "label": "V2-L14-ICDF_load", "median_us": 4.5, "eff_GBs": 2783.8}
+{"kind": "bench", "shape": "gate", "label": "V2-L14-ICDF_T32fp32x", "median_us": 4.5, "eff_GBs": 2783.8}
+{"kind": "parity", "shape": "down", "label": "V2-L14-ICDF_fp32x", "cos": NaN, "rel_L2": 1.0, "maxdiff": 413.837646484375}
+{"kind": "parity", "shape": "down", "label": "V2-L14-ICDF_fp16x", "cos": 0.4572973847389221, "rel_L2": 1.019483208656311, "maxdiff": 418.314208984375}
+{"kind": "bench", "shape": "down", "label": "V2-L14-ICDF_T32U8LDS", "median_us": 89.8, "eff_GBs": 140.1}
+{"kind": "bench", "shape": "down", "label": "V2-L14-ICDF_T32U8g", "median_us": 81.0, "eff_GBs": 155.4}
+{"kind": "bench", "shape": "down", "label": "V2-L14-ICDF_T16U8LDS", "median_us": 4.6, "eff_GBs": 2759.4}
+{"kind": "bench", "shape": "down", "label": "V2-L14-ICDF_T8U8LDS", "median_us": 4.5, "eff_GBs": 2808.7}
+{"kind": "bench", "shape": "down", "label": "V2-L14-ICDF_load", "median_us": 4.5, "eff_GBs": 2783.8}
+{"kind": "bench", "shape": "down", "label": "V2-L14-ICDF_T32fp32x", "median_us": 4.5, "eff_GBs": 2783.8}
+{"kind": "parity", "shape": "QKV", "label": "V2-L14-ICDF_fp32x", "cos": NaN, "rel_L2": 1.0, "maxdiff": 237.2349395751953}
+{"kind": "parity", "shape": "QKV", "label": "V2-L14-ICDF_fp16x", "cos": 0.43571123480796814, "rel_L2": 1.0628868341445923, "maxdiff": 347.50018310546875}
+{"kind": "bench", "shape": "QKV", "label": "V2-L14-ICDF_T32U8LDS", "median_us": 77.3, "eff_GBs": 81.4}
+{"kind": "bench", "shape": "QKV", "label": "V2-L14-ICDF_T32U8g", "median_us": 70.8, "eff_GBs": 88.8}
+{"kind": "bench", "shape": "QKV", "label": "V2-L14-ICDF_T16U8LDS", "median_us": 4.8, "eff_GBs": 1321.7}
+{"kind": "bench", "shape": "QKV", "label": "V2-L14-ICDF_T8U8LDS", "median_us": 4.6, "eff_GBs": 1367.7}
+{"kind": "bench", "shape": "QKV", "label": "V2-L14-ICDF_load", "median_us": 4.5, "eff_GBs": 1391.9}
+{"kind": "bench", "shape": "QKV", "label": "V2-L14-ICDF_T32fp32x", "median_us": 4.5, "eff_GBs": 1391.9}
+{"kind": "parity", "shape": "O", "label": "V2-L14-ICDF_fp32x", "cos": NaN, "rel_L2": 1.0, "maxdiff": 222.47247314453125}
+{"kind": "parity", "shape": "O", "label": "V2-L14-ICDF_fp16x", "cos": 0.44085782766342163, "rel_L2": 1.0755404233932495, "maxdiff": 321.3792724609375}
+{"kind": "bench", "shape": "O", "label": "V2-L14-ICDF_T32U8LDS", "median_us": 56.1, "eff_GBs": 74.8}
+{"kind": "bench", "shape": "O", "label": "V2-L14-ICDF_T32U8g", "median_us": 51.2, "eff_GBs": 82.0}
+{"kind": "bench", "shape": "O", "label": "V2-L14-ICDF_T16U8LDS", "median_us": 4.8, "eff_GBs": 866.6}
+{"kind": "bench", "shape": "O", "label": "V2-L14-ICDF_T8U8LDS", "median_us": 4.8, "eff_GBs": 873.8}
+{"kind": "bench", "shape": "O", "label": "V2-L14-ICDF_load", "median_us": 4.8, "eff_GBs": 873.8}
+{"kind": "bench", "shape": "O", "label": "V2-L14-ICDF_T32fp32x", "median_us": 4.8, "eff_GBs": 873.8}
+{"kind": "parity", "shape": "GateUp", "label": "V2-L14-ICDF_fp32x", "cos": NaN, "rel_L2": 1.0, "maxdiff": 284.39642333984375}
+{"kind": "parity", "shape": "GateUp", "label": "V2-L14-ICDF_fp16x", "cos": 0.43707892298698425, "rel_L2": 1.060375690460205, "maxdiff": 348.9927062988281}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L14-ICDF_T32U8LDS", "median_us": 227.4, "eff_GBs": 110.7}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L14-ICDF_T32U8g", "median_us": 208.9, "eff_GBs": 120.5}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L14-ICDF_T16U8LDS", "median_us": 4.6, "eff_GBs": 5470.8}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L14-ICDF_T8U8LDS", "median_us": 4.5, "eff_GBs": 5567.7}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L14-ICDF_load", "median_us": 4.5, "eff_GBs": 5567.7}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L14-ICDF_T32fp32x", "median_us": 4.5, "eff_GBs": 5567.7}
+{"kind": "parity", "shape": "q", "label": "V4-L16-Sym4_fp32x", "cos": NaN, "rel_L2": 1.0, "maxdiff": 295.5371398925781}
+{"kind": "parity", "shape": "q", "label": "V4-L16-Sym4_fp16x", "cos": 0.44708845019340515, "rel_L2": 1.0412324666976929, "maxdiff": 311.6838073730469}
+{"kind": "bench", "shape": "q", "label": "V4-L16-Sym4_T32U8LDS", "median_us": 34.0, "eff_GBs": 123.5}
+{"kind": "bench", "shape": "q", "label": "V4-L16-Sym4_T32U8g", "median_us": 28.5, "eff_GBs": 147.1}
+{"kind": "bench", "shape": "q", "label": "V4-L16-Sym4_T16U8LDS", "median_us": 4.9, "eff_GBs": 859.5}
+{"kind": "bench", "shape": "q", "label": "V4-L16-Sym4_T8U8LDS", "median_us": 29.6, "eff_GBs": 141.7}
+{"kind": "bench", "shape": "q", "label": "V4-L16-Sym4_load", "median_us": 4.9, "eff_GBs": 859.5}
+{"kind": "bench", "shape": "q", "label": "V4-L16-Sym4_T32fp32x", "median_us": 4.8, "eff_GBs": 866.6}
+{"kind": "parity", "shape": "k", "label": "V4-L16-Sym4_fp32x", "cos": NaN, "rel_L2": 1.0, "maxdiff": 284.494384765625}
+{"kind": "parity", "shape": "k", "label": "V4-L16-Sym4_fp16x", "cos": 0.4606037735939026, "rel_L2": 1.0123217105865479, "maxdiff": 312.1654052734375}
+{"kind": "bench", "shape": "k", "label": "V4-L16-Sym4_T32U8LDS", "median_us": 17.8, "eff_GBs": 58.8}
+{"kind": "bench", "shape": "k", "label": "V4-L16-Sym4_T32U8g", "median_us": 14.5, "eff_GBs": 72.2}
+{"kind": "bench", "shape": "k", "label": "V4-L16-Sym4_T16U8LDS", "median_us": 4.8, "eff_GBs": 216.6}
+{"kind": "bench", "shape": "k", "label": "V4-L16-Sym4_T8U8LDS", "median_us": 17.5, "eff_GBs": 60.0}
+{"kind": "bench", "shape": "k", "label": "V4-L16-Sym4_load", "median_us": 4.8, "eff_GBs": 218.5}
+{"kind": "bench", "shape": "k", "label": "V4-L16-Sym4_T32fp32x", "median_us": 4.8, "eff_GBs": 220.3}
+{"kind": "parity", "shape": "gate", "label": "V4-L16-Sym4_fp32x", "cos": NaN, "rel_L2": 1.0, "maxdiff": 330.15380859375}
+{"kind": "parity", "shape": "gate", "label": "V4-L16-Sym4_fp16x", "cos": 0.4484771490097046, "rel_L2": 1.0489325523376465, "maxdiff": 379.65252685546875}
+{"kind": "bench", "shape": "gate", "label": "V4-L16-Sym4_T32U8LDS", "median_us": 76.2, "eff_GBs": 165.0}
+{"kind": "bench", "shape": "gate", "label": "V4-L16-Sym4_T32U8g", "median_us": 63.4, "eff_GBs": 198.6}
+{"kind": "bench", "shape": "gate", "label": "V4-L16-Sym4_T16U8LDS", "median_us": 4.9, "eff_GBs": 2578.5}
+{"kind": "bench", "shape": "gate", "label": "V4-L16-Sym4_T8U8LDS", "median_us": 52.5, "eff_GBs": 239.6}
+{"kind": "bench", "shape": "gate", "label": "V4-L16-Sym4_load", "median_us": 4.6, "eff_GBs": 2735.4}
+{"kind": "bench", "shape": "gate", "label": "V4-L16-Sym4_T32fp32x", "median_us": 4.5, "eff_GBs": 2783.8}
+{"kind": "parity", "shape": "down", "label": "V4-L16-Sym4_fp32x", "cos": NaN, "rel_L2": 1.0, "maxdiff": 516.50048828125}
+{"kind": "parity", "shape": "down", "label": "V4-L16-Sym4_fp16x", "cos": 0.45434099435806274, "rel_L2": 1.0579652786254883, "maxdiff": 645.29296875}
+{"kind": "bench", "shape": "down", "label": "V4-L16-Sym4_T32U8LDS", "median_us": 51.6, "eff_GBs": 244.0}
+{"kind": "bench", "shape": "down", "label": "V4-L16-Sym4_T32U8g", "median_us": 61.3, "eff_GBs": 205.3}
+{"kind": "bench", "shape": "down", "label": "V4-L16-Sym4_T16U8LDS", "median_us": 4.9, "eff_GBs": 2578.5}
+{"kind": "bench", "shape": "down", "label": "V4-L16-Sym4_T8U8LDS", "median_us": 52.6, "eff_GBs": 239.4}
+{"kind": "bench", "shape": "down", "label": "V4-L16-Sym4_load", "median_us": 4.6, "eff_GBs": 2735.4}
+{"kind": "bench", "shape": "down", "label": "V4-L16-Sym4_T32fp32x", "median_us": 4.5, "eff_GBs": 2783.8}
+{"kind": "parity", "shape": "QKV", "label": "V4-L16-Sym4_fp32x", "cos": NaN, "rel_L2": 1.0, "maxdiff": 275.9755859375}
+{"kind": "parity", "shape": "QKV", "label": "V4-L16-Sym4_fp16x", "cos": 0.4484221935272217, "rel_L2": 1.0467923879623413, "maxdiff": 317.2128601074219}
+{"kind": "bench", "shape": "QKV", "label": "V4-L16-Sym4_T32U8LDS", "median_us": 44.1, "eff_GBs": 142.6}
+{"kind": "bench", "shape": "QKV", "label": "V4-L16-Sym4_T32U8g", "median_us": 36.8, "eff_GBs": 171.0}
+{"kind": "bench", "shape": "QKV", "label": "V4-L16-Sym4_T16U8LDS", "median_us": 4.9, "eff_GBs": 1278.8}
+{"kind": "bench", "shape": "QKV", "label": "V4-L16-Sym4_T8U8LDS", "median_us": 38.5, "eff_GBs": 163.5}
+{"kind": "bench", "shape": "QKV", "label": "V4-L16-Sym4_load", "median_us": 4.9, "eff_GBs": 1289.2}
+{"kind": "bench", "shape": "QKV", "label": "V4-L16-Sym4_T32fp32x", "median_us": 4.8, "eff_GBs": 1310.7}
+{"kind": "parity", "shape": "O", "label": "V4-L16-Sym4_fp32x", "cos": NaN, "rel_L2": 1.0, "maxdiff": 294.099853515625}
+{"kind": "parity", "shape": "O", "label": "V4-L16-Sym4_fp16x", "cos": 0.45737504959106445, "rel_L2": 1.03587007522583, "maxdiff": 276.49420166015625}
+{"kind": "bench", "shape": "O", "label": "V4-L16-Sym4_T32U8LDS", "median_us": 33.9, "eff_GBs": 123.8}
+{"kind": "bench", "shape": "O", "label": "V4-L16-Sym4_T32U8g", "median_us": 28.4, "eff_GBs": 147.5}
+{"kind": "bench", "shape": "O", "label": "V4-L16-Sym4_T16U8LDS", "median_us": 4.9, "eff_GBs": 859.3}
+{"kind": "bench", "shape": "O", "label": "V4-L16-Sym4_T8U8LDS", "median_us": 30.0, "eff_GBs": 140.0}
+{"kind": "bench", "shape": "O", "label": "V4-L16-Sym4_load", "median_us": 4.9, "eff_GBs": 859.5}
+{"kind": "bench", "shape": "O", "label": "V4-L16-Sym4_T32fp32x", "median_us": 4.8, "eff_GBs": 866.6}
+{"kind": "parity", "shape": "GateUp", "label": "V4-L16-Sym4_fp32x", "cos": NaN, "rel_L2": 1.0, "maxdiff": 320.8381652832031}
+{"kind": "parity", "shape": "GateUp", "label": "V4-L16-Sym4_fp16x", "cos": 0.44454720616340637, "rel_L2": 1.0462117195129395, "maxdiff": 372.16168212890625}
+{"kind": "bench", "shape": "GateUp", "label": "V4-L16-Sym4_T32U8LDS", "median_us": 117.5, "eff_GBs": 214.2}
+{"kind": "bench", "shape": "GateUp", "label": "V4-L16-Sym4_T32U8g", "median_us": 97.6, "eff_GBs": 257.7}
+{"kind": "bench", "shape": "GateUp", "label": "V4-L16-Sym4_T16U8LDS", "median_us": 4.6, "eff_GBs": 5518.8}
+{"kind": "bench", "shape": "GateUp", "label": "V4-L16-Sym4_T8U8LDS", "median_us": 70.9, "eff_GBs": 355.0}
+{"kind": "bench", "shape": "GateUp", "label": "V4-L16-Sym4_load", "median_us": 4.6, "eff_GBs": 5470.8}
+{"kind": "bench", "shape": "GateUp", "label": "V4-L16-Sym4_T32fp32x", "median_us": 4.5, "eff_GBs": 5567.7}
+{"kind": "wht", "what": "pre", "N": 4096, "median_us": 13.2}
+{"kind": "wht", "what": "pre", "N": 12288, "median_us": 13.4}
+{"kind": "wht", "what": "post", "M": 1024, "median_us": 9.2}
+{"kind": "wht", "what": "post", "M": 4096, "median_us": 9.2}
+{"kind": "wht", "what": "post", "M": 6144, "median_us": 9.2}
+{"kind": "wht", "what": "post", "M": 12288, "median_us": 9.2}
+{"kind": "wht", "what": "post", "M": 24576, "median_us": 9.2}
+{"kind": "wht", "what": "svscale_half", "N": 4096, "median_us": 11.6}
+{"kind": "wht", "what": "svscale_half", "N": 12288, "median_us": 11.6}
+{"kind": "parity", "shape": "q", "label": "V1-L16_fp32x", "cos": 0.9999998807907104, "rel_L2": 3.9818581853978685e-07, "maxdiff": 0.0001068115234375}
+{"kind": "parity", "shape": "q", "label": "V1-L16_fp16x", "cos": 1.0000001192092896, "rel_L2": 0.00020740015315823257, "maxdiff": 0.049457550048828125}
+{"kind": "bench", "shape": "q", "label": "V1-L16_T32U8LDS", "median_us": 81.8, "eff_GBs": 51.2}
+{"kind": "bench", "shape": "q", "label": "V1-L16_T32U8g", "median_us": 64.3, "eff_GBs": 65.2}
+{"kind": "bench", "shape": "q", "label": "V1-L16_T16U8LDS", "median_us": 4.9, "eff_GBs": 859.5}
+{"kind": "bench", "shape": "q", "label": "V1-L16_T8U8LDS", "median_us": 55.9, "eff_GBs": 75.0}
+{"kind": "bench", "shape": "q", "label": "V1-L16_load", "median_us": 4.9, "eff_GBs": 859.5}
+{"kind": "bench", "shape": "q", "label": "V1-L16_T32fp32x", "median_us": 82.6, "eff_GBs": 50.8}
+{"kind": "parity", "shape": "k", "label": "V1-L16_fp32x", "cos": 1.0000001192092896, "rel_L2": 4.1760452518246893e-07, "maxdiff": 9.1552734375e-05}
+{"kind": "parity", "shape": "k", "label": "V1-L16_fp16x", "cos": 1.0, "rel_L2": 0.00021606638620141894, "maxdiff": 0.03909862041473389}
+{"kind": "bench", "shape": "k", "label": "V1-L16_T32U8LDS", "median_us": 31.9, "eff_GBs": 32.9}
+{"kind": "bench", "shape": "k", "label": "V1-L16_T32U8g", "median_us": 25.4, "eff_GBs": 41.3}
+{"kind": "bench", "shape": "k", "label": "V1-L16_T16U8LDS", "median_us": 4.8, "eff_GBs": 216.6}
+{"kind": "bench", "shape": "k", "label": "V1-L16_T8U8LDS", "median_us": 34.4, "eff_GBs": 30.4}
+{"kind": "bench", "shape": "k", "label": "V1-L16_load", "median_us": 4.8, "eff_GBs": 216.6}
+{"kind": "bench", "shape": "k", "label": "V1-L16_T32fp32x", "median_us": 31.8, "eff_GBs": 33.0}
+{"kind": "parity", "shape": "gate", "label": "V1-L16_fp32x", "cos": 0.9999998211860657, "rel_L2": 3.9343487401310995e-07, "maxdiff": 0.00010204315185546875}
+{"kind": "parity", "shape": "gate", "label": "V1-L16_fp16x", "cos": 0.9999997615814209, "rel_L2": 0.00020692995167337358, "maxdiff": 0.05324554443359375}
+{"kind": "bench", "shape": "gate", "label": "V1-L16_T32U8LDS", "median_us": 168.0, "eff_GBs": 74.9}
+{"kind": "bench", "shape": "gate", "label": "V1-L16_T32U8g", "median_us": 137.6, "eff_GBs": 91.4}
+{"kind": "bench", "shape": "gate", "label": "V1-L16_T16U8LDS", "median_us": 4.5, "eff_GBs": 2783.8}
+{"kind": "bench", "shape": "gate", "label": "V1-L16_T8U8LDS", "median_us": 105.3, "eff_GBs": 119.5}
+{"kind": "bench", "shape": "gate", "label": "V1-L16_load", "median_us": 4.5, "eff_GBs": 2783.8}
+{"kind": "bench", "shape": "gate", "label": "V1-L16_T32fp32x", "median_us": 172.1, "eff_GBs": 73.1}
+{"kind": "parity", "shape": "down", "label": "V1-L16_fp32x", "cos": 0.9999998211860657, "rel_L2": 4.327391991409968e-07, "maxdiff": 0.000179290771484375}
+{"kind": "parity", "shape": "down", "label": "V1-L16_fp16x", "cos": 0.9999998211860657, "rel_L2": 0.00020384199160616845, "maxdiff": 0.091583251953125}
+{"kind": "bench", "shape": "down", "label": "V1-L16_T32U8LDS", "median_us": 124.7, "eff_GBs": 100.9}
+{"kind": "bench", "shape": "down", "label": "V1-L16_T32U8g", "median_us": 100.4, "eff_GBs": 125.3}
+{"kind": "bench", "shape": "down", "label": "V1-L16_T16U8LDS", "median_us": 4.5, "eff_GBs": 2808.7}
+{"kind": "bench", "shape": "down", "label": "V1-L16_T8U8LDS", "median_us": 112.9, "eff_GBs": 111.4}
+{"kind": "bench", "shape": "down", "label": "V1-L16_load", "median_us": 4.5, "eff_GBs": 2808.7}
+{"kind": "bench", "shape": "down", "label": "V1-L16_T32fp32x", "median_us": 129.6, "eff_GBs": 97.1}
+{"kind": "parity", "shape": "QKV", "label": "V1-L16_fp32x", "cos": 0.9999997019767761, "rel_L2": 3.949904510136548e-07, "maxdiff": 0.00011444091796875}
+{"kind": "parity", "shape": "QKV", "label": "V1-L16_fp16x", "cos": 0.9999999403953552, "rel_L2": 0.00020481200772337615, "maxdiff": 0.04897880554199219}
+{"kind": "bench", "shape": "QKV", "label": "V1-L16_T32U8LDS", "median_us": 92.3, "eff_GBs": 68.2}
+{"kind": "bench", "shape": "QKV", "label": "V1-L16_T32U8g", "median_us": 74.8, "eff_GBs": 84.1}
+{"kind": "bench", "shape": "QKV", "label": "V1-L16_T16U8LDS", "median_us": 4.5, "eff_GBs": 1404.3}
+{"kind": "bench", "shape": "QKV", "label": "V1-L16_T8U8LDS", "median_us": 63.3, "eff_GBs": 99.4}
+{"kind": "bench", "shape": "QKV", "label": "V1-L16_load", "median_us": 4.4, "eff_GBs": 1417.0}
+{"kind": "bench", "shape": "QKV", "label": "V1-L16_T32fp32x", "median_us": 93.6, "eff_GBs": 67.2}
+{"kind": "parity", "shape": "O", "label": "V1-L16_fp32x", "cos": 1.0, "rel_L2": 3.7900667848589364e-07, "maxdiff": 9.5367431640625e-05}
+{"kind": "parity", "shape": "O", "label": "V1-L16_fp16x", "cos": 1.0000001192092896, "rel_L2": 0.000198268229723908, "maxdiff": 0.04644775390625}
+{"kind": "bench", "shape": "O", "label": "V1-L16_T32U8LDS", "median_us": 79.3, "eff_GBs": 52.9}
+{"kind": "bench", "shape": "O", "label": "V1-L16_T32U8g", "median_us": 61.1, "eff_GBs": 68.6}
+{"kind": "bench", "shape": "O", "label": "V1-L16_T16U8LDS", "median_us": 4.5, "eff_GBs": 936.2}
+{"kind": "bench", "shape": "O", "label": "V1-L16_T8U8LDS", "median_us": 47.4, "eff_GBs": 88.6}
+{"kind": "bench", "shape": "O", "label": "V1-L16_load", "median_us": 4.5, "eff_GBs": 936.2}
+{"kind": "bench", "shape": "O", "label": "V1-L16_T32fp32x", "median_us": 67.9, "eff_GBs": 61.8}
+{"kind": "parity", "shape": "GateUp", "label": "V1-L16_fp32x", "cos": 0.9999998211860657, "rel_L2": 3.946368849483406e-07, "maxdiff": 0.0001068115234375}
+{"kind": "parity", "shape": "GateUp", "label": "V1-L16_fp16x", "cos": 0.9999999403953552, "rel_L2": 0.0002072785428026691, "maxdiff": 0.05098724365234375}
+{"kind": "bench", "shape": "GateUp", "label": "V1-L16_T32U8LDS", "median_us": 319.9, "eff_GBs": 78.7}
+{"kind": "bench", "shape": "GateUp", "label": "V1-L16_T32U8g", "median_us": 264.3, "eff_GBs": 95.2}
+{"kind": "bench", "shape": "GateUp", "label": "V1-L16_T16U8LDS", "median_us": 4.5, "eff_GBs": 5567.7}
+{"kind": "bench", "shape": "GateUp", "label": "V1-L16_T8U8LDS", "median_us": 181.0, "eff_GBs": 139.1}
+{"kind": "bench", "shape": "GateUp", "label": "V1-L16_load", "median_us": 4.6, "eff_GBs": 5518.8}
+{"kind": "bench", "shape": "GateUp", "label": "V1-L16_T32fp32x", "median_us": 327.4, "eff_GBs": 76.9}
+{"kind": "parity", "shape": "q", "label": "V2-L16-ICDF_fp32x", "cos": 1.0, "rel_L2": 3.9198769741233264e-07, "maxdiff": 9.1552734375e-05}
+{"kind": "parity", "shape": "q", "label": "V2-L16-ICDF_fp16x", "cos": 1.0000001192092896, "rel_L2": 0.0002018635132117197, "maxdiff": 0.044986724853515625}
+{"kind": "bench", "shape": "q", "label": "V2-L16-ICDF_T32U8LDS", "median_us": 55.6, "eff_GBs": 75.5}
+{"kind": "bench", "shape": "q", "label": "V2-L16-ICDF_T32U8g", "median_us": 51.4, "eff_GBs": 81.7}
+{"kind": "bench", "shape": "q", "label": "V2-L16-ICDF_T16U8LDS", "median_us": 4.8, "eff_GBs": 866.6}
+{"kind": "bench", "shape": "q", "label": "V2-L16-ICDF_T8U8LDS", "median_us": 4.7, "eff_GBs": 888.6}
+{"kind": "bench", "shape": "q", "label": "V2-L16-ICDF_load", "median_us": 4.6, "eff_GBs": 911.8}
+{"kind": "bench", "shape": "q", "label": "V2-L16-ICDF_T32fp32x", "median_us": 53.9, "eff_GBs": 77.8}
+{"kind": "parity", "shape": "k", "label": "V2-L16-ICDF_fp32x", "cos": 0.9999998807907104, "rel_L2": 3.8849145767017035e-07, "maxdiff": 8.392333984375e-05}
+{"kind": "parity", "shape": "k", "label": "V2-L16-ICDF_fp16x", "cos": 1.0, "rel_L2": 0.000202459457796067, "maxdiff": 0.05261993408203125}
+{"kind": "bench", "shape": "k", "label": "V2-L16-ICDF_T32U8LDS", "median_us": 23.0, "eff_GBs": 45.7}
+{"kind": "bench", "shape": "k", "label": "V2-L16-ICDF_T32U8g", "median_us": 21.0, "eff_GBs": 49.9}
+{"kind": "bench", "shape": "k", "label": "V2-L16-ICDF_T16U8LDS", "median_us": 4.8, "eff_GBs": 216.6}
+{"kind": "bench", "shape": "k", "label": "V2-L16-ICDF_T8U8LDS", "median_us": 4.8, "eff_GBs": 216.6}
+{"kind": "bench", "shape": "k", "label": "V2-L16-ICDF_load", "median_us": 4.8, "eff_GBs": 216.6}
+{"kind": "bench", "shape": "k", "label": "V2-L16-ICDF_T32fp32x", "median_us": 25.4, "eff_GBs": 41.3}
+{"kind": "parity", "shape": "gate", "label": "V2-L16-ICDF_fp32x", "cos": 0.9999999403953552, "rel_L2": 3.969192903241492e-07, "maxdiff": 0.0001068115234375}
+{"kind": "parity", "shape": "gate", "label": "V2-L16-ICDF_fp16x", "cos": 0.9999997019767761, "rel_L2": 0.0002054736396530643, "maxdiff": 0.05123138427734375}
+{"kind": "bench", "shape": "gate", "label": "V2-L16-ICDF_T32U8LDS", "median_us": 127.8, "eff_GBs": 98.5}
+{"kind": "bench", "shape": "gate", "label": "V2-L16-ICDF_T32U8g", "median_us": 109.6, "eff_GBs": 114.8}
+{"kind": "bench", "shape": "gate", "label": "V2-L16-ICDF_T16U8LDS", "median_us": 4.5, "eff_GBs": 2783.8}
+{"kind": "bench", "shape": "gate", "label": "V2-L16-ICDF_T8U8LDS", "median_us": 4.5, "eff_GBs": 2808.7}
+{"kind": "bench", "shape": "gate", "label": "V2-L16-ICDF_load", "median_us": 4.5, "eff_GBs": 2808.7}
+{"kind": "bench", "shape": "gate", "label": "V2-L16-ICDF_T32fp32x", "median_us": 130.6, "eff_GBs": 96.3}
+{"kind": "parity", "shape": "down", "label": "V2-L16-ICDF_fp32x", "cos": 1.0000001192092896, "rel_L2": 4.3637413682517945e-07, "maxdiff": 0.00018310546875}
+{"kind": "parity", "shape": "down", "label": "V2-L16-ICDF_fp16x", "cos": 1.0, "rel_L2": 0.00020376170868985355, "maxdiff": 0.0909271240234375}
+{"kind": "bench", "shape": "down", "label": "V2-L16-ICDF_T32U8LDS", "median_us": 90.0, "eff_GBs": 139.9}
+{"kind": "bench", "shape": "down", "label": "V2-L16-ICDF_T32U8g", "median_us": 81.8, "eff_GBs": 153.9}
+{"kind": "bench", "shape": "down", "label": "V2-L16-ICDF_T16U8LDS", "median_us": 4.6, "eff_GBs": 2759.4}
+{"kind": "bench", "shape": "down", "label": "V2-L16-ICDF_T8U8LDS", "median_us": 4.5, "eff_GBs": 2783.8}
+{"kind": "bench", "shape": "down", "label": "V2-L16-ICDF_load", "median_us": 4.5, "eff_GBs": 2808.7}
+{"kind": "bench", "shape": "down", "label": "V2-L16-ICDF_T32fp32x", "median_us": 102.4, "eff_GBs": 122.9}
+{"kind": "parity", "shape": "QKV", "label": "V2-L16-ICDF_fp32x", "cos": 0.9999997019767761, "rel_L2": 3.9655699879403983e-07, "maxdiff": 0.0001068115234375}
+{"kind": "parity", "shape": "QKV", "label": "V2-L16-ICDF_fp16x", "cos": 0.9999997615814209, "rel_L2": 0.00020659681467805058, "maxdiff": 0.050289154052734375}
+{"kind": "bench", "shape": "QKV", "label": "V2-L16-ICDF_T32U8LDS", "median_us": 77.5, "eff_GBs": 81.2}
+{"kind": "bench", "shape": "QKV", "label": "V2-L16-ICDF_T32U8g", "median_us": 71.1, "eff_GBs": 88.5}
+{"kind": "bench", "shape": "QKV", "label": "V2-L16-ICDF_T16U8LDS", "median_us": 4.8, "eff_GBs": 1321.7}
+{"kind": "bench", "shape": "QKV", "label": "V2-L16-ICDF_T8U8LDS", "median_us": 4.6, "eff_GBs": 1367.7}
+{"kind": "bench", "shape": "QKV", "label": "V2-L16-ICDF_load", "median_us": 4.5, "eff_GBs": 1391.9}
+{"kind": "bench", "shape": "QKV", "label": "V2-L16-ICDF_T32fp32x", "median_us": 74.3, "eff_GBs": 84.7}
+{"kind": "parity", "shape": "O", "label": "V2-L16-ICDF_fp32x", "cos": 1.0, "rel_L2": 4.0199296336140833e-07, "maxdiff": 8.7738037109375e-05}
+{"kind": "parity", "shape": "O", "label": "V2-L16-ICDF_fp16x", "cos": 1.0000001192092896, "rel_L2": 0.0002059440448647365, "maxdiff": 0.04644012451171875}
+{"kind": "bench", "shape": "O", "label": "V2-L16-ICDF_T32U8LDS", "median_us": 55.9, "eff_GBs": 75.0}
+{"kind": "bench", "shape": "O", "label": "V2-L16-ICDF_T32U8g", "median_us": 51.5, "eff_GBs": 81.4}
+{"kind": "bench", "shape": "O", "label": "V2-L16-ICDF_T16U8LDS", "median_us": 4.8, "eff_GBs": 866.6}
+{"kind": "bench", "shape": "O", "label": "V2-L16-ICDF_T8U8LDS", "median_us": 4.8, "eff_GBs": 873.8}
+{"kind": "bench", "shape": "O", "label": "V2-L16-ICDF_load", "median_us": 4.8, "eff_GBs": 866.6}
+{"kind": "bench", "shape": "O", "label": "V2-L16-ICDF_T32fp32x", "median_us": 63.8, "eff_GBs": 65.7}
+{"kind": "parity", "shape": "GateUp", "label": "V2-L16-ICDF_fp32x", "cos": 0.999999463558197, "rel_L2": 3.9091830217330426e-07, "maxdiff": 0.0001068115234375}
+{"kind": "parity", "shape": "GateUp", "label": "V2-L16-ICDF_fp16x", "cos": 0.9999997019767761, "rel_L2": 0.00020552283967845142, "maxdiff": 0.05614471435546875}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L16-ICDF_T32U8LDS", "median_us": 221.9, "eff_GBs": 113.4}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L16-ICDF_T32U8g", "median_us": 208.2, "eff_GBs": 120.9}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L16-ICDF_T16U8LDS", "median_us": 4.6, "eff_GBs": 5518.8}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L16-ICDF_T8U8LDS", "median_us": 4.6, "eff_GBs": 5518.8}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L16-ICDF_load", "median_us": 4.5, "eff_GBs": 5567.7}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L16-ICDF_T32fp32x", "median_us": 245.8, "eff_GBs": 102.4}
+{"kind": "parity", "shape": "q", "label": "V2-L14-ICDF_fp32x", "cos": 1.0000001192092896, "rel_L2": 3.95409585962625e-07, "maxdiff": 9.1552734375e-05}
+{"kind": "parity", "shape": "q", "label": "V2-L14-ICDF_fp16x", "cos": 0.9999999403953552, "rel_L2": 0.0002078780235024169, "maxdiff": 0.05269622802734375}
+{"kind": "bench", "shape": "q", "label": "V2-L14-ICDF_T32U8LDS", "median_us": 56.2, "eff_GBs": 74.7}
+{"kind": "bench", "shape": "q", "label": "V2-L14-ICDF_T32U8g", "median_us": 51.9, "eff_GBs": 80.8}
+{"kind": "bench", "shape": "q", "label": "V2-L14-ICDF_T16U8LDS", "median_us": 4.8, "eff_GBs": 866.6}
+{"kind": "bench", "shape": "q", "label": "V2-L14-ICDF_T8U8LDS", "median_us": 4.8, "eff_GBs": 881.2}
+{"kind": "bench", "shape": "q", "label": "V2-L14-ICDF_load", "median_us": 4.6, "eff_GBs": 903.9}
+{"kind": "bench", "shape": "q", "label": "V2-L14-ICDF_T32fp32x", "median_us": 54.6, "eff_GBs": 76.8}
+{"kind": "parity", "shape": "k", "label": "V2-L14-ICDF_fp32x", "cos": 1.0000001192092896, "rel_L2": 3.90358309232397e-07, "maxdiff": 7.62939453125e-05}
+{"kind": "parity", "shape": "k", "label": "V2-L14-ICDF_fp16x", "cos": 1.0000001192092896, "rel_L2": 0.00020147203758824617, "maxdiff": 0.050322532653808594}
+{"kind": "bench", "shape": "k", "label": "V2-L14-ICDF_T32U8LDS", "median_us": 22.8, "eff_GBs": 46.1}
+{"kind": "bench", "shape": "k", "label": "V2-L14-ICDF_T32U8g", "median_us": 20.7, "eff_GBs": 50.7}
+{"kind": "bench", "shape": "k", "label": "V2-L14-ICDF_T16U8LDS", "median_us": 4.8, "eff_GBs": 216.6}
+{"kind": "bench", "shape": "k", "label": "V2-L14-ICDF_T8U8LDS", "median_us": 4.8, "eff_GBs": 216.6}
+{"kind": "bench", "shape": "k", "label": "V2-L14-ICDF_load", "median_us": 4.8, "eff_GBs": 216.6}
+{"kind": "bench", "shape": "k", "label": "V2-L14-ICDF_T32fp32x", "median_us": 25.4, "eff_GBs": 41.2}
+{"kind": "parity", "shape": "gate", "label": "V2-L14-ICDF_fp32x", "cos": 1.0000001192092896, "rel_L2": 3.8967175441939617e-07, "maxdiff": 0.000102996826171875}
+{"kind": "parity", "shape": "gate", "label": "V2-L14-ICDF_fp16x", "cos": 0.9999999403953552, "rel_L2": 0.0002067924360744655, "maxdiff": 0.05374908447265625}
+{"kind": "bench", "shape": "gate", "label": "V2-L14-ICDF_T32U8LDS", "median_us": 124.7, "eff_GBs": 100.9}
+{"kind": "bench", "shape": "gate", "label": "V2-L14-ICDF_T32U8g", "median_us": 112.2, "eff_GBs": 112.2}
+{"kind": "bench", "shape": "gate", "label": "V2-L14-ICDF_T16U8LDS", "median_us": 4.6, "eff_GBs": 2759.4}
+{"kind": "bench", "shape": "gate", "label": "V2-L14-ICDF_T8U8LDS", "median_us": 4.5, "eff_GBs": 2783.8}
+{"kind": "bench", "shape": "gate", "label": "V2-L14-ICDF_load", "median_us": 4.5, "eff_GBs": 2808.7}
+{"kind": "bench", "shape": "gate", "label": "V2-L14-ICDF_T32fp32x", "median_us": 133.7, "eff_GBs": 94.1}
+{"kind": "parity", "shape": "down", "label": "V2-L14-ICDF_fp32x", "cos": 1.0, "rel_L2": 4.361259016150143e-07, "maxdiff": 0.00019073486328125}
+{"kind": "parity", "shape": "down", "label": "V2-L14-ICDF_fp16x", "cos": 0.9999998211860657, "rel_L2": 0.00020732576376758516, "maxdiff": 0.0874786376953125}
+{"kind": "bench", "shape": "down", "label": "V2-L14-ICDF_T32U8LDS", "median_us": 89.4, "eff_GBs": 140.7}
+{"kind": "bench", "shape": "down", "label": "V2-L14-ICDF_T32U8g", "median_us": 83.0, "eff_GBs": 151.7}
+{"kind": "bench", "shape": "down", "label": "V2-L14-ICDF_T16U8LDS", "median_us": 4.6, "eff_GBs": 2759.4}
+{"kind": "bench", "shape": "down", "label": "V2-L14-ICDF_T8U8LDS", "median_us": 4.5, "eff_GBs": 2783.8}
+{"kind": "bench", "shape": "down", "label": "V2-L14-ICDF_load", "median_us": 4.5, "eff_GBs": 2783.8}
+{"kind": "bench", "shape": "down", "label": "V2-L14-ICDF_T32fp32x", "median_us": 102.9, "eff_GBs": 122.3}
+{"kind": "parity", "shape": "QKV", "label": "V2-L14-ICDF_fp32x", "cos": 1.000000238418579, "rel_L2": 3.9087137793103466e-07, "maxdiff": 0.0001049041748046875}
+{"kind": "parity", "shape": "QKV", "label": "V2-L14-ICDF_fp16x", "cos": 1.0000003576278687, "rel_L2": 0.00020498504454735667, "maxdiff": 0.051483154296875}
+{"kind": "bench", "shape": "QKV", "label": "V2-L14-ICDF_T32U8LDS", "median_us": 78.4, "eff_GBs": 80.2}
+{"kind": "bench", "shape": "QKV", "label": "V2-L14-ICDF_T32U8g", "median_us": 72.2, "eff_GBs": 87.2}
+{"kind": "bench", "shape": "QKV", "label": "V2-L14-ICDF_T16U8LDS", "median_us": 4.8, "eff_GBs": 1321.7}
+{"kind": "bench", "shape": "QKV", "label": "V2-L14-ICDF_T8U8LDS", "median_us": 4.6, "eff_GBs": 1379.7}
+{"kind": "bench", "shape": "QKV", "label": "V2-L14-ICDF_load", "median_us": 4.5, "eff_GBs": 1391.9}
+{"kind": "bench", "shape": "QKV", "label": "V2-L14-ICDF_T32fp32x", "median_us": 75.6, "eff_GBs": 83.2}
+{"kind": "parity", "shape": "O", "label": "V2-L14-ICDF_fp32x", "cos": 1.000000238418579, "rel_L2": 3.95079808868104e-07, "maxdiff": 8.96453857421875e-05}
+{"kind": "parity", "shape": "O", "label": "V2-L14-ICDF_fp16x", "cos": 1.0000001192092896, "rel_L2": 0.00020907165890093893, "maxdiff": 0.0501251220703125}
+{"kind": "bench", "shape": "O", "label": "V2-L14-ICDF_T32U8LDS", "median_us": 56.2, "eff_GBs": 74.6}
+{"kind": "bench", "shape": "O", "label": "V2-L14-ICDF_T32U8g", "median_us": 52.1, "eff_GBs": 80.5}
+{"kind": "bench", "shape": "O", "label": "V2-L14-ICDF_T16U8LDS", "median_us": 4.8, "eff_GBs": 866.6}
+{"kind": "bench", "shape": "O", "label": "V2-L14-ICDF_T8U8LDS", "median_us": 4.8, "eff_GBs": 866.6}
+{"kind": "bench", "shape": "O", "label": "V2-L14-ICDF_load", "median_us": 4.8, "eff_GBs": 866.6}
+{"kind": "bench", "shape": "O", "label": "V2-L14-ICDF_T32fp32x", "median_us": 64.4, "eff_GBs": 65.1}
+{"kind": "parity", "shape": "GateUp", "label": "V2-L14-ICDF_fp32x", "cos": 1.0000001192092896, "rel_L2": 3.891861410920683e-07, "maxdiff": 0.0001068115234375}
+{"kind": "parity", "shape": "GateUp", "label": "V2-L14-ICDF_fp16x", "cos": 1.0000001192092896, "rel_L2": 0.00020336778834462166, "maxdiff": 0.05527496337890625}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L14-ICDF_T32U8LDS", "median_us": 229.9, "eff_GBs": 109.5}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L14-ICDF_T32U8g", "median_us": 213.2, "eff_GBs": 118.0}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L14-ICDF_T16U8LDS", "median_us": 4.6, "eff_GBs": 5518.8}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L14-ICDF_T8U8LDS", "median_us": 4.6, "eff_GBs": 5518.8}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L14-ICDF_load", "median_us": 4.5, "eff_GBs": 5567.7}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L14-ICDF_T32fp32x", "median_us": 251.2, "eff_GBs": 100.2}
+{"kind": "parity", "shape": "q", "label": "V4-L16-Sym4_fp32x", "cos": 1.0, "rel_L2": 4.3958760898021865e-07, "maxdiff": 0.0001220703125}
+{"kind": "parity", "shape": "q", "label": "V4-L16-Sym4_fp16x", "cos": 1.0, "rel_L2": 0.00019935193995479494, "maxdiff": 0.058160871267318726}
+{"kind": "bench", "shape": "q", "label": "V4-L16-Sym4_T32U8LDS", "median_us": 46.2, "eff_GBs": 90.7}
+{"kind": "bench", "shape": "q", "label": "V4-L16-Sym4_T32U8g", "median_us": 34.8, "eff_GBs": 120.7}
+{"kind": "bench", "shape": "q", "label": "V4-L16-Sym4_T16U8LDS", "median_us": 4.8, "eff_GBs": 866.4}
+{"kind": "bench", "shape": "q", "label": "V4-L16-Sym4_T8U8LDS", "median_us": 35.4, "eff_GBs": 118.5}
+{"kind": "bench", "shape": "q", "label": "V4-L16-Sym4_load", "median_us": 4.9, "eff_GBs": 859.5}
+{"kind": "bench", "shape": "q", "label": "V4-L16-Sym4_T32fp32x", "median_us": 45.5, "eff_GBs": 92.1}
+{"kind": "parity", "shape": "k", "label": "V4-L16-Sym4_fp32x", "cos": 1.0, "rel_L2": 4.274682510185812e-07, "maxdiff": 0.0001220703125}
+{"kind": "parity", "shape": "k", "label": "V4-L16-Sym4_fp16x", "cos": 0.9999999403953552, "rel_L2": 0.00019967142725363374, "maxdiff": 0.056365966796875}
+{"kind": "bench", "shape": "k", "label": "V4-L16-Sym4_T32U8LDS", "median_us": 22.2, "eff_GBs": 47.2}
+{"kind": "bench", "shape": "k", "label": "V4-L16-Sym4_T32U8g", "median_us": 15.7, "eff_GBs": 66.9}
+{"kind": "bench", "shape": "k", "label": "V4-L16-Sym4_T16U8LDS", "median_us": 4.8, "eff_GBs": 216.6}
+{"kind": "bench", "shape": "k", "label": "V4-L16-Sym4_T8U8LDS", "median_us": 21.7, "eff_GBs": 48.4}
+{"kind": "bench", "shape": "k", "label": "V4-L16-Sym4_load", "median_us": 4.9, "eff_GBs": 214.9}
+{"kind": "bench", "shape": "k", "label": "V4-L16-Sym4_T32fp32x", "median_us": 20.6, "eff_GBs": 50.8}
+{"kind": "parity", "shape": "gate", "label": "V4-L16-Sym4_fp32x", "cos": 0.9999998807907104, "rel_L2": 4.449954076335416e-07, "maxdiff": 0.00012969970703125}
+{"kind": "parity", "shape": "gate", "label": "V4-L16-Sym4_fp16x", "cos": 1.0, "rel_L2": 0.0002064555010292679, "maxdiff": 0.06736278533935547}
+{"kind": "bench", "shape": "gate", "label": "V4-L16-Sym4_T32U8LDS", "median_us": 106.1, "eff_GBs": 118.6}
+{"kind": "bench", "shape": "gate", "label": "V4-L16-Sym4_T32U8g", "median_us": 79.6, "eff_GBs": 158.2}
+{"kind": "bench", "shape": "gate", "label": "V4-L16-Sym4_T16U8LDS", "median_us": 4.8, "eff_GBs": 2621.4}
+{"kind": "bench", "shape": "gate", "label": "V4-L16-Sym4_T8U8LDS", "median_us": 62.0, "eff_GBs": 203.1}
+{"kind": "bench", "shape": "gate", "label": "V4-L16-Sym4_load", "median_us": 4.6, "eff_GBs": 2759.4}
+{"kind": "bench", "shape": "gate", "label": "V4-L16-Sym4_T32fp32x", "median_us": 95.7, "eff_GBs": 131.5}
+{"kind": "parity", "shape": "down", "label": "V4-L16-Sym4_fp32x", "cos": 0.9999997615814209, "rel_L2": 5.26619260199368e-07, "maxdiff": 0.00026226043701171875}
+{"kind": "parity", "shape": "down", "label": "V4-L16-Sym4_fp16x", "cos": 0.9999997615814209, "rel_L2": 0.00021453708177432418, "maxdiff": 0.1085357666015625}
+{"kind": "bench", "shape": "down", "label": "V4-L16-Sym4_T32U8LDS", "median_us": 76.4, "eff_GBs": 164.7}
+{"kind": "bench", "shape": "down", "label": "V4-L16-Sym4_T32U8g", "median_us": 72.9, "eff_GBs": 172.7}
+{"kind": "bench", "shape": "down", "label": "V4-L16-Sym4_T16U8LDS", "median_us": 4.8, "eff_GBs": 2643.5}
+{"kind": "bench", "shape": "down", "label": "V4-L16-Sym4_T8U8LDS", "median_us": 65.7, "eff_GBs": 191.6}
+{"kind": "bench", "shape": "down", "label": "V4-L16-Sym4_load", "median_us": 4.6, "eff_GBs": 2735.4}
+{"kind": "bench", "shape": "down", "label": "V4-L16-Sym4_T32fp32x", "median_us": 72.2, "eff_GBs": 174.3}
+{"kind": "parity", "shape": "QKV", "label": "V4-L16-Sym4_fp32x", "cos": 0.9999997615814209, "rel_L2": 4.5252508584781026e-07, "maxdiff": 0.00012969970703125}
+{"kind": "parity", "shape": "QKV", "label": "V4-L16-Sym4_fp16x", "cos": 1.0000001192092896, "rel_L2": 0.0002098988916259259, "maxdiff": 0.0631256103515625}
+{"kind": "bench", "shape": "QKV", "label": "V4-L16-Sym4_T32U8LDS", "median_us": 61.1, "eff_GBs": 102.9}
+{"kind": "bench", "shape": "QKV", "label": "V4-L16-Sym4_T32U8g", "median_us": 45.9, "eff_GBs": 137.1}
+{"kind": "bench", "shape": "QKV", "label": "V4-L16-Sym4_T16U8LDS", "median_us": 4.9, "eff_GBs": 1289.2}
+{"kind": "bench", "shape": "QKV", "label": "V4-L16-Sym4_T8U8LDS", "median_us": 46.5, "eff_GBs": 135.2}
+{"kind": "bench", "shape": "QKV", "label": "V4-L16-Sym4_load", "median_us": 4.9, "eff_GBs": 1278.8}
+{"kind": "bench", "shape": "QKV", "label": "V4-L16-Sym4_T32fp32x", "median_us": 61.4, "eff_GBs": 102.5}
+{"kind": "parity", "shape": "O", "label": "V4-L16-Sym4_fp32x", "cos": 0.9999999403953552, "rel_L2": 4.3527660409381497e-07, "maxdiff": 0.00014495849609375}
+{"kind": "parity", "shape": "O", "label": "V4-L16-Sym4_fp16x", "cos": 0.9999998211860657, "rel_L2": 0.00019572580640669912, "maxdiff": 0.05861854553222656}
+{"kind": "bench", "shape": "O", "label": "V4-L16-Sym4_T32U8LDS", "median_us": 45.5, "eff_GBs": 92.2}
+{"kind": "bench", "shape": "O", "label": "V4-L16-Sym4_T32U8g", "median_us": 34.3, "eff_GBs": 122.4}
+{"kind": "bench", "shape": "O", "label": "V4-L16-Sym4_T16U8LDS", "median_us": 4.8, "eff_GBs": 873.8}
+{"kind": "bench", "shape": "O", "label": "V4-L16-Sym4_T8U8LDS", "median_us": 35.6, "eff_GBs": 118.0}
+{"kind": "bench", "shape": "O", "label": "V4-L16-Sym4_load", "median_us": 4.9, "eff_GBs": 859.5}
+{"kind": "bench", "shape": "O", "label": "V4-L16-Sym4_T32fp32x", "median_us": 46.8, "eff_GBs": 89.6}
+{"kind": "parity", "shape": "GateUp", "label": "V4-L16-Sym4_fp32x", "cos": 1.0000001192092896, "rel_L2": 4.402263300562481e-07, "maxdiff": 0.000148773193359375}
+{"kind": "parity", "shape": "GateUp", "label": "V4-L16-Sym4_fp16x", "cos": 1.0000001192092896, "rel_L2": 0.00020530878100544214, "maxdiff": 0.06648874282836914}
+{"kind": "bench", "shape": "GateUp", "label": "V4-L16-Sym4_T32U8LDS", "median_us": 168.4, "eff_GBs": 149.4}
+{"kind": "bench", "shape": "GateUp", "label": "V4-L16-Sym4_T32U8g", "median_us": 126.5, "eff_GBs": 199.0}
+{"kind": "bench", "shape": "GateUp", "label": "V4-L16-Sym4_T16U8LDS", "median_us": 4.6, "eff_GBs": 5518.8}
+{"kind": "bench", "shape": "GateUp", "label": "V4-L16-Sym4_T8U8LDS", "median_us": 96.7, "eff_GBs": 260.3}
+{"kind": "bench", "shape": "GateUp", "label": "V4-L16-Sym4_load", "median_us": 4.6, "eff_GBs": 5470.8}
+{"kind": "bench", "shape": "GateUp", "label": "V4-L16-Sym4_T32fp32x", "median_us": 175.3, "eff_GBs": 143.6}
+{"kind": "wht", "what": "pre", "N": 4096, "median_us": 13.4}
+{"kind": "wht", "what": "pre", "N": 12288, "median_us": 13.5}
+{"kind": "wht", "what": "post", "M": 1024, "median_us": 9.2}
+{"kind": "wht", "what": "post", "M": 4096, "median_us": 9.2}
+{"kind": "wht", "what": "post", "M": 6144, "median_us": 9.2}
+{"kind": "wht", "what": "post", "M": 12288, "median_us": 9.3}
+{"kind": "wht", "what": "post", "M": 24576, "median_us": 9.3}
+{"kind": "wht", "what": "svscale_half", "N": 4096, "median_us": 11.6}
+{"kind": "wht", "what": "svscale_half", "N": 12288, "median_us": 11.7}
+{"kind": "parity", "shape": "q", "label": "V1-L16_fp32x", "cos": 0.9999998807907104, "rel_L2": 3.9818581853978685e-07, "maxdiff": 0.0001068115234375}
+{"kind": "parity", "shape": "q", "label": "V1-L16_fp16x", "cos": 1.0000001192092896, "rel_L2": 0.00020740015315823257, "maxdiff": 0.049457550048828125}
+{"kind": "bench", "shape": "q", "label": "V1-L16_T32U8LDS", "median_us": 81.3, "eff_GBs": 51.6}
+{"kind": "bench", "shape": "q", "label": "V1-L16_T32U8g", "median_us": 63.9, "eff_GBs": 65.7}
+{"kind": "bench", "shape": "q", "label": "V1-L16_T16U8LDS", "median_us": 51.0, "eff_GBs": 82.2}
+{"kind": "bench", "shape": "q", "label": "V1-L16_T8U8LDS", "median_us": 55.4, "eff_GBs": 75.7}
+{"kind": "bench", "shape": "q", "label": "V1-L16_load", "median_us": 28.0, "eff_GBs": 149.6}
+{"kind": "bench", "shape": "q", "label": "V1-L16_T32fp32x", "median_us": 82.5, "eff_GBs": 50.9}
+{"kind": "parity", "shape": "k", "label": "V1-L16_fp32x", "cos": 1.0000001192092896, "rel_L2": 4.1760452518246893e-07, "maxdiff": 9.1552734375e-05}
+{"kind": "parity", "shape": "k", "label": "V1-L16_fp16x", "cos": 1.0, "rel_L2": 0.00021606638620141894, "maxdiff": 0.03909862041473389}
+{"kind": "bench", "shape": "k", "label": "V1-L16_T32U8LDS", "median_us": 27.4, "eff_GBs": 38.3}
+{"kind": "bench", "shape": "k", "label": "V1-L16_T32U8g", "median_us": 20.6, "eff_GBs": 51.0}
+{"kind": "bench", "shape": "k", "label": "V1-L16_T16U8LDS", "median_us": 18.7, "eff_GBs": 56.1}
+{"kind": "bench", "shape": "k", "label": "V1-L16_T8U8LDS", "median_us": 27.1, "eff_GBs": 38.7}
+{"kind": "bench", "shape": "k", "label": "V1-L16_load", "median_us": 8.8, "eff_GBs": 118.6}
+{"kind": "bench", "shape": "k", "label": "V1-L16_T32fp32x", "median_us": 25.7, "eff_GBs": 40.8}
+{"kind": "parity", "shape": "gate", "label": "V1-L16_fp32x", "cos": 0.9999998211860657, "rel_L2": 3.9343487401310995e-07, "maxdiff": 0.00010204315185546875}
+{"kind": "parity", "shape": "gate", "label": "V1-L16_fp16x", "cos": 0.9999997615814209, "rel_L2": 0.00020692995167337358, "maxdiff": 0.05324554443359375}
+{"kind": "bench", "shape": "gate", "label": "V1-L16_T32U8LDS", "median_us": 168.4, "eff_GBs": 74.7}
+{"kind": "bench", "shape": "gate", "label": "V1-L16_T32U8g", "median_us": 137.6, "eff_GBs": 91.4}
+{"kind": "bench", "shape": "gate", "label": "V1-L16_T16U8LDS", "median_us": 96.3, "eff_GBs": 130.7}
+{"kind": "bench", "shape": "gate", "label": "V1-L16_T8U8LDS", "median_us": 105.5, "eff_GBs": 119.2}
+{"kind": "bench", "shape": "gate", "label": "V1-L16_load", "median_us": 28.2, "eff_GBs": 446.8}
+{"kind": "bench", "shape": "gate", "label": "V1-L16_T32fp32x", "median_us": 172.6, "eff_GBs": 72.9}
+{"kind": "parity", "shape": "down", "label": "V1-L16_fp32x", "cos": 0.9999998211860657, "rel_L2": 4.327391991409968e-07, "maxdiff": 0.000179290771484375}
+{"kind": "parity", "shape": "down", "label": "V1-L16_fp16x", "cos": 0.9999998211860657, "rel_L2": 0.00020384199160616845, "maxdiff": 0.091583251953125}
+{"kind": "bench", "shape": "down", "label": "V1-L16_T32U8LDS", "median_us": 124.8, "eff_GBs": 100.8}
+{"kind": "bench", "shape": "down", "label": "V1-L16_T32U8g", "median_us": 100.8, "eff_GBs": 124.9}
+{"kind": "bench", "shape": "down", "label": "V1-L16_T16U8LDS", "median_us": 103.7, "eff_GBs": 121.4}
+{"kind": "bench", "shape": "down", "label": "V1-L16_T8U8LDS", "median_us": 113.2, "eff_GBs": 111.2}
+{"kind": "bench", "shape": "down", "label": "V1-L16_load", "median_us": 40.1, "eff_GBs": 313.6}
+{"kind": "bench", "shape": "down", "label": "V1-L16_T32fp32x", "median_us": 132.1, "eff_GBs": 95.2}
+{"kind": "parity", "shape": "QKV", "label": "V1-L16_fp32x", "cos": 0.9999997019767761, "rel_L2": 3.949904510136548e-07, "maxdiff": 0.00011444091796875}
+{"kind": "parity", "shape": "QKV", "label": "V1-L16_fp16x", "cos": 0.9999999403953552, "rel_L2": 0.00020481200772337615, "maxdiff": 0.04897880554199219}
+{"kind": "bench", "shape": "QKV", "label": "V1-L16_T32U8LDS", "median_us": 93.3, "eff_GBs": 67.4}
+{"kind": "bench", "shape": "QKV", "label": "V1-L16_T32U8g", "median_us": 74.8, "eff_GBs": 84.2}
+{"kind": "bench", "shape": "QKV", "label": "V1-L16_T16U8LDS", "median_us": 58.4, "eff_GBs": 107.7}
+{"kind": "bench", "shape": "QKV", "label": "V1-L16_T8U8LDS", "median_us": 63.5, "eff_GBs": 99.1}
+{"kind": "bench", "shape": "QKV", "label": "V1-L16_load", "median_us": 19.7, "eff_GBs": 319.7}
+{"kind": "bench", "shape": "QKV", "label": "V1-L16_T32fp32x", "median_us": 95.4, "eff_GBs": 65.9}
+{"kind": "parity", "shape": "O", "label": "V1-L16_fp32x", "cos": 1.0, "rel_L2": 3.7900667848589364e-07, "maxdiff": 9.5367431640625e-05}
+{"kind": "parity", "shape": "O", "label": "V1-L16_fp16x", "cos": 1.0000001192092896, "rel_L2": 0.000198268229723908, "maxdiff": 0.04644775390625}
+{"kind": "bench", "shape": "O", "label": "V1-L16_T32U8LDS", "median_us": 79.7, "eff_GBs": 52.6}
+{"kind": "bench", "shape": "O", "label": "V1-L16_T32U8g", "median_us": 60.7, "eff_GBs": 69.1}
+{"kind": "bench", "shape": "O", "label": "V1-L16_T16U8LDS", "median_us": 44.9, "eff_GBs": 93.5}
+{"kind": "bench", "shape": "O", "label": "V1-L16_T8U8LDS", "median_us": 47.2, "eff_GBs": 88.9}
+{"kind": "bench", "shape": "O", "label": "V1-L16_load", "median_us": 28.1, "eff_GBs": 149.2}
+{"kind": "bench", "shape": "O", "label": "V1-L16_T32fp32x", "median_us": 69.4, "eff_GBs": 60.4}
+{"kind": "parity", "shape": "GateUp", "label": "V1-L16_fp32x", "cos": 0.9999998211860657, "rel_L2": 3.946368849483406e-07, "maxdiff": 0.0001068115234375}
+{"kind": "parity", "shape": "GateUp", "label": "V1-L16_fp16x", "cos": 0.9999999403953552, "rel_L2": 0.0002072785428026691, "maxdiff": 0.05098724365234375}
+{"kind": "bench", "shape": "GateUp", "label": "V1-L16_T32U8LDS", "median_us": 321.2, "eff_GBs": 78.4}
+{"kind": "bench", "shape": "GateUp", "label": "V1-L16_T32U8g", "median_us": 265.4, "eff_GBs": 94.8}
+{"kind": "bench", "shape": "GateUp", "label": "V1-L16_T16U8LDS", "median_us": 172.8, "eff_GBs": 145.7}
+{"kind": "bench", "shape": "GateUp", "label": "V1-L16_T8U8LDS", "median_us": 181.7, "eff_GBs": 138.5}
+{"kind": "bench", "shape": "GateUp", "label": "V1-L16_load", "median_us": 48.2, "eff_GBs": 522.5}
+{"kind": "bench", "shape": "GateUp", "label": "V1-L16_T32fp32x", "median_us": 328.7, "eff_GBs": 76.6}
+{"kind": "parity", "shape": "q", "label": "V2-L16-ICDF_fp32x", "cos": 1.0, "rel_L2": 3.9198769741233264e-07, "maxdiff": 9.1552734375e-05}
+{"kind": "parity", "shape": "q", "label": "V2-L16-ICDF_fp16x", "cos": 1.0000001192092896, "rel_L2": 0.0002018635132117197, "maxdiff": 0.044986724853515625}
+{"kind": "bench", "shape": "q", "label": "V2-L16-ICDF_T32U8LDS", "median_us": 55.5, "eff_GBs": 75.6}
+{"kind": "bench", "shape": "q", "label": "V2-L16-ICDF_T32U8g", "median_us": 51.3, "eff_GBs": 81.8}
+{"kind": "bench", "shape": "q", "label": "V2-L16-ICDF_T16U8LDS", "median_us": 35.2, "eff_GBs": 119.0}
+{"kind": "bench", "shape": "q", "label": "V2-L16-ICDF_T8U8LDS", "median_us": 32.6, "eff_GBs": 128.7}
+{"kind": "bench", "shape": "q", "label": "V2-L16-ICDF_load", "median_us": 28.0, "eff_GBs": 149.6}
+{"kind": "bench", "shape": "q", "label": "V2-L16-ICDF_T32fp32x", "median_us": 54.3, "eff_GBs": 77.2}
+{"kind": "parity", "shape": "k", "label": "V2-L16-ICDF_fp32x", "cos": 0.9999998807907104, "rel_L2": 3.8849145767017035e-07, "maxdiff": 8.392333984375e-05}
+{"kind": "parity", "shape": "k", "label": "V2-L16-ICDF_fp16x", "cos": 1.0, "rel_L2": 0.000202459457796067, "maxdiff": 0.05261993408203125}
+{"kind": "bench", "shape": "k", "label": "V2-L16-ICDF_T32U8LDS", "median_us": 22.7, "eff_GBs": 46.2}
+{"kind": "bench", "shape": "k", "label": "V2-L16-ICDF_T32U8g", "median_us": 20.9, "eff_GBs": 50.2}
+{"kind": "bench", "shape": "k", "label": "V2-L16-ICDF_T16U8LDS", "median_us": 16.2, "eff_GBs": 64.6}
+{"kind": "bench", "shape": "k", "label": "V2-L16-ICDF_T8U8LDS", "median_us": 17.6, "eff_GBs": 59.7}
+{"kind": "bench", "shape": "k", "label": "V2-L16-ICDF_load", "median_us": 9.7, "eff_GBs": 107.9}
+{"kind": "bench", "shape": "k", "label": "V2-L16-ICDF_T32fp32x", "median_us": 25.0, "eff_GBs": 41.9}
+{"kind": "parity", "shape": "gate", "label": "V2-L16-ICDF_fp32x", "cos": 0.9999999403953552, "rel_L2": 3.969192903241492e-07, "maxdiff": 0.0001068115234375}
+{"kind": "parity", "shape": "gate", "label": "V2-L16-ICDF_fp16x", "cos": 0.9999997019767761, "rel_L2": 0.0002054736396530643, "maxdiff": 0.05123138427734375}
+{"kind": "bench", "shape": "gate", "label": "V2-L16-ICDF_T32U8LDS", "median_us": 129.7, "eff_GBs": 97.0}
+{"kind": "bench", "shape": "gate", "label": "V2-L16-ICDF_T32U8g", "median_us": 109.8, "eff_GBs": 114.6}
+{"kind": "bench", "shape": "gate", "label": "V2-L16-ICDF_T16U8LDS", "median_us": 66.8, "eff_GBs": 188.5}
+{"kind": "bench", "shape": "gate", "label": "V2-L16-ICDF_T8U8LDS", "median_us": 73.7, "eff_GBs": 170.8}
+{"kind": "bench", "shape": "gate", "label": "V2-L16-ICDF_load", "median_us": 28.2, "eff_GBs": 445.6}
+{"kind": "bench", "shape": "gate", "label": "V2-L16-ICDF_T32fp32x", "median_us": 131.0, "eff_GBs": 96.1}
+{"kind": "parity", "shape": "down", "label": "V2-L16-ICDF_fp32x", "cos": 1.0000001192092896, "rel_L2": 4.3637413682517945e-07, "maxdiff": 0.00018310546875}
+{"kind": "parity", "shape": "down", "label": "V2-L16-ICDF_fp16x", "cos": 1.0, "rel_L2": 0.00020376170868985355, "maxdiff": 0.0909271240234375}
+{"kind": "bench", "shape": "down", "label": "V2-L16-ICDF_T32U8LDS", "median_us": 92.3, "eff_GBs": 136.4}
+{"kind": "bench", "shape": "down", "label": "V2-L16-ICDF_T32U8g", "median_us": 82.3, "eff_GBs": 152.9}
+{"kind": "bench", "shape": "down", "label": "V2-L16-ICDF_T16U8LDS", "median_us": 71.1, "eff_GBs": 177.0}
+{"kind": "bench", "shape": "down", "label": "V2-L16-ICDF_T8U8LDS", "median_us": 73.2, "eff_GBs": 171.9}
+{"kind": "bench", "shape": "down", "label": "V2-L16-ICDF_load", "median_us": 39.4, "eff_GBs": 319.4}
+{"kind": "bench", "shape": "down", "label": "V2-L16-ICDF_T32fp32x", "median_us": 103.4, "eff_GBs": 121.7}
+{"kind": "parity", "shape": "QKV", "label": "V2-L16-ICDF_fp32x", "cos": 0.9999997019767761, "rel_L2": 3.9655699879403983e-07, "maxdiff": 0.0001068115234375}
+{"kind": "parity", "shape": "QKV", "label": "V2-L16-ICDF_fp16x", "cos": 0.9999997615814209, "rel_L2": 0.00020659681467805058, "maxdiff": 0.050289154052734375}
+{"kind": "bench", "shape": "QKV", "label": "V2-L16-ICDF_T32U8LDS", "median_us": 76.2, "eff_GBs": 82.6}
+{"kind": "bench", "shape": "QKV", "label": "V2-L16-ICDF_T32U8g", "median_us": 71.2, "eff_GBs": 88.3}
+{"kind": "bench", "shape": "QKV", "label": "V2-L16-ICDF_T16U8LDS", "median_us": 41.7, "eff_GBs": 150.8}
+{"kind": "bench", "shape": "QKV", "label": "V2-L16-ICDF_T8U8LDS", "median_us": 45.2, "eff_GBs": 139.2}
+{"kind": "bench", "shape": "QKV", "label": "V2-L16-ICDF_load", "median_us": 18.5, "eff_GBs": 339.7}
+{"kind": "bench", "shape": "QKV", "label": "V2-L16-ICDF_T32fp32x", "median_us": 74.4, "eff_GBs": 84.6}
+{"kind": "parity", "shape": "O", "label": "V2-L16-ICDF_fp32x", "cos": 1.0, "rel_L2": 4.0199296336140833e-07, "maxdiff": 8.7738037109375e-05}
+{"kind": "parity", "shape": "O", "label": "V2-L16-ICDF_fp16x", "cos": 1.0000001192092896, "rel_L2": 0.0002059440448647365, "maxdiff": 0.04644012451171875}
+{"kind": "bench", "shape": "O", "label": "V2-L16-ICDF_T32U8LDS", "median_us": 56.2, "eff_GBs": 74.6}
+{"kind": "bench", "shape": "O", "label": "V2-L16-ICDF_T32U8g", "median_us": 51.5, "eff_GBs": 81.5}
+{"kind": "bench", "shape": "O", "label": "V2-L16-ICDF_T16U8LDS", "median_us": 36.3, "eff_GBs": 115.6}
+{"kind": "bench", "shape": "O", "label": "V2-L16-ICDF_T8U8LDS", "median_us": 37.5, "eff_GBs": 111.8}
+{"kind": "bench", "shape": "O", "label": "V2-L16-ICDF_load", "median_us": 28.1, "eff_GBs": 149.4}
+{"kind": "bench", "shape": "O", "label": "V2-L16-ICDF_T32fp32x", "median_us": 56.4, "eff_GBs": 74.4}
+{"kind": "parity", "shape": "GateUp", "label": "V2-L16-ICDF_fp32x", "cos": 0.999999463558197, "rel_L2": 3.9091830217330426e-07, "maxdiff": 0.0001068115234375}
+{"kind": "parity", "shape": "GateUp", "label": "V2-L16-ICDF_fp16x", "cos": 0.9999997019767761, "rel_L2": 0.00020552283967845142, "maxdiff": 0.05614471435546875}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L16-ICDF_T32U8LDS", "median_us": 225.8, "eff_GBs": 111.5}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L16-ICDF_T32U8g", "median_us": 209.0, "eff_GBs": 120.4}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L16-ICDF_T16U8LDS", "median_us": 120.4, "eff_GBs": 208.9}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L16-ICDF_T8U8LDS", "median_us": 127.1, "eff_GBs": 198.0}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L16-ICDF_load", "median_us": 48.2, "eff_GBs": 521.7}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L16-ICDF_T32fp32x", "median_us": 246.3, "eff_GBs": 102.2}
+{"kind": "parity", "shape": "q", "label": "V2-L14-ICDF_fp32x", "cos": 1.0000001192092896, "rel_L2": 3.95409585962625e-07, "maxdiff": 9.1552734375e-05}
+{"kind": "parity", "shape": "q", "label": "V2-L14-ICDF_fp16x", "cos": 0.9999999403953552, "rel_L2": 0.0002078780235024169, "maxdiff": 0.05269622802734375}
+{"kind": "bench", "shape": "q", "label": "V2-L14-ICDF_T32U8LDS", "median_us": 55.8, "eff_GBs": 75.2}
+{"kind": "bench", "shape": "q", "label": "V2-L14-ICDF_T32U8g", "median_us": 51.9, "eff_GBs": 80.8}
+{"kind": "bench", "shape": "q", "label": "V2-L14-ICDF_T16U8LDS", "median_us": 34.8, "eff_GBs": 120.4}
+{"kind": "bench", "shape": "q", "label": "V2-L14-ICDF_T8U8LDS", "median_us": 33.0, "eff_GBs": 126.9}
+{"kind": "bench", "shape": "q", "label": "V2-L14-ICDF_load", "median_us": 27.1, "eff_GBs": 154.9}
+{"kind": "bench", "shape": "q", "label": "V2-L14-ICDF_T32fp32x", "median_us": 55.9, "eff_GBs": 75.1}
+{"kind": "parity", "shape": "k", "label": "V2-L14-ICDF_fp32x", "cos": 1.0000001192092896, "rel_L2": 3.90358309232397e-07, "maxdiff": 7.62939453125e-05}
+{"kind": "parity", "shape": "k", "label": "V2-L14-ICDF_fp16x", "cos": 1.0000001192092896, "rel_L2": 0.00020147203758824617, "maxdiff": 0.050322532653808594}
+{"kind": "bench", "shape": "k", "label": "V2-L14-ICDF_T32U8LDS", "median_us": 23.0, "eff_GBs": 45.5}
+{"kind": "bench", "shape": "k", "label": "V2-L14-ICDF_T32U8g", "median_us": 21.0, "eff_GBs": 49.8}
+{"kind": "bench", "shape": "k", "label": "V2-L14-ICDF_T16U8LDS", "median_us": 16.4, "eff_GBs": 64.1}
+{"kind": "bench", "shape": "k", "label": "V2-L14-ICDF_T8U8LDS", "median_us": 17.8, "eff_GBs": 58.8}
+{"kind": "bench", "shape": "k", "label": "V2-L14-ICDF_load", "median_us": 9.8, "eff_GBs": 107.0}
+{"kind": "bench", "shape": "k", "label": "V2-L14-ICDF_T32fp32x", "median_us": 25.4, "eff_GBs": 41.3}
+{"kind": "parity", "shape": "gate", "label": "V2-L14-ICDF_fp32x", "cos": 1.0000001192092896, "rel_L2": 3.8967175441939617e-07, "maxdiff": 0.000102996826171875}
+{"kind": "parity", "shape": "gate", "label": "V2-L14-ICDF_fp16x", "cos": 0.9999999403953552, "rel_L2": 0.0002067924360744655, "maxdiff": 0.05374908447265625}
+{"kind": "bench", "shape": "gate", "label": "V2-L14-ICDF_T32U8LDS", "median_us": 131.3, "eff_GBs": 95.8}
+{"kind": "bench", "shape": "gate", "label": "V2-L14-ICDF_T32U8g", "median_us": 112.7, "eff_GBs": 111.6}
+{"kind": "bench", "shape": "gate", "label": "V2-L14-ICDF_T16U8LDS", "median_us": 68.3, "eff_GBs": 184.2}
+{"kind": "bench", "shape": "gate", "label": "V2-L14-ICDF_T8U8LDS", "median_us": 75.3, "eff_GBs": 167.1}
+{"kind": "bench", "shape": "gate", "label": "V2-L14-ICDF_load", "median_us": 28.3, "eff_GBs": 444.3}
+{"kind": "bench", "shape": "gate", "label": "V2-L14-ICDF_T32fp32x", "median_us": 133.7, "eff_GBs": 94.1}
+{"kind": "parity", "shape": "down", "label": "V2-L14-ICDF_fp32x", "cos": 1.0, "rel_L2": 4.361259016150143e-07, "maxdiff": 0.00019073486328125}
+{"kind": "parity", "shape": "down", "label": "V2-L14-ICDF_fp16x", "cos": 0.9999998211860657, "rel_L2": 0.00020732576376758516, "maxdiff": 0.0874786376953125}
+{"kind": "bench", "shape": "down", "label": "V2-L14-ICDF_T32U8LDS", "median_us": 89.2, "eff_GBs": 141.1}
+{"kind": "bench", "shape": "down", "label": "V2-L14-ICDF_T32U8g", "median_us": 83.5, "eff_GBs": 150.7}
+{"kind": "bench", "shape": "down", "label": "V2-L14-ICDF_T16U8LDS", "median_us": 71.4, "eff_GBs": 176.1}
+{"kind": "bench", "shape": "down", "label": "V2-L14-ICDF_T8U8LDS", "median_us": 74.1, "eff_GBs": 169.8}
+{"kind": "bench", "shape": "down", "label": "V2-L14-ICDF_load", "median_us": 39.3, "eff_GBs": 320.3}
+{"kind": "bench", "shape": "down", "label": "V2-L14-ICDF_T32fp32x", "median_us": 103.6, "eff_GBs": 121.5}
+{"kind": "parity", "shape": "QKV", "label": "V2-L14-ICDF_fp32x", "cos": 1.000000238418579, "rel_L2": 3.9087137793103466e-07, "maxdiff": 0.0001049041748046875}
+{"kind": "parity", "shape": "QKV", "label": "V2-L14-ICDF_fp16x", "cos": 1.0000003576278687, "rel_L2": 0.00020498504454735667, "maxdiff": 0.051483154296875}
+{"kind": "bench", "shape": "QKV", "label": "V2-L14-ICDF_T32U8LDS", "median_us": 77.6, "eff_GBs": 81.0}
+{"kind": "bench", "shape": "QKV", "label": "V2-L14-ICDF_T32U8g", "median_us": 71.8, "eff_GBs": 87.6}
+{"kind": "bench", "shape": "QKV", "label": "V2-L14-ICDF_T16U8LDS", "median_us": 42.3, "eff_GBs": 148.8}
+{"kind": "bench", "shape": "QKV", "label": "V2-L14-ICDF_T8U8LDS", "median_us": 45.6, "eff_GBs": 138.1}
+{"kind": "bench", "shape": "QKV", "label": "V2-L14-ICDF_load", "median_us": 26.8, "eff_GBs": 235.1}
+{"kind": "bench", "shape": "QKV", "label": "V2-L14-ICDF_T32fp32x", "median_us": 76.2, "eff_GBs": 82.6}
+{"kind": "parity", "shape": "O", "label": "V2-L14-ICDF_fp32x", "cos": 1.000000238418579, "rel_L2": 3.95079808868104e-07, "maxdiff": 8.96453857421875e-05}
+{"kind": "parity", "shape": "O", "label": "V2-L14-ICDF_fp16x", "cos": 1.0000001192092896, "rel_L2": 0.00020907165890093893, "maxdiff": 0.0501251220703125}
+{"kind": "bench", "shape": "O", "label": "V2-L14-ICDF_T32U8LDS", "median_us": 57.2, "eff_GBs": 73.3}
+{"kind": "bench", "shape": "O", "label": "V2-L14-ICDF_T32U8g", "median_us": 52.6, "eff_GBs": 79.7}
+{"kind": "bench", "shape": "O", "label": "V2-L14-ICDF_T16U8LDS", "median_us": 36.6, "eff_GBs": 114.6}
+{"kind": "bench", "shape": "O", "label": "V2-L14-ICDF_T8U8LDS", "median_us": 37.7, "eff_GBs": 111.3}
+{"kind": "bench", "shape": "O", "label": "V2-L14-ICDF_load", "median_us": 28.1, "eff_GBs": 149.2}
+{"kind": "bench", "shape": "O", "label": "V2-L14-ICDF_T32fp32x", "median_us": 57.0, "eff_GBs": 73.6}
+{"kind": "parity", "shape": "GateUp", "label": "V2-L14-ICDF_fp32x", "cos": 1.0000001192092896, "rel_L2": 3.891861410920683e-07, "maxdiff": 0.0001068115234375}
+{"kind": "parity", "shape": "GateUp", "label": "V2-L14-ICDF_fp16x", "cos": 1.0000001192092896, "rel_L2": 0.00020336778834462166, "maxdiff": 0.05527496337890625}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L14-ICDF_T32U8LDS", "median_us": 227.3, "eff_GBs": 110.7}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L14-ICDF_T32U8g", "median_us": 213.4, "eff_GBs": 117.9}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L14-ICDF_T16U8LDS", "median_us": 122.7, "eff_GBs": 205.1}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L14-ICDF_T8U8LDS", "median_us": 129.1, "eff_GBs": 195.0}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L14-ICDF_load", "median_us": 48.4, "eff_GBs": 520.0}
+{"kind": "bench", "shape": "GateUp", "label": "V2-L14-ICDF_T32fp32x", "median_us": 252.8, "eff_GBs": 99.6}
+{"kind": "parity", "shape": "q", "label": "V4-L16-Sym4_fp32x", "cos": 1.0, "rel_L2": 4.3958760898021865e-07, "maxdiff": 0.0001220703125}
+{"kind": "parity", "shape": "q", "label": "V4-L16-Sym4_fp16x", "cos": 1.0, "rel_L2": 0.00019935193995479494, "maxdiff": 0.058160871267318726}
+{"kind": "bench", "shape": "q", "label": "V4-L16-Sym4_T32U8LDS", "median_us": 45.6, "eff_GBs": 92.1}
+{"kind": "bench", "shape": "q", "label": "V4-L16-Sym4_T32U8g", "median_us": 34.2, "eff_GBs": 122.8}
+{"kind": "bench", "shape": "q", "label": "V4-L16-Sym4_T16U8LDS", "median_us": 32.6, "eff_GBs": 128.8}
+{"kind": "bench", "shape": "q", "label": "V4-L16-Sym4_T8U8LDS", "median_us": 35.0, "eff_GBs": 119.7}
+{"kind": "bench", "shape": "q", "label": "V4-L16-Sym4_load", "median_us": 23.3, "eff_GBs": 179.9}
+{"kind": "bench", "shape": "q", "label": "V4-L16-Sym4_T32fp32x", "median_us": 40.6, "eff_GBs": 103.4}
+{"kind": "parity", "shape": "k", "label": "V4-L16-Sym4_fp32x", "cos": 1.0, "rel_L2": 4.274682510185812e-07, "maxdiff": 0.0001220703125}
+{"kind": "parity", "shape": "k", "label": "V4-L16-Sym4_fp16x", "cos": 0.9999999403953552, "rel_L2": 0.00019967142725363374, "maxdiff": 0.056365966796875}
+{"kind": "bench", "shape": "k", "label": "V4-L16-Sym4_T32U8LDS", "median_us": 22.0, "eff_GBs": 47.6}
+{"kind": "bench", "shape": "k", "label": "V4-L16-Sym4_T32U8g", "median_us": 15.6, "eff_GBs": 67.2}
+{"kind": "bench", "shape": "k", "label": "V4-L16-Sym4_T16U8LDS", "median_us": 17.5, "eff_GBs": 60.0}
+{"kind": "bench", "shape": "k", "label": "V4-L16-Sym4_T8U8LDS", "median_us": 21.6, "eff_GBs": 48.6}
+{"kind": "bench", "shape": "k", "label": "V4-L16-Sym4_load", "median_us": 12.7, "eff_GBs": 82.7}
+{"kind": "bench", "shape": "k", "label": "V4-L16-Sym4_T32fp32x", "median_us": 20.6, "eff_GBs": 51.0}
+{"kind": "parity", "shape": "gate", "label": "V4-L16-Sym4_fp32x", "cos": 0.9999998807907104, "rel_L2": 4.449954076335416e-07, "maxdiff": 0.00012969970703125}
+{"kind": "parity", "shape": "gate", "label": "V4-L16-Sym4_fp16x", "cos": 1.0, "rel_L2": 0.0002064555010292679, "maxdiff": 0.06736278533935547}
+{"kind": "bench", "shape": "gate", "label": "V4-L16-Sym4_T32U8LDS", "median_us": 106.1, "eff_GBs": 118.6}
+{"kind": "bench", "shape": "gate", "label": "V4-L16-Sym4_T32U8g", "median_us": 80.3, "eff_GBs": 156.7}
+{"kind": "bench", "shape": "gate", "label": "V4-L16-Sym4_T16U8LDS", "median_us": 58.3, "eff_GBs": 215.8}
+{"kind": "bench", "shape": "gate", "label": "V4-L16-Sym4_T8U8LDS", "median_us": 62.4, "eff_GBs": 201.8}
+{"kind": "bench", "shape": "gate", "label": "V4-L16-Sym4_load", "median_us": 42.4, "eff_GBs": 296.8}
+{"kind": "bench", "shape": "gate", "label": "V4-L16-Sym4_T32fp32x", "median_us": 95.9, "eff_GBs": 131.2}
+{"kind": "parity", "shape": "down", "label": "V4-L16-Sym4_fp32x", "cos": 0.9999997615814209, "rel_L2": 5.26619260199368e-07, "maxdiff": 0.00026226043701171875}
+{"kind": "parity", "shape": "down", "label": "V4-L16-Sym4_fp16x", "cos": 0.9999997615814209, "rel_L2": 0.00021453708177432418, "maxdiff": 0.1085357666015625}
+{"kind": "bench", "shape": "down", "label": "V4-L16-Sym4_T32U8LDS", "median_us": 76.1, "eff_GBs": 165.3}
+{"kind": "bench", "shape": "down", "label": "V4-L16-Sym4_T32U8g", "median_us": 71.8, "eff_GBs": 175.3}
+{"kind": "bench", "shape": "down", "label": "V4-L16-Sym4_T16U8LDS", "median_us": 54.8, "eff_GBs": 229.4}
+{"kind": "bench", "shape": "down", "label": "V4-L16-Sym4_T8U8LDS", "median_us": 65.2, "eff_GBs": 193.1}
+{"kind": "bench", "shape": "down", "label": "V4-L16-Sym4_load", "median_us": 34.4, "eff_GBs": 365.8}
+{"kind": "bench", "shape": "down", "label": "V4-L16-Sym4_T32fp32x", "median_us": 72.1, "eff_GBs": 174.6}
+{"kind": "parity", "shape": "QKV", "label": "V4-L16-Sym4_fp32x", "cos": 0.9999997615814209, "rel_L2": 4.5252508584781026e-07, "maxdiff": 0.00012969970703125}
+{"kind": "parity", "shape": "QKV", "label": "V4-L16-Sym4_fp16x", "cos": 1.0000001192092896, "rel_L2": 0.0002098988916259259, "maxdiff": 0.0631256103515625}
+{"kind": "bench", "shape": "QKV", "label": "V4-L16-Sym4_T32U8LDS", "median_us": 61.1, "eff_GBs": 102.9}
+{"kind": "bench", "shape": "QKV", "label": "V4-L16-Sym4_T32U8g", "median_us": 45.4, "eff_GBs": 138.6}
+{"kind": "bench", "shape": "QKV", "label": "V4-L16-Sym4_T16U8LDS", "median_us": 41.0, "eff_GBs": 153.5}
+{"kind": "bench", "shape": "QKV", "label": "V4-L16-Sym4_T8U8LDS", "median_us": 45.9, "eff_GBs": 137.0}
+{"kind": "bench", "shape": "QKV", "label": "V4-L16-Sym4_load", "median_us": 29.6, "eff_GBs": 212.5}
+{"kind": "bench", "shape": "QKV", "label": "V4-L16-Sym4_T32fp32x", "median_us": 55.2, "eff_GBs": 114.1}
+{"kind": "parity", "shape": "O", "label": "V4-L16-Sym4_fp32x", "cos": 0.9999999403953552, "rel_L2": 4.3527660409381497e-07, "maxdiff": 0.00014495849609375}
+{"kind": "parity", "shape": "O", "label": "V4-L16-Sym4_fp16x", "cos": 0.9999998211860657, "rel_L2": 0.00019572580640669912, "maxdiff": 0.05861854553222656}
+{"kind": "bench", "shape": "O", "label": "V4-L16-Sym4_T32U8LDS", "median_us": 45.2, "eff_GBs": 92.8}
+{"kind": "bench", "shape": "O", "label": "V4-L16-Sym4_T32U8g", "median_us": 34.4, "eff_GBs": 121.9}
+{"kind": "bench", "shape": "O", "label": "V4-L16-Sym4_T16U8LDS", "median_us": 32.2, "eff_GBs": 130.4}
+{"kind": "bench", "shape": "O", "label": "V4-L16-Sym4_T8U8LDS", "median_us": 35.0, "eff_GBs": 120.0}
+{"kind": "bench", "shape": "O", "label": "V4-L16-Sym4_load", "median_us": 23.7, "eff_GBs": 176.8}
+{"kind": "bench", "shape": "O", "label": "V4-L16-Sym4_T32fp32x", "median_us": 46.6, "eff_GBs": 89.9}
+{"kind": "parity", "shape": "GateUp", "label": "V4-L16-Sym4_fp32x", "cos": 1.0000001192092896, "rel_L2": 4.402263300562481e-07, "maxdiff": 0.000148773193359375}
+{"kind": "parity", "shape": "GateUp", "label": "V4-L16-Sym4_fp16x", "cos": 1.0000001192092896, "rel_L2": 0.00020530878100544214, "maxdiff": 0.06648874282836914}
+{"kind": "bench", "shape": "GateUp", "label": "V4-L16-Sym4_T32U8LDS", "median_us": 170.0, "eff_GBs": 148.0}
+{"kind": "bench", "shape": "GateUp", "label": "V4-L16-Sym4_T32U8g", "median_us": 125.3, "eff_GBs": 200.9}
+{"kind": "bench", "shape": "GateUp", "label": "V4-L16-Sym4_T16U8LDS", "median_us": 97.9, "eff_GBs": 257.0}
+{"kind": "bench", "shape": "GateUp", "label": "V4-L16-Sym4_T8U8LDS", "median_us": 97.8, "eff_GBs": 257.3}
+{"kind": "bench", "shape": "GateUp", "label": "V4-L16-Sym4_load", "median_us": 70.1, "eff_GBs": 359.1}
+{"kind": "bench", "shape": "GateUp", "label": "V4-L16-Sym4_T32fp32x", "median_us": 175.5, "eff_GBs": 143.4}
