@@ -1,145 +1,186 @@
 # Wavefront Entangled Lattice Quantisation (WELQ) for LLMs
 
 Research code for **strictly-packed ~2.006 bpw weight quantization**, prototyped on
-Qwen3-8B on a single AMD RX 9070 XT (gfx1201, 16 GB VRAM), pure PyTorch (no custom
-CUDA/ROCm kernels). Across 93 experiments the aim has been to prototype and validate
-quantizer designs — beating stock EXL3/QTIP at 2.0 bpw on paired WikiText-2 PPL/KLD
-was the first milestone, not the final objective. WikiText-2 calibration is not
-great general-domain data, but it is a fine, cheap prototyping target; the later
-experiments (exp90–93) explicitly test whether the methods generalize off WikiText-2
-to C4 and LAMBADA, rather than overfitting to a single benchmark or a single model.
+Qwen3-8B on a single AMD RX 9070 XT (gfx1201, 16 GB VRAM). Across 111 experiments:
+**Phase 1 (exp1–96)** built the pure-PyTorch quantization harness and Sphere8/Col256
+checkpoints (`v88`, `v89`, `v92`, locked `v95`); **Phase 2 (exp94–110)** moved to
+native gfx1201 HIP kernels, codebook bake-offs, and the `Par-v5` warp-coalesced decode
+kernel; **Phase 3 (exp111)** built the first full 252-matrix **WELQ-Trellis-Col256
+`V2-L14-ICDF`** checkpoint and a live packed `B=1` HIP-Graph Qwen3-8B decode engine.
+Beating stock EXL3/QTIP at 2.0 bpw on paired WikiText-2 PPL/KLD was the first
+milestone, not the final objective: later experiments explicitly test C4 and LAMBADA
+generalization, downstream zero-shot accuracy, and wall-clock throughput rather than
+overfitting to one benchmark or one model.
 
 ## Headline results (paired 20×1024 windows, 20,460 scored tokens vs BF16 teacher)
 
-| checkpoint | WT2 test | C4 validation | LAMBADA (OOD3) |
+| checkpoint | WT2 test (PPL / KLD) | C4 validation (PPL / KLD) | LAMBADA OOD3 (PPL / KLD) |
 |---|---:|---:|---:|
 | BF16 teacher | 10.213 / 0.0000 | 15.400 / 0.0000 | 27.457 / 0.0000 |
-| Stock EXL3 2.00 bpw | 12.096 / 0.3116 | 18.034 / 0.2254 | 31.361 / 0.2382 |
+| Stock EXL3 2.00 bpw | 12.100 / 0.3117 | 18.034 / 0.2254 | 31.361 / 0.2382 |
 | welq_sphere_v88 (first packed win) | 11.727 / 0.2911 | — | — |
 | **welq_sphere_v89 (WT2 champion)** | **11.448 / 0.2662** | 18.099 / 0.2518 | 31.593 / 0.2823 |
 | **welq_sphere_v92 (balanced)** | 12.140 / 0.3121 | **17.362 / 0.2072** | **30.803** / 0.2485 |
+| **welq_sphere_v95 (locked Phase 1)** | 11.803 / 0.2987 | 17.248 / 0.2044 | 30.865 / 0.2448 |
+| **welq_col256_v111 (Phase 3 full 252)** | 11.857 / 0.3086 | 17.406 / 0.2212 | 31.312 / 0.2708 |
 
-v89 (WikiText-calibrated, uniform Sphere8) is the WT2 optimum; v92 (TriMix
-calibration: C4-train + FineWeb-Edu + WikiText-2-train) trades WT2 peak for the
-best C4 numbers and near-best Lambada. All checkpoints are genuinely packed
-(payload-counted **2.00630 bpw**, `bit_error == 0.0` strict pack→unpack) —
-dense BF16 imprint results from exp72/73 do **not** count and are documented as such.
+- `welq_col256_v111.pt` (V2-L14-ICDF Col256, 252/252 matrices): payload exact
+  **2.000000 bpw** (1,736,441,856 B); linear payload + fp16 `(su_eff, sv)` + 256 B shared
+  ICDF LUT = 1,741,897,984 B = **2.006284 bpw** (within nominal 2.00630 budget); file
+  1,742,163,069 B. Strict reload-from-disk verification: 252/252 shape_ok, `bit_error == 0.0`,
+  exact words re-pack equality, max |RMS_decoded − RMS_jsonl| 4.99e-05, **0/252 >33.5% RMS**
+  (mean/max RMS 29.36% / 32.97% vs v95 31.16 / 33.42 and EXL3 29.81 / 33.49); solve_sum
+  1927 s (cached TriMix cal256, zero LAMBADA).
+- v111 vs Stock EXL3: **PPL wins 3/3, KLD wins 2/3 (5/6)**; 3-domain mean PPL 20.192 < 20.498
+  but mean KLD 0.26686 > 0.25842 (LAMBADA KLD 0.2708 vs 0.2382) — quality gate fails the
+  mean-KLD clause. v111 trails v95 on all three PPL/KLD domains.
+- **4-task downstream (N=500)**: v111 beats v95 on **all four** tasks — LAMBADA greedy
+  **63.2%** vs 61.4% (+1.8pp, p=0.306; target-position KLD 0.3755 vs 0.3764; teacher top-1
+  agreement 78% vs 75%), HellaSwag 57.6% vs 56.6%, ARC-Challenge 52.0% vs 48.8%,
+  Winogrande 59.2% vs 58.0%. vs Stock EXL3: LAMBADA −5.0pp (p=0.0046), HellaSwag −0.4pp ns,
+  ARC +1.6pp ns, Winogrande +1.2pp ns.
+- **Live packed `B=1` HIP-Graph engine (Qwen3-8B, RX 9070 XT)**: loads
+  `welq_col256_v111.pt` directly (1.02 s, **6.80 GB peak VRAM** vs BF16 ~16.4 GB); step-0
+  logit parity vs HF fp32 `model_v111` cos 0.999985/0.999991, max|diff| 0.097/0.084; token
+  match 32/32 and 2/32 across two prompts (second prompt diverges at a near-tie formatting
+  token despite passing logit parity). Throughput (heated clocks, 128 full decode steps):
+  **ctx=128 HIP-Graph 10.477 ms/tok = 95.5 tok/s** (eager 10.747 ms = 93.0 tok/s;
+  ≥90 tok/s gate PASS, ≥100 target not reached); **ctx=2048 17.284 ms/tok = 57.9 tok/s**
+  (attention 7.538 ms; ctx=128 attention 0.592 ms). 2.32× locked BF16 24.26 ms/tok.
+- All checkpoints are genuinely packed and reload-verified; dense BF16 imprint results
+  from exp72/73 do **not** count and are documented as such.
 
-## Method (current best pipeline, exp89–92)
+## Method (current Phase 3 pipeline, exp110–111)
 
-- **Codebook:** Sphere8 K32 enumerative E8-lattice packing (2×uint64 per 64 weights,
-  exact leader-table coding, 256-entry shared tables) — chosen after a long bake-off
-  (E8P, Sphere4 K17_sub, SF_VQ, leader-enumerative variants; see exp77–82).
-- **Rotation:** blk4096 Hadamard input rotation + blk128 output rotation, Sinkhorn
-  row/col equilibration, per-row fp16 scales fit before the solver.
-- **Solver:** block-LDLQ feedback-safe InitB + branchless 240-root GH-BCD with
-  fixed RMS checkpointing, post-quant row-scale refit; RMS-capped regimes.
-- **Calibration:** strict fp32 Hessians from 262,144 tokens. Domain matters:
-  WikiText-2-train → WT2 wins; C4-train → C4 wins; TriMix → balanced (exp90–92).
-- **Speed (`fastcore/`, exp94):** vectorized GPU encode/decode + bit-packer
-  (bit-identical to reference loops: pack 0.82s, unpack 1.59s, encode 0.62s per
-  down-proj payload), bf16-WMMA→fp32-accum capture (rel_Frob ≤3e-4), memoized
-  quantize cache (200× on repeats), damp warm-start. Projected full 252-matrix
-  sweep ≈ 1200–1400s on RX 9070 XT.
+- **Codebook (`V2-L14-ICDF`)**: 1,024-state (10-bit overlap) V=2 trellis with `mul+xor`
+  hash emit from a **128-level scalar fp16 ICDF LUT (0.25 KB, 256 B)**; 2 bits/weight
+  payload on `[256 rows × 1 col]` independent Col256 tiles; 16 KB-LUT trellis variants
+  (`V2-L16-2DLUT-KM` 11.457 dB, `V4-L16-KMeans4D` 11.349 dB) were explored in exp110 and
+  kept as alternatives. G_test (4096², seed 123): V2-L14-ICDF 11.466 dB.
+- **Rotation & scaling**: blk4096 Hadamard input rotation + blk128 output rotation,
+  Sinkhorn row/col equilibration, per-row/col fp16 scales (`su_eff`, `sv`), `Dc=1`.
+- **Solver**: block-LDLQ feedback-safe `iter0` with exact `Bld=1` Gauss-Seidel column
+  LDLQ, then 4-pass `P4a` `[0.45, 0.20, 0.08, 0.03]` batched `B16` GH-BCD with
+  per-256-row-tile summed-ΔJ acceptance and full-H pass revert guard, `mult=1.08`,
+  post-BCD fp16 `su_eff` refit, `iter0_rms_cap=32.8%`, `rms_limit=max(33.5%, min(34.8%,
+  iter0_rms+0.5%))`, exact 2.00630-bpw strict pack verification.
+- **Calibration**: cached exp92 **TriMix cal256** fp32 Hessians (128 C4-train + 64
+  FineWeb-Edu + 64 WT2-train tokens; **zero LAMBADA**), Hessian balancing `p=0.65`
+  globally with an early-attention schedule (`p=1.0` on L0–5 q/k/v/o, `p=0.85` on
+  L6–11 q/k/v/o, `p=0.65` elsewhere) confirmed in exp111 Step 0.
+- **Decode kernel (`Par-v5` / `welqengine.cu`)**: wave-coalesced `uint4` Col256 tiles;
+  register-math trellis decode; 0.25 KB ICDF LUT in L1/global; fixed `ds_bpermute`
+  (unconditional compute then select — the ternary form miscompiles on this HIP build);
+  fused QKV (3-matrix per-tile `sv`) and GateUp (2-matrix) launches; `pre-WHT4` (4.5 µs)
+  fused into `norm_prewht` for RMSNorm+WHT; residual add fused in epilogue; per-layer KV
+  caches; warp-parallel GQA decode attention; BF16 `lm_head` (`torch.mm` 1.99 ms).
+  Best per-shape split-K: QKV SK16 W4 SF2, O SK16 W8 SF0, GateUp SK16 W4 SF0,
+  Down SK32 W8 SF0 (spills 0, priv 0, VGPR 47–66).
+- **Speed tooling (`fastcore/`, exp94)**: vectorized GPU encode/decode + bit-packer
+  (bit-identical; pack 0.82 s, unpack 1.59 s, encode 0.62 s/down-proj), bf16-WMMA→fp32
+  gram capture (rel_Frob ≤3e-4), memoized quantize cache, damp warm-start.
 
 ## Key lessons (hard-won)
 
-- H_cal SQNR wins routinely **fail to transfer** to held-out PPL (exp83: 232/252
-  H_cal wins yet WT2 loss). Bulk-spectrum (`H_eval_bulk`) and cross-domain audits
-  are essential; end-to-end paired PPL/KLD is the only decision metric.
-- Calibration domain is a zero-sum dial at this granularity (exp90/91): pure
-  single-domain calibration wins its own domain and loses others.
-- `exp_opt1`'s dense-imprint BCD gains were **not** 2.01 bpw packable
-  (exp74 bit-budget audit) — every checkpoint since exp83 is genuinely packed
-  and reload-verified (re-pack integer equality + RMS fidelity, 252/252).
+- H_cal SQNR wins routinely fail to transfer to held-out PPL/KLD; end-to-end paired
+  PPL/KLD and downstream accuracy are the only decision metrics.
+- Calibration domain is a zero-sum dial (WT2 ↔ C4 ↔ LAMBADA); TriMix@0.65 balances it.
+- Prev-lane shuffle intrinsics (`__shfl_up`, `ds_bpermute`) were broken in the odd/even
+  ternary/predication forms on this HIP build; unconditional-then-select fixes `ds_bpermute`
+  at zero cost. `v_int`/`v_dot2` single-fp16-x loses precision (rel ~2e-4); column-pair
+  fdot2 hi/lo split passes (rel ~1e-5) but scalar fp32 remains fastest in Par-v5.
+- 1-column Col256 torus tiles + trellis shaping close the 2 dB Gaussian gap vs Sphere8
+  (G_test ~11.46 vs ~10.35 dB); on real spiky blocks, per-tile acceptance + full-H guard
+  is essential (per-row BCD acceptance corrupts codeword validity, exp109).
+- LAMBADA downstream accuracy is margin-erosion limited (lowest target-pos KLD yet worst
+  greedy for v95); v111 improves greedy by +1.8pp over v95 but still trails Stock EXL3 by
+  5.0pp while winning PPL 3/3 and KLD 2/3.
 
 ## Repository layout
 
-All experiments live under the single `exp_opt/` container (`exp_opt/exp_opt1/` … `exp_opt/exp_opt94/`, except `exp_opt2/fastcore/` which is the shared infra package); sibling-relative paths (`../exp_optNN/…`) are unchanged by the move. Single `main` branch (archive branches were folded back in).
+All experiments live under `exp_opt/` (`exp_opt/exp_opt1/` … `exp_opt/exp_opt111/`,
+plus `exp_opt2/fastcore/` shared infrastructure); single `main` branch.
 
 - `exp_opt1/` — EXL3 harness lineage: pinned vendor checkout (`ba40190…`, not tracked),
   paired WT2 evaluation protocol (20×1024 windows vs cached BF16 teacher logits).
-- `exp_opt2/` — CSLQ origins (E8P codebook, shared-rotation/global-target ideas,
-  mostly superseded) and **`fastcore/`** shared speed infrastructure.
-- `exp_opt/exp_opt3/` … `exp_opt/exp_opt82/` — WELQ iteration history (Hadamard/LDLQ/BCD evolution,
-  trellis autopsies; each dir has its own README with verified tables).
-- `exp_opt72/` … `exp_opt93/` — mainline: fp32-gram fixes (73), packability audit (74),
-  unit-scale solver (75–76), codebook bake-offs (77–82), first packed checkpoint +
-  WT2 win (83/88), diagnostics (84–87), v89 uniform Sphere8 (89), OOD audits and
-  multi-domain calibration (90–92), Lambada residual forensics (93).
+- `exp_opt2/` — CSLQ origins (mostly superseded) and `fastcore/` shared speed package.
+- `exp_opt3/` … `exp_opt93/` — WELQ iteration history (Hadamard/LDLQ/BCD evolution,
+  packability audit exp74, codebook bake-offs, first packed checkpoints v83/v88,
+  WT2 champion v89, OOD audits and TriMix v92, Lambada residual forensics exp93).
+- `exp_opt94/` … `exp_opt111/` — Phase 2–3: EXL3 bpw audit & locked v95 (94–96),
+  native gfx1201 GEMV kernels and alternative codebooks (97–106), WELQ-Trellis
+  Col256, Par-v5 kernel / hip-graph rooflines, and the Phase-3 full checkpoint +
+  engine (107–111).
 - Per-experiment `results/*.jsonl` are the durable record; every README table is
   generated programmatically from them. Model weights, packed checkpoints (`*.pt`),
-  gram caches and eval model copies (`work/`, `models/`) are **gitignored** —
-  rebuild them with the per-experiment scripts (each README is the runbook).
+  gram caches and eval model copies (`work/`, `models/`) are gitignored — rebuild them
+  with the per-experiment scripts (each README is the runbook).
 
 ## Evaluation protocol
 
-Paired 20×1024-token windows (20,460 scored tokens) against cached BF16 teacher
-logits: WikiText-2 test (primary), C4 validation, LAMBADA test (OOD3, strictly
-unseen for v92's TriMix calibration). Report PPL + KLD (nats/token) vs teacher.
+- **PPL/KLD**: paired 20×1024-token windows (20,460 scored tokens) against cached BF16
+  teacher logits on WikiText-2 test, C4 validation, LAMBADA test (strictly unseen OOD3);
+  report PPL + KLD (nats/token) vs teacher; 3-domain means and win tally vs Stock EXL3.
+- **Downstream (N=500)**: LAMBADA greedy first-token accuracy + target-position
+  KL(teacher‖student) + teacher top-1 agreement; HellaSwag and ARC-Challenge `acc_norm`
+  (mean per-token log-prob choice scoring); Winogrande accuracy; McNemar exact p.
+- **Engine parity**: live packed engine vs HF `AutoModelForCausalLM` (fp32 reference on
+  the same bf16 shards) step-0 logits cos ≥0.9999 / max|diff| ≤0.15 and greedy token
+  match across 32 tokens on two prompts.
+- **Speed gate**: 36-layer 144-fused-launch best-SK HIP-Graph ≤7.5 ms/tok linear
+  roofline (Phase 2) and ≥90 tok/s live full-model `B=1` decode at ctx=128 (Phase 3).
 
-## Phase 2 — native inference kernels & alternative codebooks (exp94–111)
+## Phase 2 history (exp94–110, condensed)
 
-- **exp94–95:** EXL3 bpw audit (uniform/family — no hidden budget); `welq_sphere_v95.pt`
-  locked Phase-1 checkpoint (D_best recipe, 252/252 packed-verified @2.00630bpw;
-  WT2 11.803/0.2987, C4 17.248/0.2044, Lambada 30.865/0.2448; zero-shot: trails EXL3
-  on Lambada greedy despite PPL wins — margin erosion, exp96).
-- **exp97–99 (gfx1201 GEMV):** native HIP Sphere8 decode kernels — parity PASS but
-  speed-gated (~40× short: decode dependency chains, not bandwidth; load-only
-  streams at 340–448GB/s). ABS_LUT bijection + tree-v3 (zero-division, 61 VGPRs)
-  + sparse-split D kernels: best 128.6ms/tok GEMV projection.
-- **exp100–102:** WELQ-Prefix8 (E8−¼ sliding-window bijection exact; G_test 10.10dB,
-  decode 72µs/down) and Sym8 VQ (G_test 10.48dB; fp16 `v_dot2` kernel 319GB/s down,
-  9.0ms/tok) — both trail Sphere8/v95 on real modules (iid/shaping mismatch);
-  autopsy: Sym8 loses at iter0 *and* BCD-gain ≈ 0 (tail clipping minor, 2.5–8% MSE).
-- **exp103–106:** WELQ-Trellis (G_test 11.46–11.55dB — first codebook to beat
-  Sphere8 shaping on Gaussian signal) + Col256 1-column LDLQ/BCD (avg mean3 vs EXL3
-  +0.734dB, L1down ≈ v95) + native HIP Viterbi encoder (397ms/matrix vs 11.4s torch).
-  Decode kernels remain 140–320GB/s class (emit-throughput / serial-chain bound);
-  fused totals 9–16ms/tok vs 7.5ms gate. Accounting locked at exact counts
-  (72 gate/up matrices — 252 total, 1741.9MB @2.00630bpw, BF16 24.26ms/tok).
-  Open lever: thread-per-group Col256 decode (warp-serial handoff was the flaw)
-  paired with Sphere8-class shaping.
+- **exp94–96**: EXL3 bpw audit (uniform/family — no hidden budget); locked Phase-1
+  `welq_sphere_v95.pt` (D_best, 252/252 packed @2.00630 bpw); zero-shot accuracy showed
+  v95 trailing EXL3 on LAMBADA greedy despite PPL wins (margin erosion) and was
+  best-known WELQ at the time (later v111 beats v95 on all 4 tasks).
+- **exp97–102**: native gfx1201 Sphere8 decode kernels (parity PASS but speed-gated,
+  load-only 340–448 GB/s); ABS_LUT/tree-v3/sparse-split; Prefix8 and Sym8 VQ codebooks
+  trail Sphere8/v95 on real modules (iid/shaping mismatch; Sym8 loses at iter0 and
+  BCD-gain ≈0).
+- **exp103–106**: WELQ-Trellis (G_test 11.46–11.55 dB, first codebook to beat Sphere8
+  shaping) + Col256 1-column LDLQ/BCD (avg mean3 vs EXL3 +0.734 dB, L1down ≈ v95) +
+  native HIP Viterbi encoder; accounting locked (252 matrices, 72 gate/up, 1741.9 MB
+  @2.00630 bpw, BF16 24.26 ms/tok).
+- **exp107–108**: zero-hash/frac `1Mul2D` fallback to mul+xor; ALU Irwin-Hall 11.335 dB;
+  `ds_bpermute` parity failure diagnosed; per-tile BCD acceptance required for strict
+  re-pack; quality gates fail (+0.47/+0.61 dB avg).
+- **exp109–110**: fixed `ds_bpermute`; V4-L15-KMeans4D 11.228 / V2-L14-2DLUTH-Strat
+  11.316 / ICDF 11.466 / V2-L16-2DLUT-KM 11.457 dB; column-pair fdot2 hi/lo parity PASS;
+  pre-WHT4 4.5 µs; GateUp/Down ≥250 GB/s; heated best-SK HIP-Graph 6.66–7.35 ms/tok
+  (150.2–136.1 tok/s) → speed gate PASS. Full 6-module locked `P4a B16 mult1.08`:
+  V2-L14-ICDF +0.860 dB (4/6, solve 16.6 s), V2-L16-2DLUT-KM +0.823 dB (4/6, 23.1 s) →
+  both gates PASS, exp111 unlocked.
+
+## Phase 3 — full checkpoint & live engine (exp111)
+
+- **Checkpoint `welq_col256_v111.pt`**: 252/252 matrices @2.006284 bpw linear
+  (payload exact 2.000000 bpw), strict reload 252/252 `bit_error == 0.0` + exact words
+  re-pack, 0/252 >33.5% RMS, kernel parity cos 1.0 / rel 3.8e-7; solve_sum 1927 s.
+- **Quality**: 5/6 PPL/KLD wins vs Stock EXL3 (PPL 3/3, KLD 2/3), mean PPL 20.192 <
+  20.498, mean KLD 0.26686 > 0.25842 (mean-KLD gate FAIL; LAMBADA KLD is the residual);
+  beats v95 on all four downstream tasks (LAMBADA greedy 63.2% vs 61.4%).
+- **Engine** (`welq_engine.py` + `welqengine.cu` + `exp_opt111/README.md`): 6.80 GB peak
+  VRAM; ctx=128 HIP-Graph **10.477 ms/tok = 95.5 tok/s** (eager 93.0 tok/s; ≥90 gate
+  PASS, ≥100 target missed); ctx=2048 graph 17.284 ms = 57.9 tok/s (attention 7.538 ms);
+  component split ctx128: linear 7.773, attention 0.592, norms/RoPE/SiLU 0.187,
+  BF16 lm_head 1.986, embed 0.005 ms/tok.
 
 ## Status
 
-Research code, not a production release. Native gfx1201 decode kernels exist
-(exp97–106, parity-verified) but none yet meets the ≤7.5ms/tok speed gate with
-v95-class quality. DOMINANT open problems: per-family calibration mixing for simultaneous
-WT2+C4+Lambada KLD wins (exp93 showed the residual is gram-domain, not exponent),
-a thread-per-group Col256 decode kernel at ≥280GB/s, and further
-encode/capture speedups in `fastcore/`.
-
-- **exp107 (Phase 2K)**: accounting locked (gate=72); 1Mul2D −0.58 dB → mul+xor fallback;
-  Par-v2 parity PASS, fused 8.8–10.7 ms FAIL; B16 BCD +0.47 dB avg, solve 16.7 s FAIL.
-- **exp108 (Phase 2L)**: ALU Irwin-Hall 11.335 dB (0 B LUT) + V4-L15-Hash4D 11.228 dB pass
-  G_test; ds_bpermute parity FAILS (cos 0.972), LDS-ring passes but slower than direct load;
-  L0-vs-LDS: LDS still faster on GateUp; Hash4D fastest fused 9.80 ms FAIL (>7.5);
-  P4aB16 quality ALU +0.606 dB (2/6) FAIL, Hash4D biterr 1.3 FAIL. exp109 not triggered.
-- **exp109 (Phase 2M)**: ds_bpermute fixed (ternary predicated-source bug → unconditional-then-select);
-  V4-L15-KMeans4D 11.228 dB / 206.7 ms native HIP, V2-L14-2DLUTH-Strat 11.316 dB (ICDF control 11.466,
-  both 16 KB codebooks <11.40 target); column-pair `fdot2` single-fp16-x rel 2.08e-4 fail / hi-lo 1e-5 PASS;
-  pre-WHT4 4.5 µs; GateUp/Down ≥250 GB/s; best-SK HIP-Graph **6.70 ms/tok = 149.4 tok/s** (KMeans4D) /
-  6.96 ms (Strat) → **speed gate PASS**. Full P4aB16 Strat +0.574 dB (2/6), KM4D +0.538 (2/6), bit_error 0.0
-  (per-tile BCD acceptance), solve 19.5 s/24.6 s → quality avg/wins gate FAILS; exp110 not triggered.
-- **exp110 (Phase 2N)**: zero-decode-cost codebooks — **V2-L16-2DLUT-KM 11.457 dB** (16 KB LUT, native HIP
-  1.10 s) hits ≥11.45; V2-L14-ICDF 11.466; V4-L16-KMeans4D 11.349 (0.001 below 11.35, borderline);
-  all Par-v5 parity strict PASS (rel ≤7.8e-7), GateUp/Down ≥250 GB/s, heated best-SK HIP-Graph 6.66–7.35 ms/tok
-  (150.2–136.1 tok/s) vs BF16 24.26 ms. B_bcd ∈{1,4,8,16} identical, P6==P4a, mult=1.08 +0.11 dB gate.
-  Full 6-module locked P4aB16m108: **V2-L14-ICDF +0.860 dB (4/6, solve 16.6 s)**, **V2-L16-2DLUT-KM
-  +0.823 dB (4/6, 23.1 s)**, V4-L16-KMeans4D +0.690 (2/6) — bit_error 0.0, RMS ≤33.0% → **both gates
-  PASS for V2 codebooks; exp111 unlocked**.
-- **exp111 (Phase 3)**: full 252-matrix **WELQ-Trellis-Col256 V2-L14-ICDF** checkpoint
-  `work/welq_col256_v111.pt` (payload exact 2.000000 bpw / 1,736,441,856 B; linear payload+scales+256B LUT
-  1,741,897,984 B = 2.006284 bpw; file 1,742,163,069 B; 252/252 bit_error 0.0, words repack equal, max RMS
-  32.97%, mean RMS 29.36%; solve_sum 1927 s; cached TriMix cal256, zero LAMBADA). 3-domain PPL/KLD:
-  WT2 11.857/0.3086, C4 17.406/0.2212, LAMBADA 31.312/0.2708 — **5/6 PPL/KLD wins vs EXL3 and mean PPL
-  20.192 < 20.498, but mean KLD 0.26686 > 0.25842 (quality gate FAIL on mean-KLD clause)**; beats v95 on all
-  4 downstream tasks (LAMBADA greedy 63.2% vs 61.4%, HellaSwag 57.6 vs 56.6, ARC 52.0 vs 48.8, Wino 59.2 vs
-  58.0). Live packed B=1 HIP-Graph engine (6.80 GB VRAM, step-0 logit cos 0.999985/0.999991, maxdiff 0.097/0.084,
-  token match 32/32 + 2/32): **ctx=128 10.477 ms/tok = 95.5 tok/s (≥90 gate PASS, ≥100 target missed)**,
-  eager 93.0 tok/s; ctx=2048 graph 17.284 ms = 57.9 tok/s; attention 0.592 ms @128. Full detail:
-  `exp_opt/exp_opt111/README.md`.
+Research code, not a production release. Phase 1 checkpoints (`v89`, `v92`, `v95`) and
+the Phase-3 packed Col256 checkpoint `v111` are built and verified (252/252 strict reload
++ packed metadata), and the live packed Qwen3-8B `B=1` HIP-Graph decode engine runs at
+95.5 tok/s (ctx=128) in 6.80 GB VRAM. Honest remaining gaps: (1) v111 beats Stock EXL3
+on 5/6 PPL/KLD cells and mean PPL but loses LAMBADA KLD / mean KLD and trails v95 on all
+three PPL/KLD domains; (2) LAMBADA greedy accuracy still trails Stock EXL3 by 5.0pp
+despite passing logit parity; (3) engine ctx=128 is 95.5 tok/s (short of the 100 tok/s
+stretch target; attention and lm_head dominate beyond the 7.77 ms linear core), and one
+coding-prompt greedy continuation diverged at a near-tie token (2/32 match despite
+passing step-0 logit parity); (4) linear core is currently emit/ALU bound at ~230 GB/s
+effective on the 0.25 KB ICDF codebook.
 
 ## License
 
