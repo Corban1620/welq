@@ -108,7 +108,7 @@ micro=[r for r in s3 if r.get('run','').startswith('ICDF_P4a') or r.get('run',''
 for r in micro:
     assert r['bit_error']==0.0
     out.append(f"| {r['module']} | {r['run']} | {r.get('bpar')} | {r.get('passes')} | {r.get('mult')} | {r['iter0_mean3']:+.3f} -> {r['mean3']:+.3f} | {r['delta_WT2']:+.2f} | {r['delta_C4']:+.2f} | {r['delta_OOD3']:+.2f} | {r['rms']*100:.2f} | {r['bcd_s']} | {r['solve_s']} | {r['bit_error']:.1e} |")
-out.append('- Micro-sweep findings: B_bcd ∈ {1,4,8,16} yields identical post-BCD points on both L1.gate and L1.q (per-tile ΔJ acceptance makes batching non-interfering; B16 fastest); P6 equals P4a (extra passes revert/no-op under the full-H pass J-guard); **mult=1.08 improves L1.gate +0.110 dB and L1.q +0.038 dB** at identical RMS class. Locked recipe = P4a [0.45,0.20,0.08,0.03], B16, mult=1.08, Bld=1, cap=32.8%, rlim=33.5%.')
+out.append('- Micro-sweep findings: B_bcd ∈ {1,4,8,16} yields identical post-BCD points on both L1.gate and L1.q (per-tile ΔJ acceptance makes batching non-interfering; quality identical across B); P6 equals P4a (extra passes revert/no-op under the full-H pass J-guard); **mult=1.08 improves L1.gate +0.110 dB and L1.q +0.038 dB** at identical RMS class. Locked recipe = P4a [0.45,0.20,0.08,0.03], B16, mult=1.08, Bld=1, cap=32.8%, rlim=33.5%.')
 out.append('')
 v95={r['key']:r['mean3'] for r in refs if r.get('kind')=='v95_ref'}
 def mn(k): return k.replace('model.layers.','L').replace('.self_attn.','.').replace('.mlp.','.').replace('_proj','')

@@ -134,7 +134,7 @@ Tables:
 | L1.q | ICDF_P4a_B16_m108 | 16 | P4a | 1.08 | -0.075 -> +0.044 | +0.12 | -0.05 | +0.05 | 31.45 | 0.6 | 5.6 | 0.0e+00 |
 | L1.q | ICDF_P6_B16 | 16 | P6 | 1.04 | -0.134 -> +0.006 | +0.09 | -0.08 | +0.01 | 31.40 | 0.6 | 5.6 | 0.0e+00 |
 | L1.q | ICDF_P6_B8 | 8 | P6 | 1.04 | -0.134 -> +0.006 | +0.09 | -0.08 | +0.01 | 31.40 | 0.7 | 5.8 | 0.0e+00 |
-- Micro-sweep findings: B_bcd ∈ {1,4,8,16} yields identical post-BCD points on both L1.gate and L1.q (per-tile ΔJ acceptance makes batching non-interfering; B16 fastest); P6 equals P4a (extra passes revert/no-op under the full-H pass J-guard); **mult=1.08 improves L1.gate +0.110 dB and L1.q +0.038 dB** at identical RMS class. Locked recipe = P4a [0.45,0.20,0.08,0.03], B16, mult=1.08, Bld=1, cap=32.8%, rlim=33.5%.
+- Micro-sweep findings: B_bcd ∈ {1,4,8,16} yields identical post-BCD points on both L1.gate and L1.q (per-tile ΔJ acceptance makes batching non-interfering; quality identical across B); P6 equals P4a (extra passes revert/no-op under the full-H pass J-guard); **mult=1.08 improves L1.gate +0.110 dB and L1.q +0.038 dB** at identical RMS class. Locked recipe = P4a [0.45,0.20,0.08,0.03], B16, mult=1.08, Bld=1, cap=32.8%, rlim=33.5%.
 
 | codebook | module | v95 ref mean3 | iter0 -> post mean3 | dWT2 | dC4 | dOOD3 | RMS % | iter0_s | BCD_s | solve_s | bit_error |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
