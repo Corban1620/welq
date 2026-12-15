@@ -1,0 +1,8 @@
+{"kind": "bld_sweep", "key": "model.layers.1.mlp.gate_proj", "Bld": 1, "iter0_dWT2": -6.202, "iter0_s": 2.7, "wall": 26.0}
+{"kind": "bld_sweep", "key": "model.layers.1.mlp.gate_proj", "Bld": 2, "iter0_dWT2": -46.94, "iter0_s": 28.4, "wall": 34.0}
+{"kind": "bld_sweep", "key": "model.layers.1.mlp.gate_proj", "Bld": 4, "iter0_dWT2": -44.381, "iter0_s": 22.1, "wall": 27.8}
+{"kind": "bld_sweep", "key": "model.layers.1.mlp.gate_proj", "Bld": 8, "iter0_dWT2": -43.265, "iter0_s": 21.3, "wall": 27.2}
+{"kind": "bld_sweep", "key": "model.layers.1.mlp.down_proj", "Bld": 1, "iter0_dWT2": 3.33, "iter0_s": 27.3, "wall": 45.7}
+{"kind": "bld_sweep", "key": "model.layers.1.mlp.down_proj", "Bld": 2, "iter0_dWT2": -23.486, "iter0_s": 40.1, "wall": 58.9}
+{"kind": "bld_sweep", "key": "model.layers.1.mlp.down_proj", "Bld": 4, "iter0_dWT2": -21.349, "iter0_s": 26.3, "wall": 45.0}
+{"kind": "bld_sweep", "key": "model.layers.1.mlp.down_proj", "Bld": 8, "iter0_dWT2": -20.658, "iter0_s": 25.3, "wall": 44.0}

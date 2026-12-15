@@ -1,0 +1,259 @@
+{"kind": "whtpre2", "N": 4096, "median_us": 11.3}
+{"kind": "whtpre2", "N": 12288, "median_us": 11.2}
+{"kind": "parity", "shape": "q", "label": "2DLUTH_SK1_sf0", "cos": 0.9999998807907104, "rel_L2": 5.301798182699713e-07, "maxdiff": 0.0001850128173828125}
+{"kind": "bench", "shape": "q", "label": "2DLUTH_W8SK1", "median_us": 406.4, "eff_GBs": 10.3}
+{"kind": "bench", "shape": "q", "label": "2DLUTH_W8SK4", "median_us": 85.6, "eff_GBs": 49.0}
+{"kind": "bench", "shape": "q", "label": "2DLUTH_W8SK8", "median_us": 34.4, "eff_GBs": 122.1}
+{"kind": "bench", "shape": "q", "label": "2DLUTH_W4SK1", "median_us": 148.0, "eff_GBs": 28.3}
+{"kind": "bench", "shape": "q", "label": "BF16_2DLUTH", "median_us": 37.5}
+{"kind": "parity", "shape": "k", "label": "2DLUTH_SK1_sf0", "cos": 1.0, "rel_L2": 5.27055419752287e-07, "maxdiff": 0.000152587890625}
+{"kind": "bench", "shape": "k", "label": "2DLUTH_W8SK1", "median_us": 398.8, "eff_GBs": 2.6}
+{"kind": "bench", "shape": "k", "label": "2DLUTH_W8SK4", "median_us": 29.9, "eff_GBs": 35.0}
+{"kind": "bench", "shape": "k", "label": "2DLUTH_W8SK8", "median_us": 21.9, "eff_GBs": 47.8}
+{"kind": "bench", "shape": "k", "label": "2DLUTH_W4SK1", "median_us": 137.6, "eff_GBs": 7.6}
+{"kind": "bench", "shape": "k", "label": "BF16_2DLUTH", "median_us": 27.0}
+{"kind": "parity", "shape": "gate", "label": "2DLUTH_SK1_sf0", "cos": 1.000000238418579, "rel_L2": 5.290906983645982e-07, "maxdiff": 0.000232696533203125}
+{"kind": "bench", "shape": "gate", "label": "2DLUTH_W8SK1", "median_us": 184.3, "eff_GBs": 68.3}
+{"kind": "bench", "shape": "gate", "label": "2DLUTH_W8SK4", "median_us": 72.1, "eff_GBs": 174.5}
+{"kind": "bench", "shape": "gate", "label": "2DLUTH_W8SK8", "median_us": 64.0, "eff_GBs": 196.6}
+{"kind": "bench", "shape": "gate", "label": "2DLUTH_W4SK1", "median_us": 155.9, "eff_GBs": 80.7}
+{"kind": "bench", "shape": "gate", "label": "BF16_2DLUTH", "median_us": 170.2}
+{"kind": "parity", "shape": "down", "label": "2DLUTH_SK1_sf0", "cos": 1.0000001192092896, "rel_L2": 7.979838869687228e-07, "maxdiff": 0.000579833984375}
+{"kind": "bench", "shape": "down", "label": "2DLUTH_W8SK1", "median_us": 437.7, "eff_GBs": 28.7}
+{"kind": "bench", "shape": "down", "label": "2DLUTH_W8SK4", "median_us": 80.4, "eff_GBs": 156.6}
+{"kind": "bench", "shape": "down", "label": "2DLUTH_W8SK8", "median_us": 64.9, "eff_GBs": 193.8}
+{"kind": "bench", "shape": "down", "label": "2DLUTH_W4SK1", "median_us": 429.7, "eff_GBs": 29.3}
+{"kind": "bench", "shape": "down", "label": "BF16_2DLUTH", "median_us": 168.2}
+{"kind": "parity", "shape": "QKV", "label": "2DLUTH_SK1_sf0", "cos": 1.0000001192092896, "rel_L2": 5.252759365248494e-07, "maxdiff": 0.00019073486328125}
+{"kind": "bench", "shape": "QKV", "label": "2DLUTH_W8SK1", "median_us": 186.8, "eff_GBs": 33.7}
+{"kind": "bench", "shape": "QKV", "label": "2DLUTH_W8SK4", "median_us": 47.2, "eff_GBs": 133.3}
+{"kind": "bench", "shape": "QKV", "label": "2DLUTH_W8SK8", "median_us": 43.9, "eff_GBs": 143.2}
+{"kind": "bench", "shape": "QKV", "label": "2DLUTH_W4SK1", "median_us": 149.1, "eff_GBs": 42.2}
+{"kind": "bench", "shape": "QKV", "label": "BF16_2DLUTH", "median_us": 62.8}
+{"kind": "parity", "shape": "O", "label": "2DLUTH_SK1_sf0", "cos": 0.9999998807907104, "rel_L2": 5.411377514974447e-07, "maxdiff": 0.000244140625}
+{"kind": "bench", "shape": "O", "label": "2DLUTH_W8SK1", "median_us": 184.8, "eff_GBs": 22.7}
+{"kind": "bench", "shape": "O", "label": "2DLUTH_W8SK4", "median_us": 35.6, "eff_GBs": 117.9}
+{"kind": "bench", "shape": "O", "label": "2DLUTH_W8SK8", "median_us": 31.6, "eff_GBs": 132.6}
+{"kind": "bench", "shape": "O", "label": "2DLUTH_W4SK1", "median_us": 149.2, "eff_GBs": 28.1}
+{"kind": "bench", "shape": "O", "label": "BF16_2DLUTH", "median_us": 44.9}
+{"kind": "parity", "shape": "GateUp", "label": "2DLUTH_SK1_sf0", "cos": 1.0000007152557373, "rel_L2": 5.304300998432154e-07, "maxdiff": 0.0001983642578125}
+{"kind": "bench", "shape": "GateUp", "label": "2DLUTH_W8SK1", "median_us": 233.2, "eff_GBs": 107.9}
+{"kind": "bench", "shape": "GateUp", "label": "2DLUTH_W8SK4", "median_us": 113.5, "eff_GBs": 221.8}
+{"kind": "bench", "shape": "GateUp", "label": "2DLUTH_W8SK8", "median_us": 111.7, "eff_GBs": 225.3}
+{"kind": "bench", "shape": "GateUp", "label": "2DLUTH_W4SK1", "median_us": 171.6, "eff_GBs": 146.6}
+{"kind": "bench", "shape": "GateUp", "label": "BF16_2DLUTH", "median_us": 325.3}
+{"kind": "parity", "shape": "q", "label": "NH2D_SK1_sf0", "cos": 0.9999997019767761, "rel_L2": 0.0005496092489920557, "maxdiff": 0.19257736206054688}
+{"kind": "bench", "shape": "q", "label": "NH2D_W8SK1", "median_us": 84.2, "eff_GBs": 49.8}
+{"kind": "bench", "shape": "q", "label": "NH2D_W8SK4", "median_us": 35.4, "eff_GBs": 118.5}
+{"kind": "bench", "shape": "q", "label": "NH2D_W8SK8", "median_us": 30.5, "eff_GBs": 137.4}
+{"kind": "bench", "shape": "q", "label": "NH2D_W4SK1", "median_us": 147.1, "eff_GBs": 28.5}
+{"kind": "bench", "shape": "q", "label": "BF16_NH2D", "median_us": 45.3}
+{"kind": "parity", "shape": "k", "label": "NH2D_SK1_sf0", "cos": 0.9999998211860657, "rel_L2": 0.0005346550606191158, "maxdiff": 0.18480539321899414}
+{"kind": "bench", "shape": "k", "label": "NH2D_W8SK1", "median_us": 84.3, "eff_GBs": 12.4}
+{"kind": "bench", "shape": "k", "label": "NH2D_W8SK4", "median_us": 32.0, "eff_GBs": 32.8}
+{"kind": "bench", "shape": "k", "label": "NH2D_W8SK8", "median_us": 24.1, "eff_GBs": 43.5}
+{"kind": "bench", "shape": "k", "label": "NH2D_W4SK1", "median_us": 142.8, "eff_GBs": 7.3}
+{"kind": "bench", "shape": "k", "label": "BF16_NH2D", "median_us": 32.4}
+{"kind": "parity", "shape": "gate", "label": "NH2D_SK1_sf0", "cos": 1.0, "rel_L2": 0.0005536734825000167, "maxdiff": 0.2149200439453125}
+{"kind": "bench", "shape": "gate", "label": "NH2D_W8SK1", "median_us": 76.7, "eff_GBs": 164.1}
+{"kind": "bench", "shape": "gate", "label": "NH2D_W8SK4", "median_us": 56.2, "eff_GBs": 223.9}
+{"kind": "bench", "shape": "gate", "label": "NH2D_W8SK8", "median_us": 52.6, "eff_GBs": 239.0}
+{"kind": "bench", "shape": "gate", "label": "NH2D_W4SK1", "median_us": 133.0, "eff_GBs": 94.6}
+{"kind": "bench", "shape": "gate", "label": "BF16_NH2D", "median_us": 171.2}
+{"kind": "parity", "shape": "down", "label": "NH2D_SK1_sf0", "cos": 0.9999998211860657, "rel_L2": 0.0005549020715989172, "maxdiff": 0.37175750732421875}
+{"kind": "bench", "shape": "down", "label": "NH2D_W8SK1", "median_us": 200.8, "eff_GBs": 62.7}
+{"kind": "bench", "shape": "down", "label": "NH2D_W8SK4", "median_us": 65.5, "eff_GBs": 192.0}
+{"kind": "bench", "shape": "down", "label": "NH2D_W8SK8", "median_us": 51.1, "eff_GBs": 246.1}
+{"kind": "bench", "shape": "down", "label": "NH2D_W4SK1", "median_us": 377.7, "eff_GBs": 33.3}
+{"kind": "bench", "shape": "down", "label": "BF16_NH2D", "median_us": 168.4}
+{"kind": "parity", "shape": "QKV", "label": "NH2D_SK1_sf0", "cos": 0.9999998211860657, "rel_L2": 0.0005507557652890682, "maxdiff": 0.2156524658203125}
+{"kind": "bench", "shape": "QKV", "label": "NH2D_W8SK1", "median_us": 84.1, "eff_GBs": 74.8}
+{"kind": "bench", "shape": "QKV", "label": "NH2D_W8SK4", "median_us": 39.2, "eff_GBs": 160.5}
+{"kind": "bench", "shape": "QKV", "label": "NH2D_W8SK8", "median_us": 41.3, "eff_GBs": 152.4}
+{"kind": "bench", "shape": "QKV", "label": "NH2D_W4SK1", "median_us": 132.5, "eff_GBs": 47.5}
+{"kind": "bench", "shape": "QKV", "label": "BF16_NH2D", "median_us": 64.9}
+{"kind": "parity", "shape": "O", "label": "NH2D_SK1_sf0", "cos": 0.9999998807907104, "rel_L2": 0.0005539653357118368, "maxdiff": 0.23754501342773438}
+{"kind": "bench", "shape": "O", "label": "NH2D_W8SK1", "median_us": 83.7, "eff_GBs": 50.1}
+{"kind": "bench", "shape": "O", "label": "NH2D_W8SK4", "median_us": 35.4, "eff_GBs": 118.3}
+{"kind": "bench", "shape": "O", "label": "NH2D_W8SK8", "median_us": 30.7, "eff_GBs": 136.5}
+{"kind": "bench", "shape": "O", "label": "NH2D_W4SK1", "median_us": 132.5, "eff_GBs": 31.7}
+{"kind": "bench", "shape": "O", "label": "BF16_NH2D", "median_us": 46.2}
+{"kind": "parity", "shape": "GateUp", "label": "NH2D_SK1_sf0", "cos": 1.0000001192092896, "rel_L2": 0.0005505129811353981, "maxdiff": 0.21686553955078125}
+{"kind": "bench", "shape": "GateUp", "label": "NH2D_W8SK1", "median_us": 89.1, "eff_GBs": 282.5}
+{"kind": "bench", "shape": "GateUp", "label": "NH2D_W8SK4", "median_us": 87.2, "eff_GBs": 288.5}
+{"kind": "bench", "shape": "GateUp", "label": "NH2D_W8SK8", "median_us": 89.0, "eff_GBs": 282.9}
+{"kind": "bench", "shape": "GateUp", "label": "NH2D_W4SK1", "median_us": 141.9, "eff_GBs": 177.3}
+{"kind": "bench", "shape": "GateUp", "label": "BF16_NH2D", "median_us": 327.3}
+{"kind": "parity", "shape": "q", "label": "Raw64K_SK1_sf0", "cos": 1.0000001192092896, "rel_L2": 5.123726509737025e-07, "maxdiff": 0.00014543533325195312}
+{"kind": "bench", "shape": "q", "label": "Raw64K_W8SK1", "median_us": 290.4, "eff_GBs": 14.4}
+{"kind": "bench", "shape": "q", "label": "Raw64K_W8SK4", "median_us": 82.2, "eff_GBs": 51.0}
+{"kind": "bench", "shape": "q", "label": "Raw64K_W8SK8", "median_us": 82.2, "eff_GBs": 51.1}
+{"kind": "bench", "shape": "q", "label": "Raw64K_W4SK1", "median_us": 4.6, "eff_GBs": 903.9}
+{"kind": "bench", "shape": "q", "label": "BF16_Raw64K", "median_us": 45.7}
+{"kind": "parity", "shape": "k", "label": "Raw64K_SK1_sf0", "cos": 0.9999998807907104, "rel_L2": 5.149275921212393e-07, "maxdiff": 0.0001220703125}
+{"kind": "bench", "shape": "k", "label": "Raw64K_W8SK1", "median_us": 123.7, "eff_GBs": 8.5}
+{"kind": "bench", "shape": "k", "label": "Raw64K_W8SK4", "median_us": 46.7, "eff_GBs": 22.4}
+{"kind": "bench", "shape": "k", "label": "Raw64K_W8SK8", "median_us": 35.5, "eff_GBs": 29.6}
+{"kind": "bench", "shape": "k", "label": "Raw64K_W4SK1", "median_us": 5.0, "eff_GBs": 211.4}
+{"kind": "bench", "shape": "k", "label": "BF16_Raw64K", "median_us": 32.4}
+{"kind": "parity", "shape": "gate", "label": "Raw64K_SK1_sf0", "cos": 1.000000238418579, "rel_L2": 5.274807790556224e-07, "maxdiff": 0.00014495849609375}
+{"kind": "bench", "shape": "gate", "label": "Raw64K_W8SK1", "median_us": 235.2, "eff_GBs": 53.5}
+{"kind": "bench", "shape": "gate", "label": "Raw64K_W8SK4", "median_us": 215.4, "eff_GBs": 58.4}
+{"kind": "bench", "shape": "gate", "label": "Raw64K_W8SK8", "median_us": 217.9, "eff_GBs": 57.8}
+{"kind": "bench", "shape": "gate", "label": "Raw64K_W4SK1", "median_us": 4.5, "eff_GBs": 2808.7}
+{"kind": "bench", "shape": "gate", "label": "BF16_Raw64K", "median_us": 173.0}
+{"kind": "parity", "shape": "down", "label": "Raw64K_SK1_sf0", "cos": 1.0, "rel_L2": 7.974787763487257e-07, "maxdiff": 0.00034546852111816406}
+{"kind": "bench", "shape": "down", "label": "Raw64K_W8SK1", "median_us": 345.0, "eff_GBs": 36.5}
+{"kind": "bench", "shape": "down", "label": "Raw64K_W8SK4", "median_us": 212.9, "eff_GBs": 59.1}
+{"kind": "bench", "shape": "down", "label": "Raw64K_W8SK8", "median_us": 214.1, "eff_GBs": 58.8}
+{"kind": "bench", "shape": "down", "label": "Raw64K_W4SK1", "median_us": 4.5, "eff_GBs": 2783.8}
+{"kind": "bench", "shape": "down", "label": "BF16_Raw64K", "median_us": 167.7}
+{"kind": "parity", "shape": "QKV", "label": "Raw64K_SK1_sf0", "cos": 1.0000001192092896, "rel_L2": 5.288021611704607e-07, "maxdiff": 0.00012969970703125}
+{"kind": "bench", "shape": "QKV", "label": "Raw64K_W8SK1", "median_us": 153.0, "eff_GBs": 41.1}
+{"kind": "bench", "shape": "QKV", "label": "Raw64K_W8SK4", "median_us": 114.8, "eff_GBs": 54.8}
+{"kind": "bench", "shape": "QKV", "label": "Raw64K_W8SK8", "median_us": 116.2, "eff_GBs": 54.1}
+{"kind": "bench", "shape": "QKV", "label": "Raw64K_W4SK1", "median_us": 4.7, "eff_GBs": 1344.3}
+{"kind": "bench", "shape": "QKV", "label": "BF16_Raw64K", "median_us": 64.8}
+{"kind": "parity", "shape": "O", "label": "Raw64K_SK1_sf0", "cos": 1.000000238418579, "rel_L2": 5.206551350056543e-07, "maxdiff": 0.0001373291015625}
+{"kind": "bench", "shape": "O", "label": "Raw64K_W8SK1", "median_us": 141.7, "eff_GBs": 29.6}
+{"kind": "bench", "shape": "O", "label": "Raw64K_W8SK4", "median_us": 94.1, "eff_GBs": 44.6}
+{"kind": "bench", "shape": "O", "label": "Raw64K_W8SK8", "median_us": 82.4, "eff_GBs": 50.9}
+{"kind": "bench", "shape": "O", "label": "Raw64K_W4SK1", "median_us": 4.7, "eff_GBs": 896.2}
+{"kind": "bench", "shape": "O", "label": "BF16_Raw64K", "median_us": 46.4}
+{"kind": "parity", "shape": "GateUp", "label": "Raw64K_SK1_sf0", "cos": 1.0000001192092896, "rel_L2": 5.317521640790801e-07, "maxdiff": 0.000152587890625}
+{"kind": "bench", "shape": "GateUp", "label": "Raw64K_W8SK1", "median_us": 405.7, "eff_GBs": 62.0}
+{"kind": "bench", "shape": "GateUp", "label": "Raw64K_W8SK4", "median_us": 423.2, "eff_GBs": 59.5}
+{"kind": "bench", "shape": "GateUp", "label": "Raw64K_W8SK8", "median_us": 424.1, "eff_GBs": 59.3}
+{"kind": "bench", "shape": "GateUp", "label": "Raw64K_W4SK1", "median_us": 4.4, "eff_GBs": 5668.0}
+{"kind": "bench", "shape": "GateUp", "label": "BF16_Raw64K", "median_us": 327.1}
+{"kind": "hipgraph", "error": "Cannot copy between CPU and CUDA tensors during CUDA graph capture unless the CPU tensor is pinned. Please use tensor.pin_memory() or allocate the tensor with pin_memory=True."}
+{"kind": "whtpre2", "N": 4096, "median_us": 11.2}
+{"kind": "whtpre2", "N": 12288, "median_us": 11.2}
+{"kind": "parity", "shape": "q", "label": "2DLUTH_SK1_sf0", "cos": 0.9999998807907104, "rel_L2": 5.301798182699713e-07, "maxdiff": 0.0001850128173828125}
+{"kind": "bench", "shape": "q", "label": "2DLUTH_W8SK1", "median_us": 406.3, "eff_GBs": 10.3}
+{"kind": "bench", "shape": "q", "label": "2DLUTH_W8SK4", "median_us": 85.5, "eff_GBs": 49.0}
+{"kind": "bench", "shape": "q", "label": "2DLUTH_W8SK8", "median_us": 34.0, "eff_GBs": 123.5}
+{"kind": "bench", "shape": "q", "label": "2DLUTH_W4SK1", "median_us": 147.9, "eff_GBs": 28.4}
+{"kind": "bench", "shape": "q", "label": "BF16_2DLUTH", "median_us": 37.4}
+{"kind": "parity", "shape": "k", "label": "2DLUTH_SK1_sf0", "cos": 1.0, "rel_L2": 5.27055419752287e-07, "maxdiff": 0.000152587890625}
+{"kind": "bench", "shape": "k", "label": "2DLUTH_W8SK1", "median_us": 185.8, "eff_GBs": 5.6}
+{"kind": "bench", "shape": "k", "label": "2DLUTH_W8SK4", "median_us": 35.5, "eff_GBs": 29.5}
+{"kind": "bench", "shape": "k", "label": "2DLUTH_W8SK8", "median_us": 25.4, "eff_GBs": 41.3}
+{"kind": "bench", "shape": "k", "label": "2DLUTH_W4SK1", "median_us": 152.9, "eff_GBs": 6.9}
+{"kind": "bench", "shape": "k", "label": "BF16_2DLUTH", "median_us": 27.0}
+{"kind": "parity", "shape": "gate", "label": "2DLUTH_SK1_sf0", "cos": 1.000000238418579, "rel_L2": 5.290906983645982e-07, "maxdiff": 0.000232696533203125}
+{"kind": "bench", "shape": "gate", "label": "2DLUTH_W8SK1", "median_us": 184.3, "eff_GBs": 68.3}
+{"kind": "bench", "shape": "gate", "label": "2DLUTH_W8SK4", "median_us": 72.4, "eff_GBs": 173.8}
+{"kind": "bench", "shape": "gate", "label": "2DLUTH_W8SK8", "median_us": 63.7, "eff_GBs": 197.5}
+{"kind": "bench", "shape": "gate", "label": "2DLUTH_W4SK1", "median_us": 156.1, "eff_GBs": 80.6}
+{"kind": "bench", "shape": "gate", "label": "BF16_2DLUTH", "median_us": 170.7}
+{"kind": "parity", "shape": "down", "label": "2DLUTH_SK1_sf0", "cos": 1.0000001192092896, "rel_L2": 7.979838869687228e-07, "maxdiff": 0.000579833984375}
+{"kind": "bench", "shape": "down", "label": "2DLUTH_W8SK1", "median_us": 438.5, "eff_GBs": 28.7}
+{"kind": "bench", "shape": "down", "label": "2DLUTH_W8SK4", "median_us": 80.1, "eff_GBs": 157.1}
+{"kind": "bench", "shape": "down", "label": "2DLUTH_W8SK8", "median_us": 64.8, "eff_GBs": 194.2}
+{"kind": "bench", "shape": "down", "label": "2DLUTH_W4SK1", "median_us": 431.0, "eff_GBs": 29.2}
+{"kind": "bench", "shape": "down", "label": "BF16_2DLUTH", "median_us": 168.1}
+{"kind": "parity", "shape": "QKV", "label": "2DLUTH_SK1_sf0", "cos": 1.0000001192092896, "rel_L2": 5.252759365248494e-07, "maxdiff": 0.00019073486328125}
+{"kind": "bench", "shape": "QKV", "label": "2DLUTH_W8SK1", "median_us": 186.7, "eff_GBs": 33.7}
+{"kind": "bench", "shape": "QKV", "label": "2DLUTH_W8SK4", "median_us": 46.7, "eff_GBs": 134.7}
+{"kind": "bench", "shape": "QKV", "label": "2DLUTH_W8SK8", "median_us": 43.9, "eff_GBs": 143.2}
+{"kind": "bench", "shape": "QKV", "label": "2DLUTH_W4SK1", "median_us": 149.4, "eff_GBs": 42.1}
+{"kind": "bench", "shape": "QKV", "label": "BF16_2DLUTH", "median_us": 63.3}
+{"kind": "parity", "shape": "O", "label": "2DLUTH_SK1_sf0", "cos": 0.9999998807907104, "rel_L2": 5.411377514974447e-07, "maxdiff": 0.000244140625}
+{"kind": "bench", "shape": "O", "label": "2DLUTH_W8SK1", "median_us": 332.1, "eff_GBs": 12.6}
+{"kind": "bench", "shape": "O", "label": "2DLUTH_W8SK4", "median_us": 35.6, "eff_GBs": 117.8}
+{"kind": "bench", "shape": "O", "label": "2DLUTH_W8SK8", "median_us": 31.5, "eff_GBs": 133.1}
+{"kind": "bench", "shape": "O", "label": "2DLUTH_W4SK1", "median_us": 149.8, "eff_GBs": 28.0}
+{"kind": "bench", "shape": "O", "label": "BF16_2DLUTH", "median_us": 45.2}
+{"kind": "parity", "shape": "GateUp", "label": "2DLUTH_SK1_sf0", "cos": 1.0000007152557373, "rel_L2": 5.304300998432154e-07, "maxdiff": 0.0001983642578125}
+{"kind": "bench", "shape": "GateUp", "label": "2DLUTH_W8SK1", "median_us": 233.5, "eff_GBs": 107.8}
+{"kind": "bench", "shape": "GateUp", "label": "2DLUTH_W8SK4", "median_us": 112.1, "eff_GBs": 224.5}
+{"kind": "bench", "shape": "GateUp", "label": "2DLUTH_W8SK8", "median_us": 111.0, "eff_GBs": 226.8}
+{"kind": "bench", "shape": "GateUp", "label": "2DLUTH_W4SK1", "median_us": 171.2, "eff_GBs": 147.0}
+{"kind": "bench", "shape": "GateUp", "label": "BF16_2DLUTH", "median_us": 326.5}
+{"kind": "parity", "shape": "q", "label": "NH2D_SK1_sf0", "cos": 0.9999998211860657, "rel_L2": 0.0006426570471376181, "maxdiff": 0.25882720947265625}
+{"kind": "bench", "shape": "q", "label": "NH2D_W8SK1", "median_us": 83.8, "eff_GBs": 50.1}
+{"kind": "bench", "shape": "q", "label": "NH2D_W8SK4", "median_us": 35.6, "eff_GBs": 117.9}
+{"kind": "bench", "shape": "q", "label": "NH2D_W8SK8", "median_us": 30.6, "eff_GBs": 137.2}
+{"kind": "bench", "shape": "q", "label": "NH2D_W4SK1", "median_us": 148.7, "eff_GBs": 28.2}
+{"kind": "bench", "shape": "q", "label": "BF16_NH2D", "median_us": 45.3}
+{"kind": "parity", "shape": "k", "label": "NH2D_SK1_sf0", "cos": 0.9999998211860657, "rel_L2": 0.0006396914832293987, "maxdiff": 0.24441146850585938}
+{"kind": "bench", "shape": "k", "label": "NH2D_W8SK1", "median_us": 83.7, "eff_GBs": 12.5}
+{"kind": "bench", "shape": "k", "label": "NH2D_W8SK4", "median_us": 32.0, "eff_GBs": 32.8}
+{"kind": "bench", "shape": "k", "label": "NH2D_W8SK8", "median_us": 23.9, "eff_GBs": 43.9}
+{"kind": "bench", "shape": "k", "label": "NH2D_W4SK1", "median_us": 142.8, "eff_GBs": 7.3}
+{"kind": "bench", "shape": "k", "label": "BF16_NH2D", "median_us": 32.1}
+{"kind": "parity", "shape": "gate", "label": "NH2D_SK1_sf0", "cos": 1.0000001192092896, "rel_L2": 0.0006470190710388124, "maxdiff": 0.28707408905029297}
+{"kind": "bench", "shape": "gate", "label": "NH2D_W8SK1", "median_us": 78.1, "eff_GBs": 161.1}
+{"kind": "bench", "shape": "gate", "label": "NH2D_W8SK4", "median_us": 55.9, "eff_GBs": 225.0}
+{"kind": "bench", "shape": "gate", "label": "NH2D_W8SK8", "median_us": 52.1, "eff_GBs": 241.6}
+{"kind": "bench", "shape": "gate", "label": "NH2D_W4SK1", "median_us": 131.8, "eff_GBs": 95.5}
+{"kind": "bench", "shape": "gate", "label": "BF16_NH2D", "median_us": 171.4}
+{"kind": "parity", "shape": "down", "label": "NH2D_SK1_sf0", "cos": 0.9999997019767761, "rel_L2": 0.0006591743440367281, "maxdiff": 0.4552001953125}
+{"kind": "bench", "shape": "down", "label": "NH2D_W8SK1", "median_us": 199.4, "eff_GBs": 63.1}
+{"kind": "bench", "shape": "down", "label": "NH2D_W8SK4", "median_us": 65.0, "eff_GBs": 193.5}
+{"kind": "bench", "shape": "down", "label": "NH2D_W8SK8", "median_us": 50.8, "eff_GBs": 247.7}
+{"kind": "bench", "shape": "down", "label": "NH2D_W4SK1", "median_us": 375.9, "eff_GBs": 33.5}
+{"kind": "bench", "shape": "down", "label": "BF16_NH2D", "median_us": 168.3}
+{"kind": "parity", "shape": "QKV", "label": "NH2D_SK1_sf0", "cos": 0.9999996423721313, "rel_L2": 0.0006564364302903414, "maxdiff": 0.27503204345703125}
+{"kind": "bench", "shape": "QKV", "label": "NH2D_W8SK1", "median_us": 83.9, "eff_GBs": 75.0}
+{"kind": "bench", "shape": "QKV", "label": "NH2D_W8SK4", "median_us": 38.9, "eff_GBs": 161.8}
+{"kind": "bench", "shape": "QKV", "label": "NH2D_W8SK8", "median_us": 37.8, "eff_GBs": 166.3}
+{"kind": "bench", "shape": "QKV", "label": "NH2D_W4SK1", "median_us": 131.6, "eff_GBs": 47.8}
+{"kind": "bench", "shape": "QKV", "label": "BF16_NH2D", "median_us": 64.1}
+{"kind": "parity", "shape": "O", "label": "NH2D_SK1_sf0", "cos": 0.9999997019767761, "rel_L2": 0.000655865587759763, "maxdiff": 0.2423553466796875}
+{"kind": "bench", "shape": "O", "label": "NH2D_W8SK1", "median_us": 171.6, "eff_GBs": 24.4}
+{"kind": "bench", "shape": "O", "label": "NH2D_W8SK4", "median_us": 34.4, "eff_GBs": 121.8}
+{"kind": "bench", "shape": "O", "label": "NH2D_W8SK8", "median_us": 28.4, "eff_GBs": 147.7}
+{"kind": "bench", "shape": "O", "label": "NH2D_W4SK1", "median_us": 131.8, "eff_GBs": 31.8}
+{"kind": "bench", "shape": "O", "label": "BF16_NH2D", "median_us": 46.1}
+{"kind": "parity", "shape": "GateUp", "label": "NH2D_SK1_sf0", "cos": 1.000000238418579, "rel_L2": 0.0006392693030647933, "maxdiff": 0.236297607421875}
+{"kind": "bench", "shape": "GateUp", "label": "NH2D_W8SK1", "median_us": 89.1, "eff_GBs": 282.4}
+{"kind": "bench", "shape": "GateUp", "label": "NH2D_W8SK4", "median_us": 87.6, "eff_GBs": 287.1}
+{"kind": "bench", "shape": "GateUp", "label": "NH2D_W8SK8", "median_us": 88.9, "eff_GBs": 283.0}
+{"kind": "bench", "shape": "GateUp", "label": "NH2D_W4SK1", "median_us": 141.0, "eff_GBs": 178.5}
+{"kind": "bench", "shape": "GateUp", "label": "BF16_NH2D", "median_us": 326.3}
+{"kind": "parity", "shape": "q", "label": "Raw64K_SK1_sf0", "cos": 1.0000001192092896, "rel_L2": 5.123726509737025e-07, "maxdiff": 0.00014543533325195312}
+{"kind": "bench", "shape": "q", "label": "Raw64K_W8SK1", "median_us": 141.4, "eff_GBs": 29.7}
+{"kind": "bench", "shape": "q", "label": "Raw64K_W8SK4", "median_us": 93.8, "eff_GBs": 44.7}
+{"kind": "bench", "shape": "q", "label": "Raw64K_W8SK8", "median_us": 81.6, "eff_GBs": 51.4}
+{"kind": "bench", "shape": "q", "label": "Raw64K_W4SK1", "median_us": 4.6, "eff_GBs": 903.9}
+{"kind": "bench", "shape": "q", "label": "BF16_Raw64K", "median_us": 46.1}
+{"kind": "parity", "shape": "k", "label": "Raw64K_SK1_sf0", "cos": 0.9999998807907104, "rel_L2": 5.149275921212393e-07, "maxdiff": 0.0001220703125}
+{"kind": "bench", "shape": "k", "label": "Raw64K_W8SK1", "median_us": 124.7, "eff_GBs": 8.4}
+{"kind": "bench", "shape": "k", "label": "Raw64K_W8SK4", "median_us": 46.6, "eff_GBs": 22.5}
+{"kind": "bench", "shape": "k", "label": "Raw64K_W8SK8", "median_us": 35.4, "eff_GBs": 29.6}
+{"kind": "bench", "shape": "k", "label": "Raw64K_W4SK1", "median_us": 5.0, "eff_GBs": 211.4}
+{"kind": "bench", "shape": "k", "label": "BF16_Raw64K", "median_us": 32.4}
+{"kind": "parity", "shape": "gate", "label": "Raw64K_SK1_sf0", "cos": 1.000000238418579, "rel_L2": 5.274807790556224e-07, "maxdiff": 0.00014495849609375}
+{"kind": "bench", "shape": "gate", "label": "Raw64K_W8SK1", "median_us": 249.9, "eff_GBs": 50.4}
+{"kind": "bench", "shape": "gate", "label": "Raw64K_W8SK4", "median_us": 214.3, "eff_GBs": 58.7}
+{"kind": "bench", "shape": "gate", "label": "Raw64K_W8SK8", "median_us": 217.1, "eff_GBs": 58.0}
+{"kind": "bench", "shape": "gate", "label": "Raw64K_W4SK1", "median_us": 4.4, "eff_GBs": 2834.0}
+{"kind": "bench", "shape": "gate", "label": "BF16_Raw64K", "median_us": 171.4}
+{"kind": "parity", "shape": "down", "label": "Raw64K_SK1_sf0", "cos": 1.0, "rel_L2": 7.974787763487257e-07, "maxdiff": 0.00034546852111816406}
+{"kind": "bench", "shape": "down", "label": "Raw64K_W8SK1", "median_us": 344.0, "eff_GBs": 36.6}
+{"kind": "bench", "shape": "down", "label": "Raw64K_W8SK4", "median_us": 213.2, "eff_GBs": 59.0}
+{"kind": "bench", "shape": "down", "label": "Raw64K_W8SK8", "median_us": 213.4, "eff_GBs": 59.0}
+{"kind": "bench", "shape": "down", "label": "Raw64K_W4SK1", "median_us": 4.6, "eff_GBs": 2711.8}
+{"kind": "bench", "shape": "down", "label": "BF16_Raw64K", "median_us": 168.2}
+{"kind": "parity", "shape": "QKV", "label": "Raw64K_SK1_sf0", "cos": 1.0000001192092896, "rel_L2": 5.288021611704607e-07, "maxdiff": 0.00012969970703125}
+{"kind": "bench", "shape": "QKV", "label": "Raw64K_W8SK1", "median_us": 153.3, "eff_GBs": 41.0}
+{"kind": "bench", "shape": "QKV", "label": "Raw64K_W8SK4", "median_us": 114.8, "eff_GBs": 54.8}
+{"kind": "bench", "shape": "QKV", "label": "Raw64K_W8SK8", "median_us": 116.1, "eff_GBs": 54.2}
+{"kind": "bench", "shape": "QKV", "label": "Raw64K_W4SK1", "median_us": 4.7, "eff_GBs": 1344.3}
+{"kind": "bench", "shape": "QKV", "label": "BF16_Raw64K", "median_us": 65.2}
+{"kind": "parity", "shape": "O", "label": "Raw64K_SK1_sf0", "cos": 1.000000238418579, "rel_L2": 5.206551350056543e-07, "maxdiff": 0.0001373291015625}
+{"kind": "bench", "shape": "O", "label": "Raw64K_W8SK1", "median_us": 289.0, "eff_GBs": 14.5}
+{"kind": "bench", "shape": "O", "label": "Raw64K_W8SK4", "median_us": 82.3, "eff_GBs": 51.0}
+{"kind": "bench", "shape": "O", "label": "Raw64K_W8SK8", "median_us": 82.4, "eff_GBs": 50.9}
+{"kind": "bench", "shape": "O", "label": "Raw64K_W4SK1", "median_us": 4.6, "eff_GBs": 903.9}
+{"kind": "bench", "shape": "O", "label": "BF16_Raw64K", "median_us": 46.0}
+{"kind": "parity", "shape": "GateUp", "label": "Raw64K_SK1_sf0", "cos": 1.0000001192092896, "rel_L2": 5.317521640790801e-07, "maxdiff": 0.000152587890625}
+{"kind": "bench", "shape": "GateUp", "label": "Raw64K_W8SK1", "median_us": 405.3, "eff_GBs": 62.1}
+{"kind": "bench", "shape": "GateUp", "label": "Raw64K_W8SK4", "median_us": 423.2, "eff_GBs": 59.5}
+{"kind": "bench", "shape": "GateUp", "label": "Raw64K_W8SK8", "median_us": 423.9, "eff_GBs": 59.4}
+{"kind": "bench", "shape": "GateUp", "label": "Raw64K_W4SK1", "median_us": 4.5, "eff_GBs": 5617.4}
+{"kind": "bench", "shape": "GateUp", "label": "BF16_Raw64K", "median_us": 326.3}
+{"kind": "hipgraph", "median_us_per_layer": 1155.0, "ms36": 41.58, "note": "one fused layer graph (pre2+QKV+O+GateUp+pre2+Down), 2DLUTH SK1 directed-load"}
+{"kind": "rawstream", "median_us_per_layer": 979.1, "ms36": 35.25}

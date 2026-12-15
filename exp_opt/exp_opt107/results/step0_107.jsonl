@@ -1,0 +1,7 @@
+{"kind": "hipgraph", "shape": "down", "median_us": 226.5, "note": "one layer-seq graph (pre2+colpar2 NH2D SK1)"}
+{"kind": "step0_104", "key": "model.layers.0.self_attn.q_proj", "iter0_mean3": -0.24, "post_mean3": -0.097, "bcd_gain": 0.143, "rms": 0.307, "iter0_s": 18.4, "bcd_s": 20.4}
+{"kind": "step0_104", "key": "model.layers.1.self_attn.q_proj", "iter0_mean3": -0.222, "post_mean3": -0.07, "bcd_gain": 0.152, "rms": 0.3145, "iter0_s": 18.3, "bcd_s": 20.2}
+{"kind": "step0_104", "key": "model.layers.1.mlp.gate_proj", "iter0_mean3": -1.347, "post_mean3": 0.492, "bcd_gain": 1.839, "rms": 0.3046, "iter0_s": 18.9, "bcd_s": 25.1}
+{"kind": "step0_104", "key": "model.layers.1.mlp.down_proj", "iter0_mean3": 4.181, "post_mean3": 4.447, "bcd_gain": 0.266, "rms": 0.3309, "iter0_s": 219.5, "bcd_s": 72.3}
+{"kind": "step0_104", "key": "model.layers.21.self_attn.v_proj", "iter0_mean3": -0.469, "post_mean3": -0.447, "bcd_gain": 0.022, "rms": 0.2873, "iter0_s": 18.0, "bcd_s": 18.5}
+{"kind": "step0_104", "key": "model.layers.35.mlp.down_proj", "iter0_mean3": 0.056, "post_mean3": 0.08, "bcd_gain": 0.024, "rms": 0.3078, "iter0_s": 54.7, "bcd_s": 71.5}

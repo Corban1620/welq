@@ -1,0 +1,5 @@
+{"kind": "gtest", "config": "1Mul_2C1B", "sqnr_db": 10.859, "rms_pct": 28.645, "beta_star": 0.925, "lut_kb": 16.0, "viterbi_ms": 14664.5, "bit_error": 0.0, "multiplier": "0x2c1b3c6d"}
+{"kind": "gtest", "config": "1Mul_9E37", "sqnr_db": 10.888, "rms_pct": 28.548, "beta_star": 0.925, "lut_kb": 16.0, "viterbi_ms": 14685.7, "bit_error": 0.0, "multiplier": "0x9e3779b1"}
+{"kind": "gtest", "config": "1Mul_45D9", "sqnr_db": 10.884, "rms_pct": 28.563, "beta_star": 0.925, "lut_kb": 16.0, "viterbi_ms": 14688.1, "bit_error": 0.0, "multiplier": "0x45d9f3b"}
+{"kind": "gtest", "config": "Ref2DLUT_hash_L16", "sqnr_db": 11.466, "rms_pct": 26.711, "beta_star": 0.7, "lut_kb": 16.0, "bit_error": 0.0}
+{"kind": "gtest", "config": "RefICDF_L14", "sqnr_db": 11.466, "rms_pct": 26.713, "beta_star": 1.0, "lut_kb": 0.5, "bit_error": 0.0}
