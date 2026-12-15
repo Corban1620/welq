@@ -1,0 +1,27 @@
+{"kind": "bperm_lane", "mode": 0, "name": "ternary_builtin_lane", "match": false, "bad_lanes": [1], "out_head": [0, 0, 2, 3, 4]}
+{"kind": "bperm_lane", "mode": 1, "name": "ternary_builtin_mul4", "match": false, "bad_lanes": [1], "out_head": [0, 0, 2, 3, 4]}
+{"kind": "bperm_lane", "mode": 2, "name": "inline_asm_ternary", "match": false, "bad_lanes": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31], "out_head": [0, 2, 3, 4, 5]}
+{"kind": "bperm_lane", "mode": 3, "name": "unconditional_then_select", "match": true, "bad_lanes": [], "out_head": [0, 1, 2, 3, 4]}
+{"kind": "bperm_lane", "mode": 5, "name": "ternary_srcplus1", "match": false, "bad_lanes": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31], "out_head": [0, 0, 3, 4, 5]}
+{"kind": "bperm_lane", "mode": 6, "name": "unconditional_threadidx", "match": true, "bad_lanes": [], "out_head": [0, 1, 2, 3, 4]}
+{"kind": "diag_2dlut", "label": "nh106_lut2d_L10", "beta": 0.65, "sqnr_db": 11.194, "subset": "1024tiles"}
+{"kind": "diag_2dlut", "label": "nh106_lut2d_L10", "beta": 0.7, "sqnr_db": 11.302, "subset": "1024tiles"}
+{"kind": "diag_2dlut", "label": "nh106_lut2d_L10", "beta": 0.8, "sqnr_db": 11.253, "subset": "1024tiles"}
+{"kind": "diag_2dlut", "label": "nh106_lut2d_L10", "beta": 0.85, "sqnr_db": 11.138, "subset": "1024tiles"}
+{"kind": "diag_2dlut", "label": "nh106_lut2d_L10", "beta": 1.0, "sqnr_db": 10.602, "subset": "1024tiles"}
+{"kind": "diag_2dlut", "label": "nh106_lut2d_L10", "beta": 1.15, "sqnr_db": 9.943, "subset": "1024tiles"}
+{"kind": "diag_icdf", "label": "ICDF128_L10", "beta": 0.7, "sqnr_db": 10.186, "subset": "1024tiles"}
+{"kind": "diag_icdf", "label": "ICDF128_L10", "beta": 0.85, "sqnr_db": 11.171, "subset": "1024tiles"}
+{"kind": "diag_icdf", "label": "ICDF128_L10", "beta": 1.0, "sqnr_db": 11.465, "subset": "1024tiles"}
+{"kind": "diag_icdf", "label": "ICDF128_L10", "beta": 1.0402, "sqnr_db": 11.463, "subset": "1024tiles"}
+{"kind": "diag_hash4d", "reencode_identical": true, "reencode_diff_rows_of_64": 0, "max_abs_reencode_diff": 0.0, "hip_cost": 162.6421, "torch_cost": 162.6421, "words_equal": true, "words_equal_tiles": 8, "hip_points_equal": true, "max_pt_diff": 0.0, "emit_sqnr_db": 10.976, "emit_sqnr_db_torch": 10.976}
+{"kind": "diag_hash4d_reenc", "torch_then_hip_maxdiff": 0.0, "torch_then_hip_diff_tiles": 0}
+{"kind": "diag_mixed_rows", "v4_hash_pct50_maxdiff": 0.79766845703125, "v4_hash_16rows_maxdiff": 0.83251953125, "v2_2dlut_16rows_maxdiff": 0.972747802734375, "note": "re-encode of row-mixed decoded vector: nonzero diff means BCD per-row acceptance (mix of two 256-row codeword paths) breaks roundtrip; zero means wavelet path-complete"}
+{"kind": "diag_weighted", "v4_words_equal": true, "v4_reenc_maxdiff": 0.0}
+{"kind": "exp108_baseline", "exp108_kind": "hipgraph", "variant": "2DLUTH-L0", "median_us_per_layer": 350.1, "ms36": 12.6, "cfgs": {"QKV": [14, 8, 8, 0, 0], "O": [14, 8, 8, 0, 0], "GateUp": [14, 8, 4, 0, 0], "Down": [14, 8, 8, 0, 0]}}
+{"kind": "exp108_baseline", "exp108_kind": "rawstream", "variant": "2DLUTH-L0", "median_us_per_layer": 274.1, "ms36": 9.87, "cfgs": null}
+{"kind": "exp108_baseline", "exp108_kind": "hipgraph", "variant": "ALU", "median_us_per_layer": 646.4, "ms36": 23.27, "cfgs": {"QKV": [15, 8, 8, 0, 0], "O": [15, 8, 8, 0, 0], "GateUp": [15, 8, 8, 0, 0], "Down": [15, 8, 8, 0, 0]}}
+{"kind": "exp108_baseline", "exp108_kind": "rawstream", "variant": "ALU", "median_us_per_layer": 363.9, "ms36": 13.1, "cfgs": null}
+{"kind": "exp108_baseline", "exp108_kind": "hipgraph", "variant": "Hash4D-L0", "median_us_per_layer": 274.6, "ms36": 9.89, "cfgs": {"QKV": [11, 8, 8, 0, 0], "O": [11, 8, 8, 0, 0], "GateUp": [11, 8, 8, 0, 0], "Down": [11, 8, 8, 0, 0]}}
+{"kind": "exp108_baseline", "exp108_kind": "rawstream", "variant": "Hash4D-L0", "median_us_per_layer": 248.3, "ms36": 8.94, "cfgs": null}
+{"kind": "step0_done", "wall_s": 17.6}

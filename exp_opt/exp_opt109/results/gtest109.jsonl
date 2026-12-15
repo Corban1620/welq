@@ -1,0 +1,5 @@
+{"kind": "luts", "lut4d_km_kb": 16.0, "lut2d_strat_kb": 16.0, "icdf_kb": 0.25}
+{"kind": "verify_v4_fast", "words_equal_noweight": true, "words_equal_weighted": true}
+{"kind": "gtest109", "config": "V4-L15-KMeans4D", "sqnr_db": 11.228, "rms_pct": 27.453, "beta_star": 0.85, "lut_kb": 16.0, "viterbi_ms": 206.7, "reencode_words_equal": true, "reencode_pts_maxdiff": 0.0, "bit_error": 0.0}
+{"kind": "gtest109", "config": "V2-L14-2DLUTH-Strat", "sqnr_db": 11.316, "rms_pct": 27.178, "beta_star": 1.05, "lut_kb": 16.0, "viterbi_ms": 382.3, "reencode_words_equal": true, "reencode_pts_maxdiff": 0.0, "bit_error": 0.0}
+{"kind": "gtest109", "config": "V2-L14-ICDF", "sqnr_db": 11.466, "rms_pct": 26.713, "beta_star": 1.0, "lut_kb": 0.5, "viterbi_ms": 382.7, "reencode_words_equal": true, "reencode_pts_maxdiff": 0.0, "bit_error": 0.0}

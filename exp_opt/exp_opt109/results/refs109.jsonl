@@ -1,0 +1,7 @@
+{"kind": "v95_ref", "key": "model.layers.0.self_attn.q_proj", "mean3": -0.19, "source": "exp_opt101/results/step3_101.jsonl"}
+{"kind": "v95_ref", "key": "model.layers.1.self_attn.q_proj", "mean3": -0.026, "source": "exp_opt101/results/step3_101.jsonl"}
+{"kind": "v95_ref", "key": "model.layers.1.mlp.gate_proj", "mean3": 1.193, "source": "exp_opt101/results/step3_101.jsonl"}
+{"kind": "v95_ref", "key": "model.layers.1.mlp.down_proj", "mean3": 4.442, "source": "exp_opt101/results/step3_101.jsonl"}
+{"kind": "v95_ref", "key": "model.layers.21.self_attn.v_proj", "mean3": -0.386, "source": "exp_opt101/results/step3_101.jsonl"}
+{"kind": "v95_ref", "key": "model.layers.35.mlp.down_proj", "mean3": 0.049, "source": "exp_opt101/results/step3_101.jsonl"}
+{"kind": "locked_ref", "params": 6945767424, "bf16_ms_locked": 24.26, "bf16_ms_measured_from_109": null, "payload_bpw": 2.0, "total_bpw": 2.0063, "lut_budget_kb": 16.0, "source": "locked accounting from task spec / exp105 Step0", "bf16_measured_source": "kernel109.jsonl BF16 rows"}
