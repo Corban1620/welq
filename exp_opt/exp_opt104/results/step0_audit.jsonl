@@ -1,0 +1,1 @@
+{"kind": "audit_counts", "n_matrices": 252, "params": 6945767424, "packed_mb": 1741.9, "bf16_gb": 13.89, "sym1024_wrong_ms": 6.69, "sym1024_correct_ms": 9.58, "V2-L14-ICDF": 27.79, "V4-L16-Sym4": 22.89, "V1-L16": 36.57}
