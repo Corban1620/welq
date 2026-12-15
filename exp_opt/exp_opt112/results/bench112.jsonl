@@ -1,0 +1,15 @@
+{"bench": "WT2", "model": "teacher_bf16", "ppl": 10.213168750064519, "kld": 0.0, "n_tokens": 20460, "eval_t0": 5.6, "source": "exp_opt111/results/bench111.jsonl"}
+{"bench": "WT2", "model": "welq_v112", "ppl": 11.85730559113256, "kld": 0.30857555877894366, "n_tokens": 20460, "eval_t0": 33.0}
+{"bench": "WT2", "model": "welq_v111", "ppl": 11.85730559113256, "kld": 0.30857555877894366, "n_tokens": 20460, "eval_t0": 30.4, "source": "exp_opt111/results/bench111.jsonl"}
+{"bench": "WT2", "model": "welq_v95", "ppl": 11.80287078458252, "kld": 0.2987319580853743, "n_tokens": 20460, "eval_t0": 29.0, "source": "exp_opt111/results/bench111.jsonl"}
+{"bench": "WT2", "model": "stock_exl3", "ppl": 12.10022976619626, "kld": 0.31168356827393773, "n_tokens": 20460, "eval_t0": 28.9, "source": "exp_opt111/results/bench111.jsonl"}
+{"bench": "C4", "model": "teacher_bf16", "ppl": 15.3999072450237, "kld": 0.0, "n_tokens": 20460, "eval_t0": 9.4, "source": "exp_opt111/results/bench111.jsonl"}
+{"bench": "C4", "model": "welq_v112", "ppl": 17.405739505993004, "kld": 0.22116284039479664, "n_tokens": 20460, "eval_t0": 50.5}
+{"bench": "C4", "model": "welq_v111", "ppl": 17.405739505993004, "kld": 0.22116284039479664, "n_tokens": 20460, "eval_t0": 48.7, "source": "exp_opt111/results/bench111.jsonl"}
+{"bench": "C4", "model": "welq_v95", "ppl": 17.24845783042667, "kld": 0.2044104821288108, "n_tokens": 20460, "eval_t0": 46.9, "source": "exp_opt111/results/bench111.jsonl"}
+{"bench": "C4", "model": "stock_exl3", "ppl": 18.03439774616275, "kld": 0.22538025707793027, "n_tokens": 20460, "eval_t0": 46.3, "source": "exp_opt111/results/bench111.jsonl"}
+{"bench": "OOD3", "model": "teacher_bf16", "ppl": 27.45659720531285, "kld": 0.0, "n_tokens": 20460, "eval_t0": 13.1, "source": "exp_opt111/results/bench111.jsonl"}
+{"bench": "OOD3", "model": "welq_v112", "ppl": 31.312395956846938, "kld": 0.27083857621149116, "n_tokens": 20460, "eval_t0": 71.0}
+{"bench": "OOD3", "model": "welq_v111", "ppl": 31.312395956846938, "kld": 0.27083857621149116, "n_tokens": 20460, "eval_t0": 66.4, "source": "exp_opt111/results/bench111.jsonl"}
+{"bench": "OOD3", "model": "welq_v95", "ppl": 30.864607929286656, "kld": 0.24478758274052267, "n_tokens": 20460, "eval_t0": 64.9, "source": "exp_opt111/results/bench111.jsonl"}
+{"bench": "OOD3", "model": "stock_exl3", "ppl": 31.360661902332726, "kld": 0.23818493019916911, "n_tokens": 20460, "eval_t0": 64.2, "source": "exp_opt111/results/bench111.jsonl"}

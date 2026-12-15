@@ -1,0 +1,7 @@
+{"kind": "qk_parity", "cos_q": 0.9999998807907104, "maxdiff_q": 4.76837158203125e-07, "kcache_maxdiff": 0.0, "vcache_maxdiff": 0.0, "k_bf16_bitdiff": 0, "pass_": true}
+{"kind": "attn_parity", "ctx": 128, "cos": 0.9999998807907104, "maxdiff": 3.2782554626464844e-07, "pass_": true, "ms": 0.0218, "gbps": 24.0, "gate_ms": 0.45, "pass_speed": true}
+{"kind": "attn_parity", "ctx": 2048, "cos": 0.9999999403953552, "maxdiff": 5.587935447692871e-08, "pass_": true, "ms": 0.027, "gbps": 310.4, "gate_ms": 1.25, "pass_speed": true}
+{"kind": "attn_parity", "ctx": 8192, "cos": 0.9999999403953552, "maxdiff": 5.168840289115906e-08, "pass_": true, "ms": 0.0649, "gbps": 516.9, "gate_ms": null, "pass_speed": null}
+{"kind": "lmhead_parity_small", "vocab": 4096, "cos": 0.9999998807907104, "maxdiff": 0.0001983642578125, "pass_": true}
+{"kind": "lmhead_parity_full", "vocab": 151936, "hidden": 4096, "cos": 1.0, "maxdiff": 4.57763671875e-05, "pass_": true}
+{"kind": "lmhead_bench", "ms": 0.99, "gbps": 628.9, "bytes": 622633728, "pass_speed": true, "gate_ms": 1.25, "gate_gbps": 500}

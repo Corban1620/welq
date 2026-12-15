@@ -1,0 +1,12 @@
+{"kind": "patch_eval", "patch": "base_v111", "bench": "WT2", "ppl": 11.857330917559882, "kld": 0.30857363042011055, "n_tokens": 20460, "eval_s": 13.2}
+{"kind": "patch_eval", "patch": "S1_Dbest24", "bench": "WT2", "ppl": 11.989328679324375, "kld": 0.3060610128870691, "n_tokens": 20460, "eval_s": 10.8}
+{"kind": "patch_eval", "patch": "S2_flagged24", "bench": "WT2", "ppl": 11.81108345972064, "kld": 0.30916217997859535, "n_tokens": 20460, "eval_s": 10.8}
+{"kind": "patch_eval", "patch": "S3_combo48", "bench": "WT2", "ppl": 11.962989361078936, "kld": 0.3059246424472693, "n_tokens": 20460, "eval_s": 10.8}
+{"kind": "patch_eval", "patch": "base_v111", "bench": "C4", "ppl": 17.405701046686698, "kld": 0.22116450051524889, "n_tokens": 20460, "eval_s": 12.7}
+{"kind": "patch_eval", "patch": "S1_Dbest24", "bench": "C4", "ppl": 17.473091349822035, "kld": 0.22134039597776978, "n_tokens": 20460, "eval_s": 10.8}
+{"kind": "patch_eval", "patch": "S2_flagged24", "bench": "C4", "ppl": 17.37954481417235, "kld": 0.2197348066322498, "n_tokens": 20460, "eval_s": 11.1}
+{"kind": "patch_eval", "patch": "S3_combo48", "bench": "C4", "ppl": 17.41492169435382, "kld": 0.2187128122018346, "n_tokens": 20460, "eval_s": 10.8}
+{"kind": "patch_eval", "patch": "base_v111", "bench": "OOD3", "ppl": 31.312316325407373, "kld": 0.2708361310576647, "n_tokens": 20460, "eval_s": 11.1}
+{"kind": "patch_eval", "patch": "S1_Dbest24", "bench": "OOD3", "ppl": 31.576290340095504, "kld": 0.2736870679920603, "n_tokens": 20460, "eval_s": 10.9}
+{"kind": "patch_eval", "patch": "S2_flagged24", "bench": "OOD3", "ppl": 31.19061037787036, "kld": 0.2660040184199985, "n_tokens": 20460, "eval_s": 10.8}
+{"kind": "patch_eval", "patch": "S3_combo48", "bench": "OOD3", "ppl": 31.480336563952847, "kld": 0.26986982321343, "n_tokens": 20460, "eval_s": 10.8}
