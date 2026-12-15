@@ -78,7 +78,7 @@ Paired 20×1024-token windows (20,460 scored tokens) against cached BF16 teacher
 logits: WikiText-2 test (primary), C4 validation, LAMBADA test (OOD3, strictly
 unseen for v92's TriMix calibration). Report PPL + KLD (nats/token) vs teacher.
 
-## Phase 2 — native inference kernels & alternative codebooks (exp94–108)
+## Phase 2 — native inference kernels & alternative codebooks (exp94–109)
 
 - **exp94–95:** EXL3 bpw audit (uniform/family — no hidden budget); `welq_sphere_v95.pt`
   locked Phase-1 checkpoint (D_best recipe, 252/252 packed-verified @2.00630bpw;
@@ -116,6 +116,12 @@ encode/capture speedups in `fastcore/`.
   G_test; ds_bpermute parity FAILS (cos 0.972), LDS-ring passes but slower than direct load;
   L0-vs-LDS: LDS still faster on GateUp; Hash4D fastest fused 9.80 ms FAIL (>7.5);
   P4aB16 quality ALU +0.606 dB (2/6) FAIL, Hash4D biterr 1.3 FAIL. exp109 not triggered.
+- **exp109 (Phase 2M)**: ds_bpermute fixed (ternary predicated-source bug → unconditional-then-select);
+  V4-L15-KMeans4D 11.228 dB / 206.7 ms native HIP, V2-L14-2DLUTH-Strat 11.316 dB (ICDF control 11.466,
+  both 16 KB codebooks <11.40 target); column-pair `fdot2` single-fp16-x rel 2.08e-4 fail / hi-lo 1e-5 PASS;
+  pre-WHT4 4.5 µs; GateUp/Down ≥250 GB/s; best-SK HIP-Graph **6.70 ms/tok = 149.4 tok/s** (KMeans4D) /
+  6.96 ms (Strat) → **speed gate PASS**. Full P4aB16 Strat +0.574 dB (2/6), KM4D +0.538 (2/6), bit_error 0.0
+  (per-tile BCD acceptance), solve 19.5 s/24.6 s → quality avg/wins gate FAILS; exp110 not triggered.
 
 ## License
 
