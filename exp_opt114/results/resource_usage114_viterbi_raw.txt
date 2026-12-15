@@ -1,0 +1,189 @@
+exp_opt114/work/audit114_viterbi_hip.hip:47:0: Function Name: _Z17viterbi_multi_fwdILi10ELi4EEvPKfPKjS1_PfPii
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     TotalSGPRs: 23
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     VGPRs: 50
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     ScratchSize [bytes/lane]: 0
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     Dynamic Stack: False
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     Occupancy [waves/SIMD]: 16
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     SGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     VGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     LDS Size [bytes/block]: 4096
+exp_opt114/work/audit114_viterbi_hip.hip:83:0: Function Name: _Z17viterbi_multi_bwdILi10ELi4EEvPKfPKjS1_S1_PKiPmi
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     TotalSGPRs: 36
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     VGPRs: 71
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     ScratchSize [bytes/lane]: 0
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     Dynamic Stack: False
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     Occupancy [waves/SIMD]: 16
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     SGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     VGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     LDS Size [bytes/block]: 20616
+exp_opt114/work/audit114_viterbi_hip.hip:47:0: Function Name: _Z17viterbi_multi_fwdILi9ELi5EEvPKfPKjS1_PfPii
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     TotalSGPRs: 23
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     VGPRs: 84
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     ScratchSize [bytes/lane]: 0
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     Dynamic Stack: False
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     Occupancy [waves/SIMD]: 16
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     SGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     VGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     LDS Size [bytes/block]: 4096
+exp_opt114/work/audit114_viterbi_hip.hip:83:0: Function Name: _Z17viterbi_multi_bwdILi9ELi5EEvPKfPKjS1_S1_PKiPmi
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     TotalSGPRs: 58
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     VGPRs: 91
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     ScratchSize [bytes/lane]: 0
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     Dynamic Stack: False
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     Occupancy [waves/SIMD]: 16
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     SGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     VGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     LDS Size [bytes/block]: 12424
+exp_opt114/work/audit114_viterbi_hip.hip:47:0: Function Name: _Z17viterbi_multi_fwdILi10ELi5EEvPKfPKjS1_PfPii
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     TotalSGPRs: 23
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     VGPRs: 84
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     ScratchSize [bytes/lane]: 0
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     Dynamic Stack: False
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     Occupancy [waves/SIMD]: 16
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     SGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     VGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     LDS Size [bytes/block]: 4096
+exp_opt114/work/audit114_viterbi_hip.hip:83:0: Function Name: _Z17viterbi_multi_bwdILi10ELi5EEvPKfPKjS1_S1_PKiPmi
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     TotalSGPRs: 58
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     VGPRs: 91
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     ScratchSize [bytes/lane]: 0
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     Dynamic Stack: False
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     Occupancy [waves/SIMD]: 16
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     SGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     VGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     LDS Size [bytes/block]: 20616
+exp_opt114/work/audit114_viterbi_hip.hip:47:0: Function Name: _Z17viterbi_multi_fwdILi8ELi6EEvPKfPKjS1_PfPii
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     TotalSGPRs: 28
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     VGPRs: 24
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     ScratchSize [bytes/lane]: 0
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     Dynamic Stack: False
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     Occupancy [waves/SIMD]: 16
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     SGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     VGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     LDS Size [bytes/block]: 4096
+exp_opt114/work/audit114_viterbi_hip.hip:83:0: Function Name: _Z17viterbi_multi_bwdILi8ELi6EEvPKfPKjS1_S1_PKiPmi
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     TotalSGPRs: 28
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     VGPRs: 28
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     ScratchSize [bytes/lane]: 0
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     Dynamic Stack: False
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     Occupancy [waves/SIMD]: 16
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     SGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     VGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     LDS Size [bytes/block]: 8328
+exp_opt114/work/audit114_viterbi_hip.hip:47:0: Function Name: _Z17viterbi_multi_fwdILi9ELi6EEvPKfPKjS1_PfPii
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     TotalSGPRs: 24
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     VGPRs: 24
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     ScratchSize [bytes/lane]: 0
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     Dynamic Stack: False
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     Occupancy [waves/SIMD]: 16
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     SGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     VGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     LDS Size [bytes/block]: 4096
+exp_opt114/work/audit114_viterbi_hip.hip:83:0: Function Name: _Z17viterbi_multi_bwdILi9ELi6EEvPKfPKjS1_S1_PKiPmi
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     TotalSGPRs: 28
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     VGPRs: 28
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     ScratchSize [bytes/lane]: 0
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     Dynamic Stack: False
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     Occupancy [waves/SIMD]: 16
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     SGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     VGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     LDS Size [bytes/block]: 12424
+exp_opt114/work/audit114_viterbi_hip.hip:47:0: Function Name: _Z17viterbi_multi_fwdILi8ELi7EEvPKfPKjS1_PfPii
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     TotalSGPRs: 28
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     VGPRs: 24
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     ScratchSize [bytes/lane]: 0
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     Dynamic Stack: False
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     Occupancy [waves/SIMD]: 16
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     SGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     VGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     LDS Size [bytes/block]: 4096
+exp_opt114/work/audit114_viterbi_hip.hip:83:0: Function Name: _Z17viterbi_multi_bwdILi8ELi7EEvPKfPKjS1_S1_PKiPmi
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     TotalSGPRs: 28
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     VGPRs: 29
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     ScratchSize [bytes/lane]: 0
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     Dynamic Stack: False
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     Occupancy [waves/SIMD]: 16
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     SGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     VGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     LDS Size [bytes/block]: 8328
+exp_opt114/work/audit114_viterbi_hip.hip:47:0: Function Name: _Z17viterbi_multi_fwdILi8ELi8EEvPKfPKjS1_PfPii
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     TotalSGPRs: 28
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     VGPRs: 22
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     ScratchSize [bytes/lane]: 0
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     Dynamic Stack: False
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     Occupancy [waves/SIMD]: 16
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     SGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     VGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:47:0:     LDS Size [bytes/block]: 4096
+exp_opt114/work/audit114_viterbi_hip.hip:83:0: Function Name: _Z17viterbi_multi_bwdILi8ELi8EEvPKfPKjS1_S1_PKiPmi
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     TotalSGPRs: 29
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     VGPRs: 33
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     ScratchSize [bytes/lane]: 0
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     Dynamic Stack: False
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     Occupancy [waves/SIMD]: 16
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     SGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     VGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:83:0:     LDS Size [bytes/block]: 8328
+exp_opt114/work/audit114_viterbi_hip.hip:138:0: Function Name: _Z19decode_multi_kernelILi10ELi4EEvPKlPKjPfi
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     TotalSGPRs: 9
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     VGPRs: 16
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     ScratchSize [bytes/lane]: 0
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     Dynamic Stack: False
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     Occupancy [waves/SIMD]: 16
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     SGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     VGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     LDS Size [bytes/block]: 0
+exp_opt114/work/audit114_viterbi_hip.hip:138:0: Function Name: _Z19decode_multi_kernelILi9ELi5EEvPKlPKjPfi
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     TotalSGPRs: 10
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     VGPRs: 14
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     ScratchSize [bytes/lane]: 0
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     Dynamic Stack: False
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     Occupancy [waves/SIMD]: 16
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     SGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     VGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     LDS Size [bytes/block]: 0
+exp_opt114/work/audit114_viterbi_hip.hip:138:0: Function Name: _Z19decode_multi_kernelILi10ELi5EEvPKlPKjPfi
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     TotalSGPRs: 10
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     VGPRs: 14
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     ScratchSize [bytes/lane]: 0
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     Dynamic Stack: False
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     Occupancy [waves/SIMD]: 16
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     SGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     VGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     LDS Size [bytes/block]: 0
+exp_opt114/work/audit114_viterbi_hip.hip:138:0: Function Name: _Z19decode_multi_kernelILi8ELi6EEvPKlPKjPfi
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     TotalSGPRs: 10
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     VGPRs: 14
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     ScratchSize [bytes/lane]: 0
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     Dynamic Stack: False
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     Occupancy [waves/SIMD]: 16
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     SGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     VGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     LDS Size [bytes/block]: 0
+exp_opt114/work/audit114_viterbi_hip.hip:138:0: Function Name: _Z19decode_multi_kernelILi9ELi6EEvPKlPKjPfi
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     TotalSGPRs: 10
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     VGPRs: 14
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     ScratchSize [bytes/lane]: 0
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     Dynamic Stack: False
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     Occupancy [waves/SIMD]: 16
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     SGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     VGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     LDS Size [bytes/block]: 0
+exp_opt114/work/audit114_viterbi_hip.hip:138:0: Function Name: _Z19decode_multi_kernelILi8ELi7EEvPKlPKjPfi
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     TotalSGPRs: 9
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     VGPRs: 14
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     ScratchSize [bytes/lane]: 0
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     Dynamic Stack: False
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     Occupancy [waves/SIMD]: 16
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     SGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     VGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     LDS Size [bytes/block]: 0
+exp_opt114/work/audit114_viterbi_hip.hip:138:0: Function Name: _Z19decode_multi_kernelILi8ELi8EEvPKlPKjPfi
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     TotalSGPRs: 10
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     VGPRs: 16
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     ScratchSize [bytes/lane]: 0
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     Dynamic Stack: False
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     Occupancy [waves/SIMD]: 16
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     SGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     VGPRs Spill: 0
+exp_opt114/work/audit114_viterbi_hip.hip:138:0:     LDS Size [bytes/block]: 0

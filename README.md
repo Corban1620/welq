@@ -281,6 +281,28 @@ plus `exp_opt2/fastcore/` shared infrastructure); single `main` branch.
   cos 0.9999308/0.9999714, max|diff| 0.2746/0.2064, token match **64/64**; ctx128
   9.239 ms = **108.2 tok/s**, ctx2048 10.077 ms = **99.2 tok/s**, ctx8192 11.806 ms =
   84.7 tok/s, VRAM **4.370 GB @ctx2048** (≤4.5 PASS; ctx8192 peak 4.991 GB).
+- **exp114 Phase 4A** (`exp_opt114/README.md`, new modular top-level `welq/`
+  package): metadata-only Qwen4-35B-A3B + Mia EXL3 v2 12GB/16GB audit (1466 Qwen4
+  tensors, 56.823B params, 105.84 GiB exact index match; Mia budgets 10.1478 GiB <=
+  10.15 and 12.0228 GiB <= 12.03 PASS; Engram 9.835 GiB int16 / 4.125 bpw; no Qwen4
+  weight shard downloaded). Multi-BPW V2-Col256 (`k=4..8`, zero cross-tile state) with
+  one templated native HIP-Viterbi kernel: locked 1024-entry ICDF LUT (2 KB, strict
+  all-bitrate <=0.01 dB rule), G_test SQNR 11.47/14.36/17.26/20.25/23.25 dB all minimum
+  targets PASS, `bit_error==0`, decode-vs-torch `0.0`, words/repack equal; alt-L
+  2.5 L10 14.470 dB, 3.0 L9 17.320 dB. Native multi-BPW dense Col256-Par + fused Top-8
+  MoE kernels (0 priv / 0 spills across 130 audited functions, all parity
+  cos>=0.999999 / rel<=1e-5): dense b>=2.5 249.5–462.5 GB/s (b=2.0 231.2/203.8 below
+  250 target); MoE projected 40-layer 462–518 tok/s (>=100 PASS) but active-payload GB/s
+  130.3/150.4/174.4/224.4/240.2 (only 3.5/4.0 >=200). Multi-BPW 6-module Qwen3-8B proof
+  at 2.0/2.5/3.0/4.0 bpw: mean Δ vs Stock EXL3 2.0 **+1.00/+4.21/+7.22/+13.24 dB**,
+  RMS 31.35/23.01/16.48/8.28%, 24/24 `bit_error==0`; mult-tightening sweep at
+  2.5/3.0 shows no consistent gain, v113 schedule retained. Public deterministic
+  zero-leakage Mia-11 harness frozen (160 conv / 112,166 assistant tokens; smoke 24 /
+  15,239) and validated Qwen3-8B BF16 vs `welq_col256_v113.pt` vs Stock EXL3 2.0:
+  full v113 **KL 0.24246 / Top-1 87.95% / ΔPPL -5.24%** vs EXL3 **0.24886 / 88.29% /
+  -1.74%**. Honest strict Phase-4A misses: G_test gap <=0.65 dB only at 2.0 bpw
+  (0.69–0.83 dB at 2.5–4.0), dense 2.0-bpw GB/s <250, MoE 2.0/2.5 GB/s <200; checkpoint
+  md5s unchanged.
 
 ## Status
 
@@ -304,6 +326,14 @@ max|diff| remains 0.27/0.21 from INT8 lm_head+BF16 KV (cos passes), and the 32-t
 sample is coherent but repetitive; full 5,153-item Lambada split not run (N=500 protocol);
 (4) linear core remains ~7.85 ms of ~9.24 ms and is emit/ALU bound at ~230 GB/s effective
 on the 0.25 KB ICDF codebook.
+
+**exp114 Phase 4A** is implemented, audited, and end-to-end validated on the frozen
+Mia-11 harness (smoke + full), but its strict gate has three honestly reported misses:
+G_test gap to 6.0206·b is 0.69–0.83 dB at 2.5–4.0 bpw (only 2.0 crosses <=0.65 dB),
+dense 2.0-bpw bandwidth is 231/204 GB/s (<250), and MoE cold-cache bandwidth at
+2.0/2.5 bpw is 130/150 GB/s (<200) although projected 40-layer throughput is 462–518
+tok/s and all parity/bit-exact/spill/quality-target gates pass. See
+`exp_opt114/README.md` and `exp_opt114/results/tables114.md`.
 
 ## License
 

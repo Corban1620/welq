@@ -12,3 +12,6 @@ __pycache__/
 .DS_Store
 *.gpu
 *.hip
+!welq/kernels/*.hip
+!welq/models/
+!welq/models/registry.py
