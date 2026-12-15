@@ -1,0 +1,30 @@
+{"kind": "init", "load_s": 1.52, "vram_after_load_gb": 4.37, "Tmax": 2304, "Nsplits": 36}
+{"kind": "bf16_ref", "locked_bf16_ms_per_tok": 24.26, "measured_bf16_linear_floor_ms": 22.39, "note": "BF16 Qwen3-8B ~16.4 GB weights; measured standalone fused BF16 linear floor from exp110"}
+{"kind": "bench", "ctx": 128, "mode": "graph", "ms_per_tok": 9.239, "tok_s": 108.2, "n_tokens": 128, "prefill_s": 1.17, "pos_after": 256}
+{"kind": "bench", "ctx": 128, "mode": "eager", "ms_per_tok": 9.471, "tok_s": 105.6, "n_tokens": 128}
+{"kind": "bench", "ctx": 2048, "mode": "graph", "ms_per_tok": 10.077, "tok_s": 99.2, "n_tokens": 128, "prefill_s": 19.75, "pos_after": 2176}
+{"kind": "bench", "ctx": 2048, "mode": "eager", "ms_per_tok": 10.275, "tok_s": 97.3, "n_tokens": 128}
+{"kind": "vram_ctx2048", "peak_alloc_gb": 4.37, "init_after_load_gb": 4.37, "gate_gb": 5.0, "pass_": true, "Tmax": 2304}
+{"kind": "resize", "ctx": 8192, "Tmax": 8320, "Nsplits": 130}
+{"kind": "bench", "ctx": 8192, "mode": "graph", "ms_per_tok": 11.806, "tok_s": 84.7, "n_tokens": 128, "prefill_s": 86.87, "pos_after": 8320}
+{"kind": "bench", "ctx": 8192, "mode": "eager", "ms_per_tok": 12.025, "tok_s": 83.2, "n_tokens": 128}
+{"kind": "component", "ctx": 128, "comp": "linear", "ms_per_tok": 7.875}
+{"kind": "component", "ctx": 128, "comp": "attn", "ms_per_tok": 0.359}
+{"kind": "component", "ctx": 128, "comp": "norms_rope_silu", "ms_per_tok": 0.193}
+{"kind": "component", "ctx": 128, "comp": "lm_head", "ms_per_tok": 1.008}
+{"kind": "component", "ctx": 128, "comp": "embed", "ms_per_tok": 0.006}
+{"kind": "component_summary", "ctx": 128, "components": {"linear": 7.875041198730469, "attn": 0.35900614261627195, "norms_rope_silu": 0.19341224431991577, "lm_head": 1.0079605102539062, "embed": 0.005613660216331482}}
+{"kind": "component", "ctx": 2048, "comp": "linear", "ms_per_tok": 7.846}
+{"kind": "component", "ctx": 2048, "comp": "attn", "ms_per_tok": 1.112}
+{"kind": "component", "ctx": 2048, "comp": "norms_rope_silu", "ms_per_tok": 0.194}
+{"kind": "component", "ctx": 2048, "comp": "lm_head", "ms_per_tok": 1.008}
+{"kind": "component", "ctx": 2048, "comp": "embed", "ms_per_tok": 0.006}
+{"kind": "component_summary", "ctx": 2048, "components": {"linear": 7.845803070068359, "attn": 1.1121049880981446, "norms_rope_silu": 0.19389824867248534, "lm_head": 1.0079228973388672, "embed": 0.0056240600347518925}}
+{"kind": "component", "ctx": 8192, "comp": "linear", "ms_per_tok": 7.847}
+{"kind": "component", "ctx": 8192, "comp": "attn", "ms_per_tok": 2.782}
+{"kind": "component", "ctx": 8192, "comp": "norms_rope_silu", "ms_per_tok": 0.195}
+{"kind": "component", "ctx": 8192, "comp": "lm_head", "ms_per_tok": 1.008}
+{"kind": "component", "ctx": 8192, "comp": "embed", "ms_per_tok": 0.006}
+{"kind": "component_summary", "ctx": 8192, "components": {"linear": 7.846501159667969, "attn": 2.7822004318237306, "norms_rope_silu": 0.19505629539489747, "lm_head": 1.0079156494140624, "embed": 0.005607270002365113}}
+{"kind": "sample", "prompt": "Question: What is the capital of France? Answer: The capital of France is", "n": 32, "text": " Paris.  The capital of France is Paris.  The capital of France is Paris.  The capital of France is Paris.  The capital of France is"}
+{"kind": "vram_final_peak", "peak_alloc_gb": 4.991, "note": "includes ctx8192 enlarged caches if benchmarks ran"}

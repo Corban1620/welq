@@ -1,0 +1,7 @@
+{"kind": "hq_capture", "layer": 18, "site": "attn", "ntok": 262144, "source": "model_v111 sequential standalone-layer forward; exp92 TriMix cal256; zero LAMBADA", "compare_exp112": null}
+{"kind": "hq_capture", "layer": 18, "site": "mlp", "ntok": 262144, "source": "model_v111 sequential standalone-layer forward; exp92 TriMix cal256; zero LAMBADA", "compare_exp112": {"rel_diff": 0.0005845108535140753, "maxdiff": 0.004852294921875}}
+{"kind": "hq_capture", "layer": 28, "site": "attn", "ntok": 262144, "source": "model_v111 sequential standalone-layer forward; exp92 TriMix cal256; zero LAMBADA", "compare_exp112": null}
+{"kind": "hq_capture", "layer": 28, "site": "mlp", "ntok": 262144, "source": "model_v111 sequential standalone-layer forward; exp92 TriMix cal256; zero LAMBADA", "compare_exp112": {"rel_diff": 0.000526204879861325, "maxdiff": 0.0169677734375}}
+{"kind": "eval_gram", "bench": "WT2", "ntok": 20480, "keys": ["L18.attn", "L18.mlp", "L28.attn", "L28.mlp"], "source": "teacher BF16 model; evaluation-only diagnostic Hessians for Step0 ablation; NEVER used as quantization Hessian"}
+{"kind": "eval_gram", "bench": "C4", "ntok": 20480, "keys": ["L18.attn", "L18.mlp", "L28.attn", "L28.mlp"], "source": "teacher BF16 model; evaluation-only diagnostic Hessians for Step0 ablation; NEVER used as quantization Hessian"}
+{"kind": "eval_gram", "bench": "OOD3", "ntok": 20480, "keys": ["L18.attn", "L18.mlp", "L28.attn", "L28.mlp"], "source": "teacher BF16 model; evaluation-only diagnostic Hessians for Step0 ablation; NEVER used as quantization Hessian"}

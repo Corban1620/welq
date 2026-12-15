@@ -1,0 +1,2 @@
+{"kind": "kernel_parity", "key": "model.layers.0.self_attn.q_proj", "shape": [4096, 4096], "cos": 0.9999999403953552, "rel_L2": 3.669981936127442e-07, "maxdiff": 3.814697265625e-06, "pass_cos": true, "pass_rel": true}
+{"kind": "kernel_parity", "key": "model.layers.35.mlp.down_proj", "shape": [4096, 12288], "cos": 1.0000001192092896, "rel_L2": 3.8613322317360144e-07, "maxdiff": 4.291534423828125e-06, "pass_cos": true, "pass_rel": true}

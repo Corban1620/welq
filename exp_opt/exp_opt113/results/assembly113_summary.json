@@ -1,0 +1,16 @@
+{
+  "n": 252,
+  "max_rms": 0.32933902740478516,
+  "mean_rms": 0.2956,
+  "max_rms_dev": 4.934067726136693e-05,
+  "max_bit_error": 0.0,
+  "words_repack_equal_all": true,
+  "rms_overall_mean_v95": 0.3116,
+  "rms_overall_max_v95": 0.3342,
+  "rms_overall_mean_v111": 0.2936,
+  "rms_overall_max_v111": 0.3297,
+  "rms_overall_mean_exl3": 0.2981,
+  "rms_overall_max_exl3": 0.3349,
+  "n_over_35": 0,
+  "assemble_s": 278.5
+}

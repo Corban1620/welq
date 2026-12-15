@@ -1,7 +1,7 @@
 # Wavefront Entangled Lattice Quantisation (WELQ) for LLMs
 
 Research code for **strictly-packed ~2.006 bpw weight quantization**, prototyped on
-Qwen3-8B on a single AMD RX 9070 XT (gfx1201, 16 GB VRAM). Across 112 experiments:
+Qwen3-8B on a single AMD RX 9070 XT (gfx1201, 16 GB VRAM). Across 113 experiments:
 **Phase 1 (exp1–96)** built the pure-PyTorch quantization harness and Sphere8/Col256
 checkpoints (`v88`, `v89`, `v92`, locked `v95`); **Phase 2 (exp94–110)** moved to
 native gfx1201 HIP kernels, codebook bake-offs, and the `Par-v5` warp-coalesced decode
@@ -9,7 +9,13 @@ kernel; **Phase 3 (exp111)** built the first full 252-matrix **WELQ-Trellis-Col2
 `V2-L14-ICDF`** checkpoint and a live packed `B=1` HIP-Graph Qwen3-8B decode engine;
 **Phase 3B (exp112)** tested a surgical propagated-`H_q` KLD patch (gate rejected —
 clean-keep `v111` as `v112`) and upgraded the engine with native Split-KV FlashDecoding
-GQA attention over a BF16 KV cache plus a lossless per-row symmetric INT8 `lm_head`.
+GQA attention over a BF16 KV cache plus a lossless per-row symmetric INT8 `lm_head`;
+**Phase 3C (exp113)** diagnosed the L12–35 v/gate/up KLD gap (v111 output-norm
+shrinkage) and locked p=0.80/mult=1.04 + ridge-free `su_eff` scaling + lam=0.20 tiny
+H_t blend, then built **v113** via full 36-layer sequential propagated-`H_q` replay —
+closing ALL-GREEN quality gates (3-domain mean KLD 0.25069 < 0.25842, mean PPL 20.105
+< 20.498, 5/6 wins vs Stock EXL3) while unchanged exp112 engines reproduce 108.2 tok/s
+@ctx128 / 99.2 tok/s @ctx2048 in 4.37 GB VRAM.
 Beating stock EXL3/QTIP at 2.0 bpw on paired WikiText-2 PPL/KLD was the first
 milestone, not the final objective: later experiments explicitly test C4 and LAMBADA
 generalization, downstream zero-shot accuracy, and wall-clock throughput rather than
@@ -27,6 +33,7 @@ overfitting to one benchmark or one model.
 | **welq_sphere_v95 (locked Phase 1)** | 11.803 / 0.2987 | 17.248 / 0.2044 | 30.865 / 0.2448 |
 | **welq_col256_v111 (Phase 3 full 252)** | 11.857 / 0.3086 | 17.406 / 0.2212 | 31.312 / 0.2708 |
 | **welq_col256_v112 (clean = v111)** | 11.857 / 0.3086 | 17.406 / 0.2212 | 31.312 / 0.2708 |
+| **welq_col256_v113 (Phase 3C sequential H_q, ALL-GREEN)** | 11.888 / 0.2902 | 17.406 / 0.2086 | 31.021 / 0.2533 |
 
 - `welq_col256_v111.pt` (V2-L14-ICDF Col256, 252/252 matrices): payload exact
   **2.000000 bpw** (1,736,441,856 B); linear payload + fp16 `(su_eff, sv)` + 256 B shared
@@ -69,10 +76,36 @@ overfitting to one benchmark or one model.
   (1.02 s, 6.80 GB peak VRAM); step-0 cos 0.999985/0.999991, max|diff| 0.097/0.084, token
   match 34/64; ctx128 graph 10.477 ms = 95.5 tok/s, ctx2048 17.284 ms = 57.9 tok/s
   (attention 0.592/7.538 ms). See `exp_opt111/README.md`.
+- **exp113 Phase 3C (ALL-GREEN)**: Step0 forensic on L18.v/L18.up/L28.v/L28.gate found
+  v111 output norm ratio 0.9822 vs v95 0.9844 / EXL3 0.9858 (systematic variance
+  shrinkage); ablation locked p=0.80/mult=1.04 for L12–35 v/gate/up + exact ridge-free
+  post-BCD `su_eff` scaling (`su_new = su_eff * diag(W_t H_rot Q^T)/diag(Q H_rot Q^T)`)
+  + tiny `H_seq=0.80 H_q+0.20 H_t` blend (proved to beat pure H_q; Step0 probe mean3
+  −0.0173 vs v111 −0.1118 dB, Δ_OOD3 −0.0316 vs −0.1006, RMS max 29.66%). Full
+  36-layer sequential propagated-`H_q` replay over exact exp92 TriMix cal256 (zero
+  LAMBADA) built `work/welq_col256_v113.pt`: 252/252 matrices, linear payload
+  1,741,897,984 B = **2.006284262 bpw** (payload 1,736,441,856 B = 2.000000 bpw), file
+  1,742,165,501 B = 2.006592 bpw; capture/forward 451.7 s + solve 1967.7 s = total wall
+  2608.8 s (43.5 min; slower than 35 min estimate due extra damp/BCD passes). Strict
+  reload + `model_v113/`: 252/252 shape_ok, `bit_error==0.0`, max RMS dev 4.93e-5,
+  0/252 >35% RMS (0 >33.5%); mean/max RMS 29.56%/32.93% (0.3293 max) vs v111 29.36/
+  32.97, v95 31.16/33.42, EXL3 29.81/33.49; direct kernel parity rel ≤3.92e-7.
+  **3-domain quality PASS**: WT2 11.8879/0.29017, C4 17.4056/0.20861, LAMBADA
+  31.0212/0.25329; 3-domain mean PPL **20.1049** < 20.4984, mean KLD **0.25069** <
+  0.25842, wins vs EXL3 PPL 3/3 + KLD 2/3 = **5/6** (loses only LAMBADA KLD 0.2533 vs
+  0.2382). WT2 INT8-lm_head sanity |ΔPPL| 0.000656, |ΔKLD| 0.000262 PASS. Downstream
+  N=500: LAMBADA 63.0% (target KLD 0.3894, agree 76.8%), HellaSwag 57.0%, ARC 49.4%,
+  Winogrande 62.6% → 4-task mean **58.00%** ≥ v95 56.2% PASS (ties v111 58.0%, below
+  EXL3 58.65%). Unchanged exp112 live engine on v113: step-0 cos 0.9999308/0.9999714,
+  max|diff| 0.2746/0.2064, greedy token match **64/64** across both prompts; ctx128 graph
+  9.239 ms = **108.2 tok/s** (eager 105.6), ctx2048 10.077 ms = **99.2 tok/s** (eager
+  97.3), ctx8192 11.806 ms = 84.7 tok/s (eager 83.2), VRAM **4.370 GB @ctx2048** (≤4.5
+  PASS; final ctx8192 peak 4.991 GB), 32-token coherent sample (repetitive Paris answer).
+  **ALL-GREEN PASS** (format/integrity, quality, downstream, speed/VRAM).
 - All checkpoints are genuinely packed and reload-verified; dense BF16 imprint results
   from exp72/73 do **not** count and are documented as such.
 
-## Method (current Phase 3B pipeline, exp110–112)
+## Method (current Phase 3C pipeline, exp110–113)
 
 - **Codebook (`V2-L14-ICDF`)**: 1,024-state (10-bit overlap) V=2 trellis with `mul+xor`
   hash emit from a **128-level scalar fp16 ICDF LUT (0.25 KB, 256 B)**; 2 bits/weight
@@ -109,6 +142,16 @@ overfitting to one benchmark or one model.
   `P4a B16 mult1.08 Bld1` recipe at `p_bal=0.75`, evaluate paired WT2/C4/LAMBADA; gate
   required mean KLD <0.25842 + mean PPL <20.498 + ≥5/6 wins; rejected patch triggers clean
   keep of v111 (byte-identical v112) with full reload/assembly verification.
+- **exp113 Phase 3C sequential H_q replay + su_eff ridge refit**: standalone Qwen3
+  `LayerRunner` forward over all 36 layers on exact exp92 TriMix cal256 (X_q on CPU bf16,
+  bf16-WMMA→fp32 input grams at attn/o/mlp/down sites, freshly quantized linear weights
+  fed forward layer-by-layer, per-layer crash-resumable layer files + atomic X_q state).
+  Quantizer = locked V2-L14-ICDF Col256 P4a B16 Bld1 gammas 0.45/0.20/0.08/0.03 with
+  post-BCD exact ridge-free row scaling `su_eff * diag(W_t H_rot Q^T)/diag(Q H_rot Q^T)`
+  (H_rot no ridge, fp16 scale, fallback default if RMS>rlim), plus H_seq = (1−lam)H_q +
+  lam H_t with lam=0.20 locked by Step0; p=1.0 L0–5 attn, 0.85 L6–11 attn, 0.80 L12–35
+  v/gate/up, 0.65 otherwise; mult=1.04 L12–35 v/gate/up, 1.08 otherwise. Zero LAMBADA
+  in calibration/Hessian/replay; same packed format runs unchanged exp112 engine.
 - **Speed tooling (`fastcore/`, exp94)**: vectorized GPU encode/decode + bit-packer
   (bit-identical; pack 0.82 s, unpack 1.59 s, encode 0.62 s/down-proj), bf16-WMMA→fp32
   gram capture (rel_Frob ≤3e-4), memoized quantize cache, damp warm-start.
@@ -140,11 +183,12 @@ plus `exp_opt2/fastcore/` shared infrastructure); single `main` branch.
 - `exp_opt3/` … `exp_opt93/` — WELQ iteration history (Hadamard/LDLQ/BCD evolution,
   packability audit exp74, codebook bake-offs, first packed checkpoints v83/v88,
   WT2 champion v89, OOD audits and TriMix v92, Lambada residual forensics exp93).
-- `exp_opt94/` … `exp_opt112/` — Phase 2–3B: EXL3 bpw audit & locked v95 (94–96),
+- `exp_opt94/` … `exp_opt113/` — Phase 2–3C: EXL3 bpw audit & locked v95 (94–96),
   native gfx1201 GEMV kernels and alternative codebooks (97–106), WELQ-Trellis
   Col256, Par-v5 kernel / hip-graph rooflines, the Phase-3 full checkpoint + engine
-  (107–111), and the Phase-3B surgical patch audit + Split-KV/INT8-lm_head engine
-  upgrade (112).
+  (107–111), the Phase-3B surgical patch audit + Split-KV/INT8-lm_head engine
+  upgrade (112), and the Phase-3C KLD autopsy + full sequential H_q replay build of
+  ALL-GREEN v113 (113).
 - Per-experiment `results/*.jsonl` are the durable record; every README table is
   generated programmatically from them. Model weights, packed checkpoints (`*.pt`),
   gram caches and eval model copies (`work/`, `models/`) are gitignored — rebuild them
@@ -192,7 +236,7 @@ plus `exp_opt2/fastcore/` shared infrastructure); single `main` branch.
   V2-L14-ICDF +0.860 dB (4/6, solve 16.6 s), V2-L16-2DLUT-KM +0.823 dB (4/6, 23.1 s) →
   both gates PASS, exp111 unlocked.
 
-## Phase 3 — full checkpoint & live engine (exp111–112)
+## Phase 3 — full checkpoint, live engine & sequential H_q (exp111–113)
 
 - **exp111 checkpoint `welq_col256_v111.pt`**: 252/252 matrices @2.006284 bpw linear
   (payload exact 2.000000 bpw), strict reload 252/252 `bit_error == 0.0` + exact words
@@ -222,26 +266,44 @@ plus `exp_opt2/fastcore/` shared infrastructure); single `main` branch.
   throughput **ctx128 9.199 ms = 108.7 tok/s** (eager 105.8), **ctx2048 10.061 ms =
   99.4 tok/s** (eager 97.5), **ctx8192 11.806 ms = 84.7 tok/s** (eager 83.1); components
   ctx128: linear 7.868, attention 0.370, norms 0.194, INT8 lm_head 1.008, embed 0.006.
+- **exp113 Phase 3C** (`exp_opt113/README.md`): Step0 diagnosed v111 output-norm
+  shrinkage on L12–35 v/gate/up (norm ratio 0.9822 vs EXL3 0.9858); locked p=0.80,
+  mult=1.04, exact ridge-free `su_eff` ridge refit (alpha=0), lam=0.20 tiny H_t blend.
+  Full 36-layer sequential H_q replay over exact TriMix cal256 (zero LAMBADA) built
+  `welq_col256_v113.pt`: 252/252, linear 2.006284262 bpw, file 2.006592 bpw, total wall
+  2608.8 s (capture 451.7 + solve 1967.7); strict reload/assembly max RMS dev 4.93e-5,
+  0/252 >35% RMS (mean/max 29.56%/32.93%), kernel parity rel ≤3.92e-7. **ALL-GREEN**:
+  WT2 11.888/0.2902, C4 17.406/0.2086, LAMBADA 31.021/0.2533 → mean PPL **20.1049**
+  < 20.4984, mean KLD **0.25069** < 0.25842, wins vs EXL3 **5/6** (PPL 3/3, KLD 2/3);
+  INT8 lm_head WT2 |ΔPPL| 0.000656 / |ΔKLD| 0.000262 PASS. Downstream N=500: LAMBADA
+  63.0% (target KLD 0.3894, agree 76.8%), HellaSwag 57.0%, ARC 49.4%, Winogrande 62.6%
+  → 4-task mean **58.00%** ≥ v95 56.2% PASS. Unchanged exp112 engine on v113: step-0
+  cos 0.9999308/0.9999714, max|diff| 0.2746/0.2064, token match **64/64**; ctx128
+  9.239 ms = **108.2 tok/s**, ctx2048 10.077 ms = **99.2 tok/s**, ctx8192 11.806 ms =
+  84.7 tok/s, VRAM **4.370 GB @ctx2048** (≤4.5 PASS; ctx8192 peak 4.991 GB).
 
 ## Status
 
 Research code, not a production release. Phase 1 checkpoints (`v89`, `v92`, `v95`) and
-Phase-3 packed Col256 checkpoints `v111`/`v112` are built and verified (252/252 strict
-reload + packed metadata; `v112` is a deliberate clean-keep byte-identical copy of `v111`
-because the surgical `H_q` KLD patch gate failed). The live packed Qwen3-8B `B=1`
-HIP-Graph decode engine on `model_v112` now runs at **108.7 tok/s @ctx128 (9.199 ms/tok)**,
-99.4 tok/s @ctx2048 and 84.7 tok/s @ctx8192 in **4.37 GB peak VRAM at ctx2048** (≤5.0 GB
-gate PASS; 4.991 GB final peak with ctx8192 caches), with Split-KV FlashDecoding GQA
-BF16-KV attention (0.370/1.111 ms component vs 0.592/7.538 exp111) and a lossless INT8
-lm_head (0.990 ms / 628.9 GB/s; WT2 ΔPPL 0.002945, ΔKLD 0.000295). Honest remaining gaps:
-(1) quality still fails the mean-KLD gate — v111/v112 beat Stock EXL3 on 5/6 PPL/KLD
-cells and mean PPL but lose LAMBADA KLD / mean KLD 0.26686 vs 0.25842 and trail v95 on all
-three PPL/KLD domains; the exp112 swap audit and 48 surgical patches did not close it;
-(2) LAMBADA greedy accuracy still trails Stock EXL3 by 5.0pp despite passing step-0 logit
-parity; (3) step-0 max|diff| rose to 0.31/0.25 from INT8 lm_head + BF16 KV cache (cos
-still passes ≥0.9999), and one coding-prompt greedy continuation still diverges at a
-near-tie token (2/32 match, 34/64 total); (4) linear core remains the dominant cost
-(~7.8 ms) and is emit/ALU bound at ~230 GB/s effective on the 0.25 KB ICDF codebook.
+Phase-3 packed Col256 checkpoints `v111`/`v112`/`v113` are built and verified (252/252
+strict reload + packed metadata; `v112` is a deliberate clean-keep byte-identical copy of
+`v111`; `v113` is the Phase-3C sequential-`H_q` ALL-GREEN checkpoint at 2.006284 bpw
+linear, md5 `92dadb94…`). **exp113 passes the full all-green gate**: Format & Integrity
+PASS (252/252 `bit_error==0.0`, 0/252 >35% RMS, max RMS dev 4.93e-5, kernel parity,
+engine logit cos ≥0.9999); Quality PASS (5/6 PPL/KLD wins vs Stock EXL3, 3-domain mean
+PPL 20.1049 < 20.4984, mean KLD 0.25069 < 0.25842); Downstream PASS (4-task mean 58.00%
+≥ v95 56.20%); Speed/VRAM PASS (108.2 tok/s @ctx128, 99.2 tok/s @ctx2048, 84.7 tok/s
+@ctx8192, 4.370 GB peak VRAM @ctx2048 ≤4.5 GB; final ctx8192 peak 4.991 GB). Untouched
+v111/v112/v95 md5s verified unchanged. Honest remaining gaps: (1) v113 WT2 PPL 11.888 is
+slightly worse than v111 11.857 / v95 11.803 while WT2 KLD 0.2902 and C4 KLD 0.2086 are
+much better; LAMBADA KLD 0.2533 still trails Stock EXL3 0.2382 (the single lost cell);
+(2) downstream 4-task mean 58.00% ties v111 but trails EXL3 58.65% and teacher 61.45%;
+LAMBADA greedy 63.0% still trails EXL3 68.2% by 5.2pp; (3) sequential build wall 2608.8 s
+(43.5 min) exceeded the ~35 min estimate due extra damp/BCD passes; engine logit
+max|diff| remains 0.27/0.21 from INT8 lm_head+BF16 KV (cos passes), and the 32-token
+sample is coherent but repetitive; full 5,153-item Lambada split not run (N=500 protocol);
+(4) linear core remains ~7.85 ms of ~9.24 ms and is emit/ALU bound at ~230 GB/s effective
+on the 0.25 KB ICDF codebook.
 
 ## License
 

@@ -1,0 +1,1 @@
+{"kind": "lmhead_quality", "model": "welq_v113", "bench": "WT2", "n_tokens": 20460, "orig_ppl": 11.88794568561792, "orig_kld": 0.2901675084935372, "int8_ppl": 11.887289904329398, "int8_kld": 0.2904294952852169, "delta_ppl": 0.0006557812885219505, "delta_kld": 0.0002619867916797136, "pass_ppl": true, "pass_kld": true, "pass_": true}
