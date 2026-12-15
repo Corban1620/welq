@@ -78,13 +78,37 @@ Paired 20×1024-token windows (20,460 scored tokens) against cached BF16 teacher
 logits: WikiText-2 test (primary), C4 validation, LAMBADA test (OOD3, strictly
 unseen for v92's TriMix calibration). Report PPL + KLD (nats/token) vs teacher.
 
+## Phase 2 — native inference kernels & alternative codebooks (exp94–106)
+
+- **exp94–95:** EXL3 bpw audit (uniform/family — no hidden budget); `welq_sphere_v95.pt`
+  locked Phase-1 checkpoint (D_best recipe, 252/252 packed-verified @2.00630bpw;
+  WT2 11.803/0.2987, C4 17.248/0.2044, Lambada 30.865/0.2448; zero-shot: trails EXL3
+  on Lambada greedy despite PPL wins — margin erosion, exp96).
+- **exp97–99 (gfx1201 GEMV):** native HIP Sphere8 decode kernels — parity PASS but
+  speed-gated (~40× short: decode dependency chains, not bandwidth; load-only
+  streams at 340–448GB/s). ABS_LUT bijection + tree-v3 (zero-division, 61 VGPRs)
+  + sparse-split D kernels: best 128.6ms/tok GEMV projection.
+- **exp100–102:** WELQ-Prefix8 (E8−¼ sliding-window bijection exact; G_test 10.10dB,
+  decode 72µs/down) and Sym8 VQ (G_test 10.48dB; fp16 `v_dot2` kernel 319GB/s down,
+  9.0ms/tok) — both trail Sphere8/v95 on real modules (iid/shaping mismatch);
+  autopsy: Sym8 loses at iter0 *and* BCD-gain ≈ 0 (tail clipping minor, 2.5–8% MSE).
+- **exp103–106:** WELQ-Trellis (G_test 11.46–11.55dB — first codebook to beat
+  Sphere8 shaping on Gaussian signal) + Col256 1-column LDLQ/BCD (avg mean3 vs EXL3
+  +0.734dB, L1down ≈ v95) + native HIP Viterbi encoder (397ms/matrix vs 11.4s torch).
+  Decode kernels remain 140–320GB/s class (emit-throughput / serial-chain bound);
+  fused totals 9–16ms/tok vs 7.5ms gate. Accounting locked at exact counts
+  (72 gate/up matrices — 252 total, 1741.9MB @2.00630bpw, BF16 24.26ms/tok).
+  Open lever: thread-per-group Col256 decode (warp-serial handoff was the flaw)
+  paired with Sphere8-class shaping.
+
 ## Status
 
-Research code, not a production release. No inference kernel is included
-(deploying Sphere8 requires a decode kernel in the serving stack, out of scope here).
-DOMINANT open problems: per-family calibration mixing for simultaneous
+Research code, not a production release. Native gfx1201 decode kernels exist
+(exp97–106, parity-verified) but none yet meets the ≤7.5ms/tok speed gate with
+v95-class quality. DOMINANT open problems: per-family calibration mixing for simultaneous
 WT2+C4+Lambada KLD wins (exp93 showed the residual is gram-domain, not exponent),
-and further encode/capture speedups in `fastcore/`.
+a thread-per-group Col256 decode kernel at ≥280GB/s, and further
+encode/capture speedups in `fastcore/`.
 
 ## License
 

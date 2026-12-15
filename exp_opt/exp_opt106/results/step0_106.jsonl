@@ -1,0 +1,17 @@
+{"kind": "step0_105_2dlut", "shape": "QKV", "label": "V2-L14-2DLUT_W8SK4", "median_us": 40.6, "eff_GBs": 155.0, "epi_us": 9.2}
+{"kind": "step0_105_2dlut", "shape": "O", "label": "V2-L14-2DLUT_W8SK8", "median_us": 32.4, "eff_GBs": 129.3, "epi_us": 9.2}
+{"kind": "step0_105_2dlut", "shape": "GateUp", "label": "V2-L14-2DLUT_W8SK4", "median_us": 86.8, "eff_GBs": 290.1, "epi_us": 8.9}
+{"kind": "step0_105_2dlut", "shape": "q", "label": "V2-L14-2DLUT_W8SK8", "median_us": 32.6, "eff_GBs": 128.8, "epi_us": 9.6}
+{"kind": "step0_105_2dlut", "shape": "k", "label": "V2-L14-2DLUT_W8SK8", "median_us": 23.6, "eff_GBs": 44.5, "epi_us": 9.7}
+{"kind": "step0_105_2dlut", "shape": "gate", "label": "V2-L14-2DLUT_W8SK8", "median_us": 53.7, "eff_GBs": 234.2, "epi_us": 8.7}
+{"kind": "step0_105_2dlut", "shape": "down", "label": "V2-L14-2DLUT_W8SK8", "median_us": 55.0, "eff_GBs": 228.6, "epi_us": 8.6}
+{"kind": "step0_105_wht", "N": 4096, "old_us": 13.4, "pre2_us": 10.8}
+{"kind": "step0_105_wht", "N": 12288, "old_us": 13.5, "pre2_us": 10.8}
+{"kind": "step0_105_wht", "N": 4096, "old_us": 13.4, "pre2_us": 10.8}
+{"kind": "step0_105_wht", "N": 12288, "old_us": 13.5, "pre2_us": 10.8}
+{"kind": "step0_104_v2l14", "key": "model.layers.0.self_attn.q_proj", "iter0_mean3": -0.24, "post_mean3": -0.097, "bcd_gain": 0.143, "rms": 0.307, "iter0_s": 18.4, "bcd_s": 20.4, "solve_s": 58.2}
+{"kind": "step0_104_v2l14", "key": "model.layers.1.self_attn.q_proj", "iter0_mean3": -0.222, "post_mean3": -0.07, "bcd_gain": 0.152, "rms": 0.3145, "iter0_s": 18.3, "bcd_s": 20.2, "solve_s": 57.9}
+{"kind": "step0_104_v2l14", "key": "model.layers.1.mlp.gate_proj", "iter0_mean3": -1.347, "post_mean3": 0.492, "bcd_gain": 1.839, "rms": 0.3046, "iter0_s": 18.9, "bcd_s": 25.1, "solve_s": 66.1}
+{"kind": "step0_104_v2l14", "key": "model.layers.1.mlp.down_proj", "iter0_mean3": 4.181, "post_mean3": 4.447, "bcd_gain": 0.266, "rms": 0.3309, "iter0_s": 219.5, "bcd_s": 72.3, "solve_s": 357.6}
+{"kind": "step0_104_v2l14", "key": "model.layers.21.self_attn.v_proj", "iter0_mean3": -0.469, "post_mean3": -0.447, "bcd_gain": 0.022, "rms": 0.2873, "iter0_s": 18.0, "bcd_s": 18.5, "solve_s": 55.0}
+{"kind": "step0_104_v2l14", "key": "model.layers.35.mlp.down_proj", "iter0_mean3": 0.056, "post_mean3": 0.08, "bcd_gain": 0.024, "rms": 0.3078, "iter0_s": 54.7, "bcd_s": 71.5, "solve_s": 192.2}
