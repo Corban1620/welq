@@ -78,7 +78,7 @@ Paired 20×1024-token windows (20,460 scored tokens) against cached BF16 teacher
 logits: WikiText-2 test (primary), C4 validation, LAMBADA test (OOD3, strictly
 unseen for v92's TriMix calibration). Report PPL + KLD (nats/token) vs teacher.
 
-## Phase 2 — native inference kernels & alternative codebooks (exp94–109)
+## Phase 2 — native inference kernels & alternative codebooks (exp94–110)
 
 - **exp94–95:** EXL3 bpw audit (uniform/family — no hidden budget); `welq_sphere_v95.pt`
   locked Phase-1 checkpoint (D_best recipe, 252/252 packed-verified @2.00630bpw;
@@ -122,6 +122,13 @@ encode/capture speedups in `fastcore/`.
   pre-WHT4 4.5 µs; GateUp/Down ≥250 GB/s; best-SK HIP-Graph **6.70 ms/tok = 149.4 tok/s** (KMeans4D) /
   6.96 ms (Strat) → **speed gate PASS**. Full P4aB16 Strat +0.574 dB (2/6), KM4D +0.538 (2/6), bit_error 0.0
   (per-tile BCD acceptance), solve 19.5 s/24.6 s → quality avg/wins gate FAILS; exp110 not triggered.
+- **exp110 (Phase 2N)**: zero-decode-cost codebooks — **V2-L16-2DLUT-KM 11.457 dB** (16 KB LUT, native HIP
+  1.10 s) hits ≥11.45; V2-L14-ICDF 11.466; V4-L16-KMeans4D 11.349 (0.001 below 11.35, borderline);
+  all Par-v5 parity strict PASS (rel ≤7.8e-7), GateUp/Down ≥250 GB/s, heated best-SK HIP-Graph 6.66–7.35 ms/tok
+  (150.2–136.1 tok/s) vs BF16 24.26 ms. B_bcd ∈{1,4,8,16} identical, P6==P4a, mult=1.08 +0.11 dB gate.
+  Full 6-module locked P4aB16m108: **V2-L14-ICDF +0.860 dB (4/6, solve 16.6 s)**, **V2-L16-2DLUT-KM
+  +0.823 dB (4/6, 23.1 s)**, V4-L16-KMeans4D +0.690 (2/6) — bit_error 0.0, RMS ≤33.0% → **both gates
+  PASS for V2 codebooks; exp111 unlocked**.
 
 ## License
 

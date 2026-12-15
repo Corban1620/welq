@@ -1,0 +1,7 @@
+{"kind": "v95_ref", "key": "model.layers.0.self_attn.q_proj", "mean3": -0.19, "source": "exp_opt101/results/step3_101.jsonl"}
+{"kind": "v95_ref", "key": "model.layers.1.self_attn.q_proj", "mean3": -0.026, "source": "exp_opt101/results/step3_101.jsonl"}
+{"kind": "v95_ref", "key": "model.layers.1.mlp.gate_proj", "mean3": 1.193, "source": "exp_opt101/results/step3_101.jsonl"}
+{"kind": "v95_ref", "key": "model.layers.1.mlp.down_proj", "mean3": 4.442, "source": "exp_opt101/results/step3_101.jsonl"}
+{"kind": "v95_ref", "key": "model.layers.21.self_attn.v_proj", "mean3": -0.386, "source": "exp_opt101/results/step3_101.jsonl"}
+{"kind": "v95_ref", "key": "model.layers.35.mlp.down_proj", "mean3": 0.049, "source": "exp_opt101/results/step3_101.jsonl"}
+{"kind": "locked_ref", "params": 6945767424, "bf16_ms_locked": 24.26, "payload_bpw": 2.0, "total_bpw": 2.0063, "lut_budget_kb": 16.0, "note": "locked 252-matrix accounting 36*QKV[6144,4096]+36*O[4096,4096]+36*GateUp[24576,4096]+36*Down[4096,12288]"}
