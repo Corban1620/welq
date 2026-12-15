@@ -78,7 +78,7 @@ Paired 20×1024-token windows (20,460 scored tokens) against cached BF16 teacher
 logits: WikiText-2 test (primary), C4 validation, LAMBADA test (OOD3, strictly
 unseen for v92's TriMix calibration). Report PPL + KLD (nats/token) vs teacher.
 
-## Phase 2 — native inference kernels & alternative codebooks (exp94–110)
+## Phase 2 — native inference kernels & alternative codebooks (exp94–111)
 
 - **exp94–95:** EXL3 bpw audit (uniform/family — no hidden budget); `welq_sphere_v95.pt`
   locked Phase-1 checkpoint (D_best recipe, 252/252 packed-verified @2.00630bpw;
@@ -129,6 +129,17 @@ encode/capture speedups in `fastcore/`.
   Full 6-module locked P4aB16m108: **V2-L14-ICDF +0.860 dB (4/6, solve 16.6 s)**, **V2-L16-2DLUT-KM
   +0.823 dB (4/6, 23.1 s)**, V4-L16-KMeans4D +0.690 (2/6) — bit_error 0.0, RMS ≤33.0% → **both gates
   PASS for V2 codebooks; exp111 unlocked**.
+- **exp111 (Phase 3)**: full 252-matrix **WELQ-Trellis-Col256 V2-L14-ICDF** checkpoint
+  `work/welq_col256_v111.pt` (payload exact 2.000000 bpw / 1,736,441,856 B; linear payload+scales+256B LUT
+  1,741,897,984 B = 2.006284 bpw; file 1,742,163,069 B; 252/252 bit_error 0.0, words repack equal, max RMS
+  32.97%, mean RMS 29.36%; solve_sum 1927 s; cached TriMix cal256, zero LAMBADA). 3-domain PPL/KLD:
+  WT2 11.857/0.3086, C4 17.406/0.2212, LAMBADA 31.312/0.2708 — **5/6 PPL/KLD wins vs EXL3 and mean PPL
+  20.192 < 20.498, but mean KLD 0.26686 > 0.25842 (quality gate FAIL on mean-KLD clause)**; beats v95 on all
+  4 downstream tasks (LAMBADA greedy 63.2% vs 61.4%, HellaSwag 57.6 vs 56.6, ARC 52.0 vs 48.8, Wino 59.2 vs
+  58.0). Live packed B=1 HIP-Graph engine (6.80 GB VRAM, step-0 logit cos 0.999985/0.999991, maxdiff 0.097/0.084,
+  token match 32/32 + 2/32): **ctx=128 10.477 ms/tok = 95.5 tok/s (≥90 gate PASS, ≥100 target missed)**,
+  eager 93.0 tok/s; ctx=2048 graph 17.284 ms = 57.9 tok/s; attention 0.592 ms @128. Full detail:
+  `exp_opt/exp_opt111/README.md`.
 
 ## License
 
