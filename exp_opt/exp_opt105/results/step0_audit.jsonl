@@ -1,0 +1,1 @@
+{"kind": "step0_audit", "n_matrices": 252, "params": 6945767424, "packed_mb": 1741.9, "bf16_gb": 13.89, "bf16_252_ms": 24.26, "sym1024_gemv_ms": 6.69, "note": "gate count=72 (36 gate+36 up); exp102/104 used 144 (double count)"}
