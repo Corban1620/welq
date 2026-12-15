@@ -128,6 +128,27 @@ __global__ void __launch_bounds__(W*32) dense_col256_kernel(const uint32_t* __re
   float acc[8]={0,0,0,0,0,0,0,0};
   for(int cg=seg*W+warp; cg<ncg; cg+=W*SPLITK){
     const uint32_t* p=prow+((size_t)cg*32+lane)*K;
+    if constexpr(K==4 && LOGN==7){
+      // exp110-compatible nibble-aligned 2.0-bpw fast path (16-bit lane segments, 256B LUT)
+      uint4 wv=*reinterpret_cast<const uint4*>(p);
+      uint4 pv4=make_uint4(0u,0u,0u,0u);
+      if(lane>0) pv4=*reinterpret_cast<const uint4*>(p-4);
+      uint32_t words4[4]={wv.x,wv.y,wv.z,wv.w};
+      uint32_t pwords4[4]={pv4.x,pv4.y,pv4.z,pv4.w};
+      #pragma unroll
+      for(int c=0;c<8;c++){
+        uint32_t segA=(words4[c>>1]>>((c&1)*16))&0xFFFFu;
+        uint32_t prevA=(lane==0)?0u:((pwords4[c>>1]>>((c&1)*16))&0xFFFFu);
+        uint32_t bits26=(segA<<L)|(prevA>>(16-L));
+        float xe=xrot[cg*8+c]*svec[cg*8+c];
+        #pragma unroll
+        for(int sl=0;sl<4;sl++){
+          uint32_t Wd=(bits26>>(sl*K))&(uint32_t)WMASK;
+          float e0,e1; emit_pair<LOGN>(Wd,lut_mag,e0,e1);
+          acc[sl*2+0]+=e0*xe; acc[sl*2+1]+=e1*xe;
+        }
+      }
+    } else {
     uint32_t w[K]; load_lane_words<K>(p,w);
     uint32_t pw[K];
     if(lane>0) load_lane_words<K>(p-K,pw);
@@ -152,7 +173,9 @@ __global__ void __launch_bounds__(W*32) dense_col256_kernel(const uint32_t* __re
         acc[sl*2+1]+=e1*xe;
       }
     }
+    }
   }
+
   #pragma unroll
   for(int i=0;i<8;i++) s_acc[warp][lane][i]=acc[i];
   __syncthreads();
@@ -479,21 +502,25 @@ void launch_dense_multi(torch::Tensor packed, torch::Tensor su, torch::Tensor xr
         torch::Tensor dout, torch::Tensor y, int64_t k_, int64_t L_, int64_t logn, torch::Tensor lut_mag,
         int64_t M_, int64_t N_, int64_t W_, int64_t splitk_){
   int M=(int)M_, N=(int)N_, W=(int)W_, splitk=(int)splitk_;
-  TORCH_CHECK(logn==WELQ_LOGN,"logn mismatch");
   hipStream_t stream=at::cuda::getCurrentCUDAStream().stream();
   dim3 grid(M/256,(unsigned)splitk);
   const uint32_t* pk=(const uint32_t*)packed.data_ptr();
   const uint16_t* lut=(const uint16_t*)lut_mag.data_ptr();
+  #define DINST7(K_,L_,W_,SK_) if(k_==K_ && L_==L_ && W_==W_ && splitk_==SK_){ \
+    dense_col256_kernel<K_,L_,7,W_,SK_><<<grid,W_*32,0,stream>>>(pk,su.data_ptr<float>(),xrot.data_ptr<float>(),svec.data_ptr<float>(),dout.data_ptr<float>(),y.data_ptr<float>(),M,N,lut); return; }
+  #define DROW7(K_,L_) DINST7(K_,L_,4,1) DINST7(K_,L_,4,8) DINST7(K_,L_,4,16) DINST7(K_,L_,4,32) \
+                        DINST7(K_,L_,8,1) DINST7(K_,L_,8,8) DINST7(K_,L_,8,16) DINST7(K_,L_,8,32)
+  if (k_==4 && L_==10 && logn==7){ DROW7(4,10) }
+  #undef DROW7
+  #undef DINST7
+  TORCH_CHECK(logn==WELQ_LOGN,"logn mismatch");
   #define DINST(K_,L_,W_,SK_) if(k_==K_ && L_==L_ && W_==W_ && splitk_==SK_){ \
     dense_col256_kernel<K_,L_,WELQ_LOGN,W_,SK_><<<grid,W_*32,0,stream>>>(pk,su.data_ptr<float>(),xrot.data_ptr<float>(),svec.data_ptr<float>(),dout.data_ptr<float>(),y.data_ptr<float>(),M,N,lut); return; }
   #define DROW(K_,L_) DINST(K_,L_,4,1) DINST(K_,L_,4,8) DINST(K_,L_,4,16) DINST(K_,L_,4,32) \
                         DINST(K_,L_,8,1) DINST(K_,L_,8,8) DINST(K_,L_,8,16) DINST(K_,L_,8,32) \
                         DINST(K_,L_,16,1) DINST(K_,L_,16,8) DINST(K_,L_,16,16)
-  DROW(4,10)
-  DROW(5,9) DROW(5,10)
-  DROW(6,8) DROW(6,9)
-  DROW(7,8)
-  DROW(8,8)
+  if (k_!=4) { DROW(5,9) DROW(5,10) DROW(6,8) DROW(6,9) DROW(7,8) DROW(8,8) }
+  else { DROW(4,10) }
   #undef DROW
   #undef DINST
   TORCH_CHECK(false,"unsupported dense config");

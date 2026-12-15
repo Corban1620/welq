@@ -1,0 +1,1 @@
+{"cos": 1.0000070333480835, "kind": "stream_equiv", "layers": 4, "logprob_max_abs_diff": 0.0, "max_abs_diff": 0.0, "padded_batch": 2, "pass_cos": true, "pass_diff": true, "pass_lp": true, "seq": 13}

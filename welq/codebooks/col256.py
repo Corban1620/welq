@@ -35,6 +35,10 @@ T=128
 V=2
 PACK_MASK32=0xFFFFFFFF
 
+def rate_n_lut(bpw: float) -> int:
+    """Phase-4B default LUT: 128-entry (256 B) fast path for 2.0 bpw, 1024-entry (2 KB) for 2.5-4.0."""
+    return 128 if round(float(bpw),1)==2.0 else 1024
+
 def cfg(bpw: float, L: int | None = None) -> dict:
     key=round(float(bpw),1)
     c=dict(CFGS[key])
@@ -218,6 +222,6 @@ def quant_scale_for_bpw(bpw: float) -> float:
 def effective_bits_per_weight() -> float:
     return 2.0  # payload bits per weight per unit of bpw index (b)
 
-__all__=['BPWS','CFGS','LUT_CHOICES','cfg','build_lut','thash_np','make_emit','emit_to_half2_u32',
+__all__=['BPWS','CFGS','LUT_CHOICES','rate_n_lut','cfg','build_lut','thash_np','make_emit','emit_to_half2_u32',
          'emit_to_torch','emit_half2_to_torch','decode_np','decode_torch','words_to_lane_segments',
          'words_to_packed','packed_to_words']

@@ -1,0 +1,1 @@
+{"kind": "engram_compact", "lut_bytes": 640014336, "n_ngram_ids": 4194304, "n_tokens": 262144, "n_unique_rows": 2697340, "rows_total": 160003584, "source": "Qwen/Qwen4-35B-A3B BF16 ngram table", "table_bytes": 690519040, "tokens_file": "exp_opt115/work/cal256_qwen4.pt", "wall_s": 17.1}
