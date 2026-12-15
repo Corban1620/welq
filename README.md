@@ -78,7 +78,7 @@ Paired 20×1024-token windows (20,460 scored tokens) against cached BF16 teacher
 logits: WikiText-2 test (primary), C4 validation, LAMBADA test (OOD3, strictly
 unseen for v92's TriMix calibration). Report PPL + KLD (nats/token) vs teacher.
 
-## Phase 2 — native inference kernels & alternative codebooks (exp94–106)
+## Phase 2 — native inference kernels & alternative codebooks (exp94–108)
 
 - **exp94–95:** EXL3 bpw audit (uniform/family — no hidden budget); `welq_sphere_v95.pt`
   locked Phase-1 checkpoint (D_best recipe, 252/252 packed-verified @2.00630bpw;
@@ -109,6 +109,13 @@ v95-class quality. DOMINANT open problems: per-family calibration mixing for sim
 WT2+C4+Lambada KLD wins (exp93 showed the residual is gram-domain, not exponent),
 a thread-per-group Col256 decode kernel at ≥280GB/s, and further
 encode/capture speedups in `fastcore/`.
+
+- **exp107 (Phase 2K)**: accounting locked (gate=72); 1Mul2D −0.58 dB → mul+xor fallback;
+  Par-v2 parity PASS, fused 8.8–10.7 ms FAIL; B16 BCD +0.47 dB avg, solve 16.7 s FAIL.
+- **exp108 (Phase 2L)**: ALU Irwin-Hall 11.335 dB (0 B LUT) + V4-L15-Hash4D 11.228 dB pass
+  G_test; ds_bpermute parity FAILS (cos 0.972), LDS-ring passes but slower than direct load;
+  L0-vs-LDS: LDS still faster on GateUp; Hash4D fastest fused 9.80 ms FAIL (>7.5);
+  P4aB16 quality ALU +0.606 dB (2/6) FAIL, Hash4D biterr 1.3 FAIL. exp109 not triggered.
 
 ## License
 

@@ -1,0 +1,5 @@
+{"kind": "gtest", "config": "V2-L14-ALU-n4", "sqnr_db": 11.335, "rms_pct": 27.118, "beta_star": 1.0, "lut_kb": 0.0, "viterbi_ms": 14597.1, "bit_error": 0.0}
+{"kind": "gtest", "config": "V2-L14-ALU-n3", "sqnr_db": -11.106, "rms_pct": 359.165, "beta_star": 0.8, "lut_kb": 0.0, "viterbi_ms": 14621.3, "bit_error": 0.0}
+{"kind": "gtest", "config": "V4-L14-Hash4D", "sqnr_db": 11.072, "rms_pct": 27.952, "beta_star": 0.85, "lut_kb": 16.0, "viterbi_ms": 3558.4, "bit_error": 0.0}
+{"kind": "gtest", "config": "V4-L15-Hash4D", "sqnr_db": 11.228, "rms_pct": 27.454, "beta_star": 0.85, "lut_kb": 16.0, "viterbi_ms": 6909.3, "bit_error": 0.0}
+{"kind": "gtest", "config": "V2-L14-2DLUTH", "sqnr_db": 11.133, "rms_pct": 27.755, "beta_star": 0.85, "lut_kb": 16.0, "viterbi_ms": 14697.2, "bit_error": 0.0}
