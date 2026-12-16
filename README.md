@@ -2,7 +2,7 @@
 
 Research code for **strictly-packed ~2.006 bpw weight quantization**, prototyped on
 Qwen3-8B and extended to **Qwen4-35B-A3B (MoE + Engram)** on a single AMD RX 9070 XT
-(gfx1201, 16 GB VRAM). Across 118 experiments:
+(gfx1201, 16 GB VRAM). Across 119 experiments:
 **Phase 1 (exp1–96)** built the pure-PyTorch quantization harness and Sphere8/Col256
 checkpoints (`v88`, `v89`, `v92`, locked `v95`); **Phase 2 (exp94–110)** moved to
 native gfx1201 HIP kernels, codebook bake-offs, and the `Par-v5` warp-coalesced decode
@@ -21,7 +21,10 @@ modular `welq/` production package, multi-BPW Col256 kernels/codebooks, the froz
 Mia-11 evaluator/harness, and Qwen4-35B-A3B streaming/Mia baselines, cal256 Hessians,
 isolated L0–L3 + 4.125-bpw Engram pilot gates, the exp117 component-swap/cal512/L0-solver/v2
 head-to-head, and the exp118 full 40-layer sequential WELQ v118 build with full 11-domain
-Mia-11 head-to-head (exp115–118; honest misses below).
+Mia-11 head-to-head; **Phase 4F (exp119)** ran the Agentic Coding component-swap autopsy,
+built zero-leakage `cal_long_qwen4`, tested a within-budget Delta-scale surgical v119
+(honest quality-gate miss) and prototyped a packed v119 engine (honest parity/speed miss)
+(exp115–119; honest misses below).
 Beating stock EXL3/QTIP at 2.0 bpw on paired WikiText-2 PPL/KLD was the first
 milestone, not the final objective: later experiments explicitly test C4 and LAMBADA
 generalization, downstream zero-shot accuracy, and wall-clock throughput rather than
@@ -477,6 +480,23 @@ kernel parity and spill audit all PASS; WELQ strictly wins Overall KL (0.086271 
 99.5%). Full generated tables and method notes are in `exp_opt118/README.md`, reproducible
 from `exp_opt118/results/*.jsonl` via `exp_opt118/scripts/make_tables118.py`; protected
 checkpoint md5s are unchanged.
+
+**exp119 Phase 4F** completed the Agentic Coding forensic autopsy (routed experts drive
+79.2% of the v118→Mia KL gap, Engram 18.8%, spine 13.8%; cal512 count>=4096 covers only
+82.8% of routes), built zero-leakage `cal_long_qwen4` (256 long 2052–4090 + 256 TriMix
+1024 windows, 1,047,890 tokens), and assembled a byte-valid surgical v119 (40/40
+bit_error 0, 10,894,346,526 B GPU text excl. lm_head including a 235,806 B weight-MSE
+Delta-scale sidecar; protected md5s unchanged). Honest quality-gate FAIL: full Mia-11
+v119 KL 0.089324 / Top-1 92.922% / PPL 2.1301 vs Mia 0.088267 / 93.016% / 2.1266 and
+v118 0.086271 / 93.180% / 2.1402 — it lowers Agentic Coding KL by 1.90% vs v118 but
+regresses 8 other domains (6/11 domain wins, -1.20% vs Mia). Part B prototyped
+`welq/engine/qwen4_engine.py` loading packed v119 GPU-resident (10.70 GiB, 8.2 s load)
+with packed Col256 dense/MoE kernels and a new audited INT6 lm_head/pre-WHT HIP
+extension (228 functions, 0 priv/spills): it generates coherent text at 15.95 tok/s
+@ctx128 (62.7 ms/tok, lm_head 0.965 ms/395 GB/s, 10.85 GiB peak) but is an eager hybrid,
+lacks native HIP GDN/QSA/HIP-Graph, misses speed vs Mia 91.56/88.87 tok/s, and misses
+parity (step-0 logit cos 0.988/0.998, 30/32 and 29/32 token matches). Full generated
+tables/verdict: `exp_opt119/README.md` via `exp_opt119/scripts/make_tables119.py`.
 
 ## License
 
