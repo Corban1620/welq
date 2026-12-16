@@ -1,0 +1,8 @@
+{"kind": "smoke_layer_sqnr", "layer": 0, "max_abs_diff": 0.166016, "model": "spine_hybrid_match", "rms_pct": 2.3591, "sqnr_db": 32.5451, "wall_s": 4.6}
+{"kind": "smoke_layer_sqnr", "layer": 1, "max_abs_diff": 0.167969, "model": "spine_hybrid_match", "rms_pct": 2.4737, "sqnr_db": 32.1332, "wall_s": 7.9}
+{"kind": "smoke_layer_sqnr", "layer": 2, "max_abs_diff": 0.168945, "model": "spine_hybrid_match", "rms_pct": 2.8857, "sqnr_db": 30.795, "wall_s": 10.6}
+{"kind": "smoke_layer_sqnr", "layer": 3, "max_abs_diff": 0.169922, "model": "spine_hybrid_match", "rms_pct": 3.3446, "sqnr_db": 29.5132, "wall_s": 13.5}
+{"kind": "smoke_layer_sqnr", "layer": 0, "max_abs_diff": 0.111328, "model": "spine_col256_4bpw", "rms_pct": 2.0033, "sqnr_db": 33.9653, "wall_s": 4.5}
+{"kind": "smoke_layer_sqnr", "layer": 1, "max_abs_diff": 0.115234, "model": "spine_col256_4bpw", "rms_pct": 2.1209, "sqnr_db": 33.4698, "wall_s": 7.5}
+{"kind": "smoke_layer_sqnr", "layer": 2, "max_abs_diff": 0.117188, "model": "spine_col256_4bpw", "rms_pct": 2.5197, "sqnr_db": 31.9731, "wall_s": 10.0}
+{"kind": "smoke_layer_sqnr", "layer": 3, "max_abs_diff": 0.115234, "model": "spine_col256_4bpw", "rms_pct": 3.0737, "sqnr_db": 30.2468, "wall_s": 12.6}

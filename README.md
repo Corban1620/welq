@@ -2,7 +2,7 @@
 
 Research code for **strictly-packed ~2.006 bpw weight quantization**, prototyped on
 Qwen3-8B and extended to **Qwen4-35B-A3B (MoE + Engram)** on a single AMD RX 9070 XT
-(gfx1201, 16 GB VRAM). Across 116 experiments:
+(gfx1201, 16 GB VRAM). Across 117 experiments:
 **Phase 1 (exp1–96)** built the pure-PyTorch quantization harness and Sphere8/Col256
 checkpoints (`v88`, `v89`, `v92`, locked `v95`); **Phase 2 (exp94–110)** moved to
 native gfx1201 HIP kernels, codebook bake-offs, and the `Par-v5` warp-coalesced decode
@@ -16,10 +16,10 @@ shrinkage) and locked p=0.80/mult=1.04 + ridge-free `su_eff` scaling + lam=0.20 
 H_t blend, then built **v113** via full 36-layer sequential propagated-`H_q` replay —
 closing ALL-GREEN quality gates (3-domain mean KLD 0.25069 < 0.25842, mean PPL 20.105
 < 20.498, 5/6 wins vs Stock EXL3) while unchanged exp112 engines reproduce 108.2 tok/s
-@ctx128 / 99.2 tok/s @ctx2048 in 4.37 GB VRAM. **Phase 4 (exp114–116)** added the
+@ctx128 / 99.2 tok/s @ctx2048 in 4.37 GB VRAM. **Phase 4 (exp114–117)** added the
 modular `welq/` production package, multi-BPW Col256 kernels/codebooks, the frozen
 Mia-11 evaluator/harness, and Qwen4-35B-A3B streaming/Mia baselines, cal256 Hessians,
-and isolated L0–L3 + 4.125-bpw Engram pilot gates (exp115–116; honest misses below).
+and isolated L0–L3 + 4.125-bpw Engram pilot gates and the exp117 component-swap/cal512/L0-solver/v2 head-to-head (exp115–117; honest misses below).
 Beating stock EXL3/QTIP at 2.0 bpw on paired WikiText-2 PPL/KLD was the first
 milestone, not the final objective: later experiments explicitly test C4 and LAMBADA
 generalization, downstream zero-shot accuracy, and wall-clock throughput rather than
@@ -51,6 +51,8 @@ Qwen4-35B-A3B Phase 4 (Mia-11 --smoke, 15,766 Qwen4 official assistant tokens; f
 | exp116 WELQ SpineINT8 Unif20 (BF16 Engram) | 0.029789 | 96.575 | +0.051 | 982,220,672 decoder |
 | exp116 WELQ SpineINT8 Mix1P (BF16 Engram) | 0.029127 | 96.562 | -0.009 | 982,613,888 decoder |
 | exp116 WELQ SpineINT8 Mix1P + NF4 Engram | 0.030448 | 96.404 | +0.307 | 11,584,908,440 full |
+| exp117 WELQ-L0_3-v2-Unif20 BF16 / +NF4 Engram | 0.026227 / 0.026840 | 96.822 / 96.714 | -0.060 / -0.015 | 982,521,728 decoder / 11,584,816,280 full |
+| exp117 WELQ-L0_3-v2-OptMix BF16 / +NF4 Engram | 0.022775 / 0.024457 | 96.981 / 96.848 | +0.498 / +0.528 | 982,710,144 decoder / 11,585,004,696 full |
 
 - `welq_col256_v111.pt` (V2-L14-ICDF Col256, 252/252 matrices): payload exact
   **2.000000 bpw** (1,736,441,856 B); linear payload + fp16 `(su_eff, sv)` + 256 B shared
@@ -353,6 +355,36 @@ plus `exp_opt2/fastcore/` shared infrastructure); single `main` branch.
   0.027423 / 96.803%; layer SQNR close to Mia on cal batch but smoke KL does not
   transfer. Phase 4D/full 40-layer work not triggered. Protected `v113` md5
   `92dadb94…`, `v95` `d61571d4…`, `v111` `1d110ec6…` unchanged.
+- **exp117 Phase 4D** (`exp_opt117/README.md`, honest partial gate miss): component-swap
+  autopsy of exp116 WELQ-L0_3 vs isolated Mia on Mia-11 smoke: baseline WELQ Unif20 KL
+  0.029789 / Top-1 96.575%; `swap_HC_routers` -> exact BF16 0.029372 (-0.000417),
+  `swap_routed_gate_up` 0.028010 (-0.001779), `swap_routed_down` 0.027789 (-0.002000),
+  `swap_all_routed` 0.026835 (-0.002954) vs isolated Mia 0.026579; `swap_GDN_QSA_shared`
+  -> Mia worsens to 0.030468. Audit: WELQ expert weight RMS 29.03/27.09% vs Mia
+  31.57/30.31% but smoke output norm ratios 0.9857/0.9686 vs Mia 0.9934/0.9828
+  (shrinkage); cal256 smoke-weighted mass <2048 hits = 7.379% (uniform 21.289%);
+  Engram mystery 0.017879 standalone vs +0.000844 on L0-3 (0 PLE keys; KL non-additive).
+  Fix1 exact BF16 HC/routers/norms + calibrated spine: Spine-Col256-4bpw **144,766,848 B**
+  (slack 17,043,176; H-SQNR 37.193 dB) vs Spine-Hybrid-Match **161,486,720 B** (slack
+  323,304; 36.181 dB), both <= Mia spine 161,810,024 B; spine-only smoke L0-L3 SQNR
+  33.97/33.47/31.97/30.25 vs 32.55/32.13/30.80/29.51 dB. Fix2 zero-leakage cal512_qwen4
+  (512x1024=524,288 tokens, Qwen4 chat template, all manifest prompt/row/shingle/substring
+  disjoint checks true), `H_seq=0.80 H_q + 0.20 H_t` capture 189.6 s; smoke-weighted
+  cal512 hits <2048 = **1.206%** (from cal256 7.379%). Fix3 L0 256-expert solver sweep:
+  lowest L0 KL p0.80/m1.04/n2048 + variance-preserving alpha=0.5 blend (`blend05`)
+  **0.017772** (L0 SQNR 23.810 dB; beats `mia_l0_only` 0.017923) but p=0.80 spectral
+  balancing exceeded the per-layer time budget; locked solver **p=1.0/m1.04/n2048/blend05**
+  (L0 KL 0.017849, SQNR 23.738 dB, still beats Mia). V2-L15 blocked honestly: 2048-state
+  L=11 exceeds the audited 1024-state/1024-thread HIP Viterbi kernel and is rejected by
+  `CFGS[2.0] L_options=(10,)`. Step2 single-pass v2: Unif20 (Hybrid-Match spine)
+  decoder/full **982,521,728 / 11,584,816,280 B**, max 177.3 s/layer (proj 112.8 min)
+  PASS; OptMix (Col256 spine, 950/62/12 experts 2.0/2.5/3.0) **982,710,144 / 11,585,004,696 B**,
+  max 199.4 s/layer (proj 129.2 min) FAIL because 4-bpw spine quantization costs
+  36.8-44.1 s/layer. Smoke KL vs Mia: Unif20 BF16 0.026227 (+1.3%), NF4 0.026840
+  (+2.1%); OptMix BF16 **0.022775 (+14.3%, target 15% missed by 0.000183)**, NF4
+  0.024457 (+10.8%); Top-1 96.822/96.714/96.981/96.848% all miss >=97.0% (OptMix BF16
+  misses by 0.019pp). All bit_error==0.0, byte budgets PASS, zero leakage and 0 priv /
+  0 spills audit PASS; no 40-layer quantization was run; protected v113/v95 md5s unchanged.
 
 ## Status
 
@@ -398,6 +430,17 @@ Mia on both BF16-Engram and NF4-Engram KL/Top-1; no 40-layer quantization or Pha
 work was started. All generated exp116 tables/verdict are reproducible from
 `exp_opt116/results/*.jsonl` via `exp_opt116/scripts/make_tables116.py`; protected
 checkpoint md5s are unchanged.
+
+**exp117 Phase 4D** completed the forensic swap autopsy, exact-BF16 spine variants
+with cal512 H_q/H_t calibration, L0 solver sweep, and both single-pass L0-L3 v2 pilots.
+Byte budgets (982,521,728/982,710,144 decoder; 11,584,816,280/11,585,004,696 full),
+bit_error==0.0, zero leakage vs MANIFEST, and 0 priv/spills audit all PASS. Honest gate
+misses: quality target KL >=15% lower than Mia / Top-1 >=97.0% is narrowly missed by
+OptMix BF16 (0.022775 = 14.3% lower, target missed by 0.000183; Top-1 96.981% vs 97.0%
+missed by 0.019pp; NF4 10.8% lower / 96.848%), and OptMix single-pass time (max 199.4 s,
+proj 129.2 min) exceeds <=180 s/layer / <=2 h due to Col256 4-bpw spine cost; Unif20
+timing passes (max 177.3 s, proj 112.8 min). All generated exp117 tables/verdict are
+reproducible from `exp_opt117/results/*.jsonl` via `exp_opt117/scripts/make_tables117.py`.
 
 ## License
 

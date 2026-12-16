@@ -1,0 +1,10 @@
+{"kind": "coverage_layer", "layer": 0, "max": 38114.0, "median": 9630.0, "min": 13.0, "p10": 2837.0, "p25": 4820.0, "pct_ge_2048": 95.334, "pct_lt_2048": 4.666, "source": "cal256_qwen4"}
+{"kind": "coverage_layer", "layer": 1, "max": 47467.0, "median": 10292.0, "min": 11.0, "p10": 2090.0, "p25": 4205.0, "pct_ge_2048": 90.417, "pct_lt_2048": 9.583, "source": "cal256_qwen4"}
+{"kind": "coverage_layer", "layer": 2, "max": 61063.0, "median": 7567.0, "min": 0.0, "p10": 2474.0, "p25": 4304.0, "pct_ge_2048": 93.151, "pct_lt_2048": 6.849, "source": "cal256_qwen4"}
+{"kind": "coverage_layer", "layer": 3, "max": 60777.0, "median": 7722.0, "min": 1.0, "p10": 2264.0, "p25": 4461.0, "pct_ge_2048": 91.583, "pct_lt_2048": 8.417, "source": "cal256_qwen4"}
+{"kind": "coverage_aggregate", "max": 61063.0, "median": 8975.0, "min": 0.0, "n_units": 1024, "p10": 2389.0, "p25": 4532.0, "pct_ge_2048": 92.621, "pct_lt_2048": 7.379, "source": "cal256_qwen4"}
+{"kind": "coverage_layer", "layer": 0, "max": 69699.0, "median": 22656.0, "min": 46.0, "p10": 6501.0, "p25": 11385.0, "pct_ge_2048": 99.266, "pct_lt_2048": 0.734, "source": "cal512_qwen4"}
+{"kind": "coverage_layer", "layer": 1, "max": 130128.0, "median": 23463.0, "min": 16.0, "p10": 5630.0, "p25": 11443.0, "pct_ge_2048": 98.351, "pct_lt_2048": 1.649, "source": "cal512_qwen4"}
+{"kind": "coverage_layer", "layer": 2, "max": 140989.0, "median": 23811.0, "min": 24.0, "p10": 5861.0, "p25": 10412.0, "pct_ge_2048": 98.83, "pct_lt_2048": 1.17, "source": "cal512_qwen4"}
+{"kind": "coverage_layer", "layer": 3, "max": 213622.0, "median": 24655.0, "min": 2.0, "p10": 5407.0, "p25": 10362.0, "pct_ge_2048": 98.729, "pct_lt_2048": 1.271, "source": "cal512_qwen4"}
+{"kind": "coverage_aggregate", "max": 213622.0, "median": 23515.0, "min": 2.0, "n_units": 1024, "p10": 5770.0, "p25": 10824.0, "pct_ge_2048": 98.794, "pct_lt_2048": 1.206, "source": "cal512_qwen4"}

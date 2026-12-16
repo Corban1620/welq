@@ -306,6 +306,20 @@ def bcd_batch(codec: Col256Codec, U: torch.Tensor, ctx: dict, W_hf: torch.Tensor
 
 
 @torch.no_grad()
+def spectral_balance_H_batched(H: torch.Tensor, p_bal: float = 1.0):
+    """batched Hessian spectral balancing H^p normalized to original trace."""
+    if p_bal >= 0.999:
+        return H.float()
+    Hf = H.float()
+    vals, vecs = torch.linalg.eigh(Hf)
+    lam = vals.clamp_min(0.0)
+    lp = lam.pow(float(p_bal)).clamp_min(1e-30)
+    scale = lam.sum(-1, keepdim=True).clamp_min(1e-30) / lp.sum(-1, keepdim=True).clamp_min(1e-30)
+    Hb = torch.bmm(vecs * (lp * scale)[:, None, :], vecs.transpose(1, 2))
+    return ((Hb + Hb.transpose(1, 2)) * 0.5).contiguous()
+
+
+@torch.no_grad()
 def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int,
                         L: int | None = None, mult: float = 1.08,
                         damp: float = DAMP_DEFAULT, gammas=GAM_R0, bpar: int = 16,
@@ -313,7 +327,11 @@ def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int
                         rms_limit_floor: float = RLIM_FLOOR,
                         codec: Col256Codec | None = None,
                         blk: int | None = None, blk_out: int = 128,
-                        verbose: bool = False):
+                        verbose: bool = False,
+                        p_bal: float = 1.0,
+                        su_mode: str = 'exp116',
+                        return_su_modes=None,
+                        mode_reencode: bool = False):
     """Quantize a batch of E independent [M,N] matrices with WELQ-Col256.
 
     Returns dict with W_hat bf16 CPU [E,M,N], packed [E,ntr,N/8,32,k] uint32 CPU,
@@ -324,6 +342,8 @@ def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int
     assert codec.bpw == round(float(bpw), 1)
     W = W.to(device=codec.device, dtype=torch.float32)
     H = H.to(device=codec.device, dtype=torch.float32)
+    if p_bal < 0.999:
+        H = spectral_balance_H_batched(H, p_bal)
     E, M, N = W.shape
     ctx = build_ctx_batch(W, H, blk=blk, blk_out=blk_out, mult=mult)
     Delta = select_delta_batch(codec, ctx['U'])
@@ -352,44 +372,150 @@ def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int
                                   gammas=gammas, bpar=bpar, rms_limit=rlim, bsub=bsub)
     if verbose:
         print(f'  [welq_batch] E={E} M={M} N={N} bpw={bpw} delta={t_delta:.1f}s iter0={iter0_s:.1f}s bcd={bcd_sec:.1f}s', flush=True)
-    # ---- refit and ridge-free su_eff scaling ----
-    Hlast = ctx['H_rot'].clone()
-    Hlast[:, idxN, idxN] = Hlast[:, idxN, idxN] + gammas[-1] * ctx['hs'][:, None] * ctx['mrms_diag']
-    num = (torch.bmm(ctx['W_rot'], Hlast) * V2).sum(-1)
-    den = (torch.bmm(V2, Hlast) * V2).sum(-1) + 1e-12
-    su_new = (num / den).half().float()
-    # refit candidate check using original-domain H objective
-    W0 = decode_U_batch(V2, ctx['su_eff'], ctx)
-    W1 = decode_U_batch(V2, su_new, ctx)
+    fast_done = False
+    if su_mode == 'blend05' and return_su_modes is None:
+        # bit-identical fast path: blend05 selected and no fallback needed for any expert
+        Q = ctx['su_eff'][:, :, None] * V2
+        WH = torch.bmm(ctx['W_rot'], ctx['H_rot'])
+        QH = torch.bmm(Q, ctx['H_rot'])
+        exact_ratio = (WH * Q).sum(-1) / (QH * Q).sum(-1).clamp_min(1e-12)
+        E_t = (WH * ctx['W_rot']).sum(-1).clamp_min(0.0)
+        E_q = (QH * Q).sum(-1).clamp_min(1e-30)
+        var_ratio = torch.sqrt(E_t / E_q)
+        su_blend05 = (ctx['su_eff'] * (0.5 * exact_ratio + 0.5 * var_ratio)).half().float()
+        del Q, WH, QH
+        W_b05 = decode_U_batch(V2, su_blend05, ctx)
+        r_b05 = rms_rel_batch(W_b05, ctx['Wf'])
+        ok = r_b05 <= rlim
+        if bool(ok.all()):
+            su_final = su_blend05
+            sel_fallback = torch.zeros_like(ok)
+            refit_ok = torch.zeros_like(ok)
+            ridge_ok = torch.ones_like(ok)
+            su_ridge = su_blend05
+            su_var = su_blend05
+            su_default = ctx['su_eff']
+            r_def = r_b05; r_rid = r_b05; r_var = r_b05
+            W_def = W_rid = W_var = Hlast = None
+            out_modes = None
+            fast_done = True
+        else:
+            del W_b05
+    if not fast_done:
+        # ---- refit and ridge-free su_eff scaling ----
+        Hlast = ctx['H_rot'].clone()
+        Hlast[:, idxN, idxN] = Hlast[:, idxN, idxN] + gammas[-1] * ctx['hs'][:, None] * ctx['mrms_diag']
+        num = (torch.bmm(ctx['W_rot'], Hlast) * V2).sum(-1)
+        den = (torch.bmm(V2, Hlast) * V2).sum(-1) + 1e-12
+        su_new = (num / den).half().float()
+        # refit candidate check using original-domain H objective
+        W0 = decode_U_batch(V2, ctx['su_eff'], ctx)
+        W1 = decode_U_batch(V2, su_new, ctx)
 
-    def sq_obj(Wcand):
-        Eerr = Wcand - ctx['Wf']
-        nume = ((torch.bmm(Eerr, ctx['Hf'])) * Eerr).sum(dim=(1, 2))
-        dene = ((torch.bmm(ctx['Wf'], ctx['Hf'])) * ctx['Wf']).sum(dim=(1, 2)).clamp_min(1e-30)
-        return nume / dene
+        def sq_obj(Wcand):
+            Eerr = Wcand - ctx['Wf']
+            nume = ((torch.bmm(Eerr, ctx['Hf'])) * Eerr).sum(dim=(1, 2))
+            dene = ((torch.bmm(ctx['Wf'], ctx['Hf'])) * ctx['Wf']).sum(dim=(1, 2)).clamp_min(1e-30)
+            return nume / dene
 
-    rlim_t = rlim
-    refit_ok = (sq_obj(W1) < sq_obj(W0)) & (rms_rel_batch(W1, ctx['Wf']) <= rlim_t)
-    su_default = torch.where(refit_ok[:, None], su_new, ctx['su_eff'])
-    # ridge-free exact post-BCD scaling from su_eff
-    Q = ctx['su_eff'][:, :, None] * V2
-    WH = torch.bmm(ctx['W_rot'], ctx['H_rot'])
-    exact_ratio = (WH * Q).sum(-1) / (torch.bmm(Q, ctx['H_rot']) * Q).sum(-1).clamp_min(1e-12)
-    su_ridge = (ctx['su_eff'] * exact_ratio).half().float()
-    del W0, W1, Q, WH
-
-    # evaluate candidate rms per expert
-    su_ridge_safe = su_ridge
-    W_def = decode_U_batch(V2, su_default, ctx)
-    r_def = rms_rel_batch(W_def, ctx['Wf'])
-    W_rid = decode_U_batch(V2, su_ridge_safe, ctx)
-    r_rid = rms_rel_batch(W_rid, ctx['Wf'])
-    ridge_ok = r_rid <= rlim_t
-    su_final = torch.where(ridge_ok[:, None], su_ridge_safe, su_default)
-    r_base = torch.where(ridge_ok, r_rid, r_def)
-    # fall back to su_eff if default/ridge exceeds rlim (safety)
-    su_final = torch.where((r_base <= rlim_t)[:, None], su_final, ctx['su_eff'])
-    del W_def, W_rid, Hlast
+        rlim_t = rlim
+        refit_ok = (sq_obj(W1) < sq_obj(W0)) & (rms_rel_batch(W1, ctx['Wf']) <= rlim_t)
+        su_default = torch.where(refit_ok[:, None], su_new, ctx['su_eff'])
+        # ridge-free exact post-BCD scaling from su_eff + variance-preserving candidates
+        Q = ctx['su_eff'][:, :, None] * V2
+        WH = torch.bmm(ctx['W_rot'], ctx['H_rot'])
+        QH = torch.bmm(Q, ctx['H_rot'])
+        exact_ratio = (WH * Q).sum(-1) / (QH * Q).sum(-1).clamp_min(1e-12)
+        E_t = (WH * ctx['W_rot']).sum(-1).clamp_min(0.0)
+        E_q = (QH * Q).sum(-1).clamp_min(1e-30)
+        var_ratio = torch.sqrt(E_t / E_q)
+        su_ridge = (ctx['su_eff'] * exact_ratio).half().float()
+        su_var = (ctx['su_eff'] * var_ratio).half().float()
+        su_blend05 = (ctx['su_eff'] * (0.5 * exact_ratio + 0.5 * var_ratio)).half().float()
+        del W0, W1, Q
+        # evaluate candidate rms per expert
+        W_def = decode_U_batch(V2, su_default, ctx); r_def = rms_rel_batch(W_def, ctx['Wf'])
+        W_rid = decode_U_batch(V2, su_ridge, ctx); r_rid = rms_rel_batch(W_rid, ctx['Wf'])
+        W_var = decode_U_batch(V2, su_var, ctx); r_var = rms_rel_batch(W_var, ctx['Wf'])
+        W_b05 = decode_U_batch(V2, su_blend05, ctx); r_b05 = rms_rel_batch(W_b05, ctx['Wf'])
+        ridge_ok = r_rid <= rlim_t
+        if su_mode == 'exp116':
+            su_final = torch.where(ridge_ok[:, None], su_ridge, su_default)
+            r_base = torch.where(ridge_ok, r_rid, r_def)
+            su_final = torch.where((r_base <= rlim_t)[:, None], su_final, ctx['su_eff'])
+            sel_fallback = (r_base > rlim_t)
+        elif su_mode in ('none', 'default', 'ridge', 'blend05', 'var'):
+            cands = {'none': (ctx['su_eff'], None), 'default': (su_default, r_def),
+                     'ridge': (su_ridge, r_rid), 'blend05': (su_blend05, r_b05), 'var': (su_var, r_var)}
+            su_c, r_c = cands[su_mode]
+            if su_mode == 'none':
+                Wc = decode_U_batch(V2, su_c, ctx); r_c = rms_rel_batch(Wc, ctx['Wf']); del Wc
+            ok = r_c <= rlim_t
+            # fallback: default refit, then su_eff if still over rlim
+            fallback_su = torch.where(ok[:, None], su_c, su_default)
+            fallback_r = torch.where(ok, r_c, r_def)
+            fallback_su = torch.where((fallback_r <= rlim_t)[:, None], fallback_su, ctx['su_eff'])
+            su_final = fallback_su
+            sel_fallback = (~ok) | (fallback_r > rlim_t)
+        else:
+            raise ValueError(su_mode)
+        if return_su_modes is not None:
+            mode_out = {}
+            Bcol_m = max(1, min(64, int(2.5e8 // max(E * (M // 256) * 256 * 4, 1))))
+            for m in return_su_modes:
+                if m == 'none':
+                    sm = ctx['su_eff']; fb = False
+                    Wc = decode_U_batch(V2, sm, ctx); r_c = rms_rel_batch(Wc, ctx['Wf']); del Wc
+                elif m == 'default':
+                    sm = su_default; fb = False; r_c = r_def
+                elif m == 'ridge':
+                    sm = su_ridge; fb = bool((~ridge_ok).any()); r_c = r_rid
+                elif m == 'blend05':
+                    sm = su_blend05; fb = bool((r_b05 > rlim_t).any()); r_c = r_b05
+                elif m == 'var':
+                    sm = su_var; fb = bool((r_var > rlim_t).any()); r_c = r_var
+                else:
+                    raise ValueError(m)
+                if mode_reencode:
+                    # apply the same fallback rule a selected su_mode would use, then exact word re-encode
+                    ok_m = r_c <= rlim_t
+                    fb_su = torch.where(ok_m[:, None], sm, su_default)
+                    fb_r = torch.where(ok_m, r_c, r_def)
+                    fb_su = torch.where((fb_r <= rlim_t)[:, None], fb_su, ctx['su_eff'])
+                    fb = fb or bool(((~ok_m) | (fb_r > rlim_t)).any())
+                    su2_m = fb_su.square()
+                    Vrec_m = torch.empty_like(V2)
+                    for c0 in range(0, N, Bcol_m):
+                        c1 = min(N, c0 + Bcol_m)
+                        Bc = c1 - c0
+                        Xt = (V2[:, :, c0:c1] / Delta[:, None, None]).reshape(E, M // 256, 256, Bc).permute(0, 3, 1, 2).reshape(-1, 256).contiguous()
+                        Wt = su2_m.reshape(E, M // 256, 256).unsqueeze(1).expand(E, Bc, M // 256, 256).reshape(-1, 256).contiguous()
+                        P, w = codec.encode_points(Xt, Wt)
+                        Pgrid = P.reshape(E, Bc, M // 256, 256).permute(0, 2, 3, 1).reshape(E, M, Bc) * Delta[:, None, None]
+                        wflat = w.reshape(-1, 2 * codec.k)
+                        Pdec = codec.decode_words(wflat).reshape(E, Bc, M // 256, 256).permute(0, 2, 3, 1).reshape(E, M, Bc)
+                        Pdec_grid = Pdec * Delta[:, None, None]
+                        chunk_biterr = float((Pdec_grid - Pgrid).abs().max())
+                        assert chunk_biterr == 0.0, f'mode {m} pack roundtrip bit_error {chunk_biterr} != 0'
+                        Vrec_m[:, :, c0:c1] = Pdec_grid
+                        del Xt, Wt, P, w, wflat, Pdec, Pdec_grid, Pgrid
+                    Wg = decode_U_batch(Vrec_m, fb_su, ctx).to(torch.bfloat16)
+                    rms_m = rms_rel_batch(Wg.float(), ctx['Wf'])
+                    Wm = Wg.float().cpu()
+                    del Vrec_m, Wg, fb_su, su2_m
+                    mode_out[m] = dict(W=Wm, su=sm.half().cpu(),
+                                       rms=[round(float(x), 4) for x in rms_m.cpu()],
+                                       fallback=bool(fb), bit_error_max=0.0)
+                else:
+                    # un-reencoded quality diagnostic candidate (exact final selected path packs below)
+                    Wm = decode_U_batch(V2, sm, ctx).to(torch.bfloat16).float().cpu()
+                    mode_out[m] = dict(W=Wm, su=sm.half().cpu(),
+                                       rms=[round(float(x), 4) for x in rms_rel_batch(Wm.to(codec.device), ctx['Wf']).cpu()],
+                                       fallback=fb)
+            out_modes = mode_out
+        else:
+            out_modes = None
+    del W_def, W_rid, W_var, W_b05, Hlast
     # ---- re-encode -> strict bit_error and packing ----
     su2 = su_final.square()
     Vrec = torch.empty_like(V2)
@@ -432,6 +558,8 @@ def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int
         maxd=[round(float(x), 4) for x in maxd],
         refit_accept=[bool(x) for x in refit_ok.cpu()],
         ridge_fallback=[bool(x) for x in (~ridge_ok).cpu()],
+        su_mode=str(su_mode),
+        su_fallback=[bool(x) for x in (sel_fallback.cpu() if hasattr(sel_fallback,'cpu') else [sel_fallback]*E)],
         bcd_hist=hist,
         elapsed_s=dict(delta=round(t_delta, 2), iter0=round(iter0_s, 2), bcd=bcd_sec,
                        total=round(time.time() - t_all, 2)),
@@ -442,8 +570,18 @@ def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int
     stats['stored_bytes'] = packed_bytes + scale_bytes
     stats['packed_payload_bytes'] = packed_bytes
     stats['scale_bytes'] = scale_bytes
+    # H-weighted output norm ratio sqrt(diag(W H W^T)/diag(Wbf H Wbf^T))
+    try:
+        Whc = W_unp.float().to(codec.device); Wfc = ctx['Wf']
+        nq = ((torch.bmm(Whc, ctx['Hf']) * Whc).sum(dim=(1,2))).clamp_min(1e-30)
+        nf = ((torch.bmm(Wfc, ctx['Hf']) * Wfc).sum(dim=(1,2))).clamp_min(1e-30)
+        stats['norm_ratio_h'] = [round(float(x), 6) for x in torch.sqrt(nq/nf).cpu()]
+    except Exception:
+        stats['norm_ratio_h'] = [1.0]*E
     out = dict(W=W_unp, packed=packed, su=su_final.half().cpu(), sv=ctx['sv'].half().cpu(),
                din=ctx['din'].cpu(), dout=ctx['dout'].cpu(), stats=stats)
+    if out_modes is not None:
+        out['su_modes'] = out_modes
     del ctx, V0, V2, Vrec, words_all, words_flat
     gc.collect(); torch.cuda.empty_cache()
     return out
