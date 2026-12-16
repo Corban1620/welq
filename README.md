@@ -2,7 +2,7 @@
 
 Research code for **strictly-packed ~2.006 bpw weight quantization**, prototyped on
 Qwen3-8B and extended to **Qwen4-35B-A3B (MoE + Engram)** on a single AMD RX 9070 XT
-(gfx1201, 16 GB VRAM). Across 117 experiments:
+(gfx1201, 16 GB VRAM). Across 118 experiments:
 **Phase 1 (exp1–96)** built the pure-PyTorch quantization harness and Sphere8/Col256
 checkpoints (`v88`, `v89`, `v92`, locked `v95`); **Phase 2 (exp94–110)** moved to
 native gfx1201 HIP kernels, codebook bake-offs, and the `Par-v5` warp-coalesced decode
@@ -16,10 +16,12 @@ shrinkage) and locked p=0.80/mult=1.04 + ridge-free `su_eff` scaling + lam=0.20 
 H_t blend, then built **v113** via full 36-layer sequential propagated-`H_q` replay —
 closing ALL-GREEN quality gates (3-domain mean KLD 0.25069 < 0.25842, mean PPL 20.105
 < 20.498, 5/6 wins vs Stock EXL3) while unchanged exp112 engines reproduce 108.2 tok/s
-@ctx128 / 99.2 tok/s @ctx2048 in 4.37 GB VRAM. **Phase 4 (exp114–117)** added the
+@ctx128 / 99.2 tok/s @ctx2048 in 4.37 GB VRAM. **Phase 4 (exp114–118)** added the
 modular `welq/` production package, multi-BPW Col256 kernels/codebooks, the frozen
 Mia-11 evaluator/harness, and Qwen4-35B-A3B streaming/Mia baselines, cal256 Hessians,
-and isolated L0–L3 + 4.125-bpw Engram pilot gates and the exp117 component-swap/cal512/L0-solver/v2 head-to-head (exp115–117; honest misses below).
+isolated L0–L3 + 4.125-bpw Engram pilot gates, the exp117 component-swap/cal512/L0-solver/v2
+head-to-head, and the exp118 full 40-layer sequential WELQ v118 build with full 11-domain
+Mia-11 head-to-head (exp115–118; honest misses below).
 Beating stock EXL3/QTIP at 2.0 bpw on paired WikiText-2 PPL/KLD was the first
 milestone, not the final objective: later experiments explicitly test C4 and LAMBADA
 generalization, downstream zero-shot accuracy, and wall-clock throughput rather than
@@ -53,6 +55,14 @@ Qwen4-35B-A3B Phase 4 (Mia-11 --smoke, 15,766 Qwen4 official assistant tokens; f
 | exp116 WELQ SpineINT8 Mix1P + NF4 Engram | 0.030448 | 96.404 | +0.307 | 11,584,908,440 full |
 | exp117 WELQ-L0_3-v2-Unif20 BF16 / +NF4 Engram | 0.026227 / 0.026840 | 96.822 / 96.714 | -0.060 / -0.015 | 982,521,728 decoder / 11,584,816,280 full |
 | exp117 WELQ-L0_3-v2-OptMix BF16 / +NF4 Engram | 0.022775 / 0.024457 | 96.981 / 96.848 | +0.498 / +0.528 | 982,710,144 decoder / 11,585,004,696 full |
+
+Qwen4-35B-A3B Phase 4E full Mia-11 head-to-head (160 conversations, 116,007 Qwen4 official assistant tokens, 11 domains; exp118; honest KL-target miss):
+
+| model | Overall KL (nats/tok) | Top-1 % | ΔPPL % | PPL / notes |
+|---|---:|---:|---:|---|
+| BF16 teacher (exp118 layermajor cache) | 0.000000 | 100.000 | +0.000 | 2.1493 |
+| Mia EXL3-v2-12GB (`q4_35b` ExLlamaV3, chunked target-row lm_head) | 0.088267 | 93.016 | -1.058 | 2.1266; 10.640 GiB peak |
+| **WELQ-Qwen4-35B-A3B-12GB v118 (full 40 layers)** | **0.086271** | **93.180** | -0.424 | 2.1402; GPU text excl./incl. lm_head 10,894,110,720 / 11,276,026,880 B; Engram 10,560,236,544 B |
 
 - `welq_col256_v111.pt` (V2-L14-ICDF Col256, 252/252 matrices): payload exact
   **2.000000 bpw** (1,736,441,856 B); linear payload + fp16 `(su_eff, sv)` + 256 B shared
@@ -385,6 +395,22 @@ plus `exp_opt2/fastcore/` shared infrastructure); single `main` branch.
   0.024457 (+10.8%); Top-1 96.822/96.714/96.981/96.848% all miss >=97.0% (OptMix BF16
   misses by 0.019pp). All bit_error==0.0, byte budgets PASS, zero leakage and 0 priv /
   0 spills audit PASS; no 40-layer quantization was run; protected v113/v95 md5s unchanged.
+- **exp118 Phase 4E** (`exp_opt118/README.md`, honest quality-gate miss): built the full
+  40-layer sequential WELQ-Col256-OptMix Qwen4-35B-A3B checkpoint at strict Mia bytes.
+  Engineering gates PASS: 40/40 layers `bit_error == 0.0`, 40/40 repack equality and
+  expert coverage, GPU text excl./incl. lm_head **10,894,110,720 / 11,276,026,880 B**
+  (<=10,896,089,104 / 11,278,009,364), Engram **10,560,236,544 B** (<=10,560,240,920),
+  lm_head **381,916,160 B**, 226 HIP functions 0 priv/0 VGPR/0 SGPR spills, 26 dense +
+  12 fused-MoE parity checks on reloaded L0/L2/L3/L39 all PASS, cal512 zero leakage,
+  and cached-hidden BF16-vs-INT6 lm_head check 9.05 s <=30 s with ΔKL 0.000607.
+  Expert bit-mix totals **2.0 9,289 / 2.5 832 / 3.0 119 of 10,240**; mean/max weight RMS
+  26.90/29.80%; build wall 9511.6 s (158.5 min; 237.8 s/layer mean, 290.2 s max).
+  Smoke (24 conv/15,766 tok): WELQ KL 0.084489 / Top-1 93.410%; full Mia-11 (160 conv /
+  116,007 tok): WELQ KL **0.086271** vs Mia **0.088267** (strictly lower by 2.26%),
+  Top-1 **93.180%** vs **93.016%** (+0.164 pp, PASS), domain KL wins **9/11** (PASS),
+  but the 10–15% lower-KL target is missed (2.26% reduction) -> **honest quality-gate
+  miss**. Step-0 INT6 lm_head Top-1 99.2135% also misses the 99.5% target. Protected
+  `v113` md5 `92dadb94…` and `v95` md5 `d61571d4…` unchanged.
 
 ## Status
 
@@ -441,6 +467,16 @@ missed by 0.019pp; NF4 10.8% lower / 96.848%), and OptMix single-pass time (max 
 proj 129.2 min) exceeds <=180 s/layer / <=2 h due to Col256 4-bpw spine cost; Unif20
 timing passes (max 177.3 s, proj 112.8 min). All generated exp117 tables/verdict are
 reproducible from `exp_opt117/results/*.jsonl` via `exp_opt117/scripts/make_tables117.py`.
+
+**exp118 Phase 4E** completed the first full 40-layer sequential WELQ-Col256-OptMix
+Qwen4-35B-A3B checkpoint and the full 160-conversation / 116,007-token head-to-head
+against Mia EXL3-v2-12GB. Byte budgets, 40/40 bit-exact integrity, zero leakage, native
+kernel parity and spill audit all PASS; WELQ strictly wins Overall KL (0.086271 vs
+0.088267, 2.26% lower), Top-1 (93.180% vs 93.016%) and 9/11 domains, but misses the
+10–15% lower-KL target (honest quality-gate miss; Step-0 INT6 lm_head Top-1 also misses
+99.5%). Full generated tables and method notes are in `exp_opt118/README.md`, reproducible
+from `exp_opt118/results/*.jsonl` via `exp_opt118/scripts/make_tables118.py`; protected
+checkpoint md5s are unchanged.
 
 ## License
 

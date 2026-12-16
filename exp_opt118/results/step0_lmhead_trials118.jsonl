@@ -1,0 +1,5 @@
+{"codec": "unif", "kl": 0.0008851550620700325, "mode": "had128", "ppl": 2.1523089339201067, "quant_s": 0.68, "refine": 2, "top1": 99.12469871876189, "trial": "had128_unif_ref2", "wall_s": 13.4}
+{"codec": "gauss", "kl": 0.0018586253758519622, "mode": "had128", "ppl": 2.148220889689685, "quant_s": 0.39, "refine": 2, "top1": 98.7631612330331, "trial": "had128_gauss64", "wall_s": 12.6}
+{"codec": "unif", "kl": 0.00083833815935528, "mode": "had2048", "ppl": 2.154280134914148, "quant_s": 0.37, "refine": 2, "top1": 99.25155397691235, "trial": "had2048_unif_ref2", "wall_s": 12.4}
+{"codec": "gauss", "kl": 0.001641321208614624, "mode": "had2048", "ppl": 2.1398926910590585, "quant_s": 0.41, "refine": 2, "top1": 98.82658886210834, "trial": "had2048_gauss64", "wall_s": 12.5}
+{"codec": "gauss", "kl": 0.0017088025949781255, "mode": "had128_sign", "ppl": 2.139820051126244, "quant_s": 0.34, "refine": 2, "top1": 98.79487504757073, "trial": "had128sign_gauss64", "wall_s": 12.5}
