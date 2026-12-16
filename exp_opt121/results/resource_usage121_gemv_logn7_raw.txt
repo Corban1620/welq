@@ -1,0 +1,981 @@
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:197:0: Function Name: _Z21dense_epilogue_kernelPKfS0_S0_Pfii
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:197:0:     TotalSGPRs: 25
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:197:0:     VGPRs: 14
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:197:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:197:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:197:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:197:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:197:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:197:0:     LDS Size [bytes/block]: 512
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:258:0: Function Name: _Z18moe_scale_x_kernelPKfS0_PKiPfi
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:258:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:258:0:     VGPRs: 7
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:258:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:258:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:258:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:258:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:258:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:258:0:     LDS Size [bytes/block]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:491:0: Function Name: _Z18moe_reduce8_kernelPKfPfi
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:491:0:     TotalSGPRs: 10
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:491:0:     VGPRs: 12
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:491:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:491:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:491:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:491:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:491:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:491:0:     LDS Size [bytes/block]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi4ELi10ELi7ELi4ELi1EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 24
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 85
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 4096
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi4ELi10ELi7ELi4ELi8EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 20
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 84
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 4096
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi4ELi10ELi7ELi4ELi16EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 20
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 84
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 4096
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi4ELi10ELi7ELi4ELi32EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 20
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 84
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 4096
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi4ELi10ELi7ELi8ELi1EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 24
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 92
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi4ELi10ELi7ELi8ELi8EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 20
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 84
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi4ELi10ELi7ELi8ELi16EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 20
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 84
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi4ELi10ELi7ELi8ELi32EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 20
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 84
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi5ELi9ELi7ELi4ELi1EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 22
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 94
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 4096
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi5ELi9ELi7ELi4ELi8EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 93
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 4096
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi5ELi9ELi7ELi4ELi16EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 93
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 4096
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi5ELi9ELi7ELi4ELi32EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 93
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 4096
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi5ELi9ELi7ELi8ELi1EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 22
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 94
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi5ELi9ELi7ELi8ELi8EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 93
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi5ELi9ELi7ELi8ELi16EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 93
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi5ELi9ELi7ELi8ELi32EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 93
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi5ELi9ELi7ELi16ELi1EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 22
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 94
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 16384
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi5ELi9ELi7ELi16ELi8EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 93
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 16384
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi5ELi9ELi7ELi16ELi16EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 93
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 16384
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi5ELi10ELi7ELi4ELi1EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 22
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 92
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 4096
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi5ELi10ELi7ELi4ELi8EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 91
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 4096
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi5ELi10ELi7ELi4ELi16EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 91
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 4096
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi5ELi10ELi7ELi4ELi32EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 91
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 4096
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi5ELi10ELi7ELi8ELi1EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 22
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 92
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi5ELi10ELi7ELi8ELi8EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 91
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi5ELi10ELi7ELi8ELi16EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 91
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi5ELi10ELi7ELi8ELi32EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 91
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi5ELi10ELi7ELi16ELi1EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 22
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 92
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 16384
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi5ELi10ELi7ELi16ELi8EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 91
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 16384
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi5ELi10ELi7ELi16ELi16EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 91
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 16384
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi6ELi8ELi7ELi4ELi1EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 22
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 95
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 4096
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi6ELi8ELi7ELi4ELi8EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 94
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 4096
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi6ELi8ELi7ELi4ELi16EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 94
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 4096
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi6ELi8ELi7ELi4ELi32EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 94
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 4096
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi6ELi8ELi7ELi8ELi1EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 22
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 95
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi6ELi8ELi7ELi8ELi8EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 94
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi6ELi8ELi7ELi8ELi16EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 94
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi6ELi8ELi7ELi8ELi32EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 94
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi6ELi8ELi7ELi16ELi1EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 22
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 95
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 16384
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi6ELi8ELi7ELi16ELi8EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 94
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 16384
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi6ELi8ELi7ELi16ELi16EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 94
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 16384
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi6ELi9ELi7ELi4ELi1EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 22
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 93
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 4096
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi6ELi9ELi7ELi4ELi8EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 92
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 4096
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi6ELi9ELi7ELi4ELi16EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 92
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 4096
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi6ELi9ELi7ELi4ELi32EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 92
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 4096
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi6ELi9ELi7ELi8ELi1EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 22
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 93
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi6ELi9ELi7ELi8ELi8EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 92
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi6ELi9ELi7ELi8ELi16EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 92
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi6ELi9ELi7ELi8ELi32EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 92
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi6ELi9ELi7ELi16ELi1EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 22
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 93
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 16384
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi6ELi9ELi7ELi16ELi8EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 92
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 16384
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi6ELi9ELi7ELi16ELi16EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 92
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 16384
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi7ELi8ELi7ELi4ELi1EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 22
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 92
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 4096
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi7ELi8ELi7ELi4ELi8EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 91
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 4096
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi7ELi8ELi7ELi4ELi16EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 91
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 4096
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi7ELi8ELi7ELi4ELi32EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 91
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 4096
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi7ELi8ELi7ELi8ELi1EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 22
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 92
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi7ELi8ELi7ELi8ELi8EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 91
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi7ELi8ELi7ELi8ELi16EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 91
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi7ELi8ELi7ELi8ELi32EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 91
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi7ELi8ELi7ELi16ELi1EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 22
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 92
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 16384
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi7ELi8ELi7ELi16ELi8EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 91
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 16384
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi7ELi8ELi7ELi16ELi16EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 18
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 91
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 16384
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi8ELi8ELi7ELi4ELi1EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 24
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 94
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 4096
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi8ELi8ELi7ELi4ELi8EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 19
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 94
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 4096
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi8ELi8ELi7ELi4ELi16EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 19
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 94
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 4096
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi8ELi8ELi7ELi4ELi32EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 19
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 94
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 4096
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi8ELi8ELi7ELi8ELi1EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 24
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 94
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi8ELi8ELi7ELi8ELi8EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 19
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 94
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi8ELi8ELi7ELi8ELi16EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 19
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 94
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi8ELi8ELi7ELi8ELi32EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 19
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 94
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi8ELi8ELi7ELi16ELi1EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 24
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 94
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 16384
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi8ELi8ELi7ELi16ELi8EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 19
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 94
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 16384
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi8ELi8ELi7ELi16ELi16EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 19
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 94
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 16384
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi4ELi10ELi7ELi16ELi1EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 24
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 92
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 16384
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi4ELi10ELi7ELi16ELi8EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 20
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 89
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 16384
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0: Function Name: _Z19dense_col256_kernelILi4ELi10ELi7ELi16ELi16EEvPKjPKfS3_S3_S3_PfiiPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     TotalSGPRs: 20
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs: 89
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:120:0:     LDS Size [bytes/block]: 16384
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:230:0: Function Name: _Z23fwht_pre_batched_kernelILi2048EEvPKfS1_S1_Pfi
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:230:0:     TotalSGPRs: 32
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:230:0:     VGPRs: 69
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:230:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:230:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:230:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:230:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:230:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:230:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0: Function Name: _Z17moe_gateup_kernelILi4ELi10ELi7ELi8EEvPKjPKfS3_S3_S3_PKiPfPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     TotalSGPRs: 24
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     VGPRs: 92
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0: Function Name: _Z17moe_gateup_kernelILi4ELi10ELi7ELi16EEvPKjPKfS3_S3_S3_PKiPfPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     TotalSGPRs: 24
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     VGPRs: 92
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     LDS Size [bytes/block]: 16384
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0: Function Name: _Z17moe_gateup_kernelILi5ELi9ELi7ELi8EEvPKjPKfS3_S3_S3_PKiPfPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     TotalSGPRs: 24
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     VGPRs: 96
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0: Function Name: _Z17moe_gateup_kernelILi5ELi9ELi7ELi16EEvPKjPKfS3_S3_S3_PKiPfPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     TotalSGPRs: 24
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     VGPRs: 96
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     LDS Size [bytes/block]: 16384
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0: Function Name: _Z17moe_gateup_kernelILi5ELi10ELi7ELi8EEvPKjPKfS3_S3_S3_PKiPfPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     TotalSGPRs: 24
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     VGPRs: 96
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0: Function Name: _Z17moe_gateup_kernelILi5ELi10ELi7ELi16EEvPKjPKfS3_S3_S3_PKiPfPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     TotalSGPRs: 24
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     VGPRs: 96
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     LDS Size [bytes/block]: 16384
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0: Function Name: _Z17moe_gateup_kernelILi6ELi8ELi7ELi8EEvPKjPKfS3_S3_S3_PKiPfPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     TotalSGPRs: 24
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     VGPRs: 97
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     Occupancy [waves/SIMD]: 12
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0: Function Name: _Z17moe_gateup_kernelILi6ELi8ELi7ELi16EEvPKjPKfS3_S3_S3_PKiPfPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     TotalSGPRs: 24
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     VGPRs: 97
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     Occupancy [waves/SIMD]: 12
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     LDS Size [bytes/block]: 16384
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0: Function Name: _Z17moe_gateup_kernelILi6ELi9ELi7ELi8EEvPKjPKfS3_S3_S3_PKiPfPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     TotalSGPRs: 24
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     VGPRs: 94
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0: Function Name: _Z17moe_gateup_kernelILi6ELi9ELi7ELi16EEvPKjPKfS3_S3_S3_PKiPfPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     TotalSGPRs: 24
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     VGPRs: 94
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     LDS Size [bytes/block]: 16384
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0: Function Name: _Z17moe_gateup_kernelILi7ELi8ELi7ELi8EEvPKjPKfS3_S3_S3_PKiPfPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     TotalSGPRs: 24
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     VGPRs: 94
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0: Function Name: _Z17moe_gateup_kernelILi7ELi8ELi7ELi16EEvPKjPKfS3_S3_S3_PKiPfPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     TotalSGPRs: 24
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     VGPRs: 94
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     LDS Size [bytes/block]: 16384
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0: Function Name: _Z17moe_gateup_kernelILi8ELi8ELi7ELi8EEvPKjPKfS3_S3_S3_PKiPfPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     TotalSGPRs: 24
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     VGPRs: 95
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     LDS Size [bytes/block]: 8192
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0: Function Name: _Z17moe_gateup_kernelILi8ELi8ELi7ELi16EEvPKjPKfS3_S3_S3_PKiPfPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     TotalSGPRs: 24
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     VGPRs: 117
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     Occupancy [waves/SIMD]: 12
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:269:0:     LDS Size [bytes/block]: 16384
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0: Function Name: _Z15moe_down_kernelILi4ELi10ELi7ELi8EEvPKjPKfS3_S3_S3_S3_PKiS3_PfPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     TotalSGPRs: 28
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     VGPRs: 94
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     LDS Size [bytes/block]: 10240
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0: Function Name: _Z15moe_down_kernelILi4ELi10ELi7ELi16EEvPKjPKfS3_S3_S3_S3_PKiS3_PfPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     TotalSGPRs: 28
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     VGPRs: 116
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     Occupancy [waves/SIMD]: 12
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     LDS Size [bytes/block]: 18432
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0: Function Name: _Z15moe_down_kernelILi5ELi9ELi7ELi8EEvPKjPKfS3_S3_S3_S3_PKiS3_PfPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     TotalSGPRs: 28
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     VGPRs: 96
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     LDS Size [bytes/block]: 10240
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0: Function Name: _Z15moe_down_kernelILi5ELi9ELi7ELi16EEvPKjPKfS3_S3_S3_S3_PKiS3_PfPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     TotalSGPRs: 28
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     VGPRs: 116
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     Occupancy [waves/SIMD]: 12
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     LDS Size [bytes/block]: 18432
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0: Function Name: _Z15moe_down_kernelILi5ELi10ELi7ELi8EEvPKjPKfS3_S3_S3_S3_PKiS3_PfPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     TotalSGPRs: 28
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     VGPRs: 94
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     LDS Size [bytes/block]: 10240
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0: Function Name: _Z15moe_down_kernelILi5ELi10ELi7ELi16EEvPKjPKfS3_S3_S3_S3_PKiS3_PfPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     TotalSGPRs: 28
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     VGPRs: 116
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     Occupancy [waves/SIMD]: 12
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     LDS Size [bytes/block]: 18432
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0: Function Name: _Z15moe_down_kernelILi6ELi8ELi7ELi8EEvPKjPKfS3_S3_S3_S3_PKiS3_PfPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     TotalSGPRs: 28
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     VGPRs: 95
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     LDS Size [bytes/block]: 10240
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0: Function Name: _Z15moe_down_kernelILi6ELi8ELi7ELi16EEvPKjPKfS3_S3_S3_S3_PKiS3_PfPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     TotalSGPRs: 28
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     VGPRs: 117
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     Occupancy [waves/SIMD]: 12
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     LDS Size [bytes/block]: 18432
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0: Function Name: _Z15moe_down_kernelILi6ELi9ELi7ELi8EEvPKjPKfS3_S3_S3_S3_PKiS3_PfPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     TotalSGPRs: 28
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     VGPRs: 96
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     LDS Size [bytes/block]: 10240
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0: Function Name: _Z15moe_down_kernelILi6ELi9ELi7ELi16EEvPKjPKfS3_S3_S3_S3_PKiS3_PfPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     TotalSGPRs: 28
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     VGPRs: 117
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     Occupancy [waves/SIMD]: 12
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     LDS Size [bytes/block]: 18432
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0: Function Name: _Z15moe_down_kernelILi7ELi8ELi7ELi8EEvPKjPKfS3_S3_S3_S3_PKiS3_PfPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     TotalSGPRs: 28
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     VGPRs: 95
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     Occupancy [waves/SIMD]: 16
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     LDS Size [bytes/block]: 10240
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0: Function Name: _Z15moe_down_kernelILi7ELi8ELi7ELi16EEvPKjPKfS3_S3_S3_S3_PKiS3_PfPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     TotalSGPRs: 28
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     VGPRs: 116
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     Occupancy [waves/SIMD]: 12
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     LDS Size [bytes/block]: 18432
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0: Function Name: _Z15moe_down_kernelILi8ELi8ELi7ELi8EEvPKjPKfS3_S3_S3_S3_PKiS3_PfPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     TotalSGPRs: 28
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     VGPRs: 98
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     Occupancy [waves/SIMD]: 12
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     LDS Size [bytes/block]: 10240
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0: Function Name: _Z15moe_down_kernelILi8ELi8ELi7ELi16EEvPKjPKfS3_S3_S3_S3_PKiS3_PfPKt
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     TotalSGPRs: 28
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     VGPRs: 116
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     ScratchSize [bytes/lane]: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     Dynamic Stack: False
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     Occupancy [waves/SIMD]: 12
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     SGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     VGPRs Spill: 0
+/home/corba/exp121_work/audit_kernels121/gemv_col256_audit_hip.hip:387:0:     LDS Size [bytes/block]: 18432
