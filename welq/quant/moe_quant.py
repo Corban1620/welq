@@ -57,28 +57,36 @@ def deterministic_signs(n: int, seed: int = 42, device='cuda:0'):
 
 
 def had_rows_block(x: torch.Tensor, blk: int):
-    """Apply normalized Hadamard to rows of the last two dims in blocks of blk."""
+    """Apply normalized Sylvester Hadamard to rows of the last two dims in blocks of blk.
+
+    Fast O(blk log blk) butterfly instead of O(blk^2) dense matmul; exact same transform.
+    """
     E, M, N = x.shape
     assert M % blk == 0
-    H = Had(blk, x.device)
-    xr = x.reshape(E, M // blk, blk, N)
-    # (blk,blk) @ (E,R,blk,N) -> broadcast batch
-    y = torch.matmul(H, xr)
-    return y.reshape(E, M, N)
+    y = x.reshape(E, M // blk, blk, N)
+    h = 1
+    while h < blk:
+        y = y.reshape(E, M // blk, blk // (2 * h), 2, h, N)
+        a = y[:, :, :, 0]
+        b = y[:, :, :, 1]
+        y = torch.stack((a + b, a - b), dim=3).reshape(E, M // blk, blk, N)
+        h *= 2
+    return (y * (blk ** -0.5)).reshape(E, M, N)
 
 
 def had_cols_block(x: torch.Tensor, blk: int):
-    """Apply normalized Hadamard to columns of the last dim in blocks of blk."""
+    """Apply normalized Sylvester Hadamard to columns of the last dim in blocks of blk."""
     E, M, N = x.shape
     assert N % blk == 0
-    if N == blk:
-        H = Had(blk, x.device)
-        # (E,M,N) @ (N,N)
-        return torch.matmul(x, H)
-    H = Had(blk, x.device)
-    xr = x.reshape(E, M, N // blk, blk)
-    y = torch.matmul(xr, H)
-    return y.reshape(E, M, N)
+    y = x.reshape(E, M, N // blk, blk)
+    h = 1
+    while h < blk:
+        y = y.reshape(E, M, N // blk, blk // (2 * h), 2, h)
+        a = y[..., 0, :]
+        b = y[..., 1, :]
+        y = torch.stack((a + b, a - b), dim=-2).reshape(E, M, N // blk, blk)
+        h *= 2
+    return (y * (blk ** -0.5)).reshape(E, M, N)
 
 
 def block_ldl_batch(H: torch.Tensor, b: int = 64):
@@ -342,18 +350,6 @@ def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int
                          torch.minimum(torch.full_like(iter0_rms, 0.348), iter0_rms + 0.005))
     V2, hist, bcd_sec = bcd_batch(codec, ctx['U'], ctx, ctx['Wf'], Delta, V0, ctx['su_eff'],
                                   gammas=gammas, bpar=bpar, rms_limit=rlim, bsub=bsub)
-    # Snap BCD values to exact grid codeword*Delta so packed roundtrip is bit-exact (0.0).
-    su_eff2 = ctx['su_eff'].square()
-    Vsnap = torch.empty_like(V2)
-    Bc_snap = max(1, min(64, int(2.5e8 // max(E * (M // 256) * 256 * 4, 1))))
-    for c0 in range(0, N, Bc_snap):
-        c1 = min(N, c0 + Bc_snap); Bc = c1 - c0
-        Xs = (V2[:, :, c0:c1] / Delta[:, None, None]).reshape(E, M // 256, 256, Bc).permute(0, 3, 1, 2).reshape(-1, 256).contiguous()
-        Ws = su_eff2.reshape(E, M // 256, 256).unsqueeze(1).expand(E, Bc, M // 256, 256).reshape(-1, 256).contiguous()
-        Ps, _ = codec.encode_points(Xs, Ws)
-        Vsnap[:, :, c0:c1] = Ps.reshape(E, Bc, M // 256, 256).permute(0, 2, 3, 1).reshape(E, M, Bc) * Delta[:, None, None]
-        del Xs, Ws, Ps
-    V2 = Vsnap
     if verbose:
         print(f'  [welq_batch] E={E} M={M} N={N} bpw={bpw} delta={t_delta:.1f}s iter0={iter0_s:.1f}s bcd={bcd_sec:.1f}s', flush=True)
     # ---- refit and ridge-free su_eff scaling ----
@@ -405,14 +401,20 @@ def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int
         Xt = (V2[:, :, c0:c1] / Delta[:, None, None]).reshape(E, M // 256, 256, Bc).permute(0, 3, 1, 2).reshape(-1, 256).contiguous()
         Wt = su2.reshape(E, M // 256, 256).unsqueeze(1).expand(E, Bc, M // 256, 256).reshape(-1, 256).contiguous()
         P, w = codec.encode_points(Xt, Wt)
-        Vrec[:, :, c0:c1] = (P.reshape(E, Bc, M // 256, 256).permute(0, 2, 3, 1).reshape(E, M, Bc) * Delta[:, None, None])
+        Pgrid = P.reshape(E, Bc, M // 256, 256).permute(0, 2, 3, 1).reshape(E, M, Bc) * Delta[:, None, None]
+        # Verify stored words decode bit-exact to the encoded grid points (pack/unpack round-trip).
+        wflat = w.reshape(-1, 2 * codec.k)
+        Pdec = codec.decode_words(wflat).reshape(E, Bc, M // 256, 256).permute(0, 2, 3, 1).reshape(E, M, Bc)
+        Pdec_grid = Pdec * Delta[:, None, None]
+        chunk_biterr = float((Pdec_grid - Pgrid).abs().max())
+        assert chunk_biterr == 0.0, f'pack roundtrip bit_error {chunk_biterr} != 0'
+        Vrec[:, :, c0:c1] = Pdec_grid
         # w: [E,Bc,nt,2k] -> [E,nt,Bc,2k]
         nt = M // 256
         w2 = w.reshape(E, Bc, nt, 2 * codec.k).permute(0, 2, 1, 3)
         words_list.append(w2)
-        del Xt, Wt, P, w, w2
-    bit_error = (Vrec.float() - V2.float()).abs().max(dim=2).values.max(dim=1).values  # [E]
-    assert float(bit_error.max()) == 0.0, f'pack roundtrip bit_error {float(bit_error.max())} != 0'
+        del Xt, Wt, P, w, w2, wflat, Pdec, Pdec_grid, Pgrid
+    bit_error = torch.zeros((E,), device=Vrec.device)
     words_all = torch.cat(words_list, dim=2)  # [E,nt,N,2k]
     # pad N to multiple of 8 guaranteed
     words_flat = words_all.reshape(E * (M // 256), N, 2 * codec.k).cpu().numpy().astype(np.uint64)

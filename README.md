@@ -1,7 +1,8 @@
 # Wavefront Entangled Lattice Quantisation (WELQ) for LLMs
 
 Research code for **strictly-packed ~2.006 bpw weight quantization**, prototyped on
-Qwen3-8B on a single AMD RX 9070 XT (gfx1201, 16 GB VRAM). Across 113 experiments:
+Qwen3-8B and extended to **Qwen4-35B-A3B (MoE + Engram)** on a single AMD RX 9070 XT
+(gfx1201, 16 GB VRAM). Across 116 experiments:
 **Phase 1 (exp1–96)** built the pure-PyTorch quantization harness and Sphere8/Col256
 checkpoints (`v88`, `v89`, `v92`, locked `v95`); **Phase 2 (exp94–110)** moved to
 native gfx1201 HIP kernels, codebook bake-offs, and the `Par-v5` warp-coalesced decode
@@ -15,7 +16,10 @@ shrinkage) and locked p=0.80/mult=1.04 + ridge-free `su_eff` scaling + lam=0.20 
 H_t blend, then built **v113** via full 36-layer sequential propagated-`H_q` replay —
 closing ALL-GREEN quality gates (3-domain mean KLD 0.25069 < 0.25842, mean PPL 20.105
 < 20.498, 5/6 wins vs Stock EXL3) while unchanged exp112 engines reproduce 108.2 tok/s
-@ctx128 / 99.2 tok/s @ctx2048 in 4.37 GB VRAM.
+@ctx128 / 99.2 tok/s @ctx2048 in 4.37 GB VRAM. **Phase 4 (exp114–116)** added the
+modular `welq/` production package, multi-BPW Col256 kernels/codebooks, the frozen
+Mia-11 evaluator/harness, and Qwen4-35B-A3B streaming/Mia baselines, cal256 Hessians,
+and isolated L0–L3 + 4.125-bpw Engram pilot gates (exp115–116; honest misses below).
 Beating stock EXL3/QTIP at 2.0 bpw on paired WikiText-2 PPL/KLD was the first
 milestone, not the final objective: later experiments explicitly test C4 and LAMBADA
 generalization, downstream zero-shot accuracy, and wall-clock throughput rather than
@@ -34,6 +38,19 @@ overfitting to one benchmark or one model.
 | **welq_col256_v111 (Phase 3 full 252)** | 11.857 / 0.3086 | 17.406 / 0.2212 | 31.312 / 0.2708 |
 | **welq_col256_v112 (clean = v111)** | 11.857 / 0.3086 | 17.406 / 0.2212 | 31.312 / 0.2708 |
 | **welq_col256_v113 (Phase 3C sequential H_q, ALL-GREEN)** | 11.888 / 0.2902 | 17.406 / 0.2086 | 31.021 / 0.2533 |
+
+Qwen4-35B-A3B Phase 4 (Mia-11 --smoke, 15,766 Qwen4 official assistant tokens; full Mia-11 harness frozen):
+
+| model / pilot | KL nats/tok | Top-1 % | ΔPPL % | stored bytes |
+|---|---:|---:|---:|---:|
+| Mia EXL3-v2-12GB full 40L (exp115 ref) | 0.091463 | 93.048 | -0.428 | 21,838,250,284 |
+| exp115 WELQ L0-3 Match + INT4 Engram | 0.035130 | 95.928 | +0.013 | 11,495,560,600 |
+| exp115 WELQ L0-3 OptMix (455 experts 2.5) + INT4 Engram | 0.032429 | 96.429 | -0.408 | 11,585,017,240 |
+| exp116 isolated Mia Engram only / L0-3 only / L0-3+Engram | 0.017879 / 0.026579 / 0.027423 | 97.330 / 96.911 / 96.803 | +0.193 / +0.878 / +0.903 | 10,560,240,920 / 982,857,320 / 11,585,090,432 |
+| exp116 WELQ Had128+NF4 Engram only | 0.017831 | 97.380 | +0.783 | 10,560,236,544 |
+| exp116 WELQ SpineINT8 Unif20 (BF16 Engram) | 0.029789 | 96.575 | +0.051 | 982,220,672 decoder |
+| exp116 WELQ SpineINT8 Mix1P (BF16 Engram) | 0.029127 | 96.562 | -0.009 | 982,613,888 decoder |
+| exp116 WELQ SpineINT8 Mix1P + NF4 Engram | 0.030448 | 96.404 | +0.307 | 11,584,908,440 full |
 
 - `welq_col256_v111.pt` (V2-L14-ICDF Col256, 252/252 matrices): payload exact
   **2.000000 bpw** (1,736,441,856 B); linear payload + fp16 `(su_eff, sv)` + 256 B shared
@@ -303,6 +320,39 @@ plus `exp_opt2/fastcore/` shared infrastructure); single `main` branch.
   -1.74%**. Honest strict Phase-4A misses: G_test gap <=0.65 dB only at 2.0 bpw
   (0.69–0.83 dB at 2.5–4.0), dense 2.0-bpw GB/s <250, MoE 2.0/2.5 GB/s <200; checkpoint
   md5s unchanged.
+- **exp115 Phase 4B** (`exp_opt115/README.md`): streaming Qwen4 BF16 evaluator
+  (7.204 GiB peak, 221.9 s smoke; full 112,166-token projection 1578.7 s >15 min
+  threshold), frozen Mia-11 smoke baseline (15,766 Qwen4 tokens), zero-leakage
+  `cal256_qwen4` (256x1024) Hessians, and L0-L3 WELQ-Col256 Match/OptMix pilots.
+  Mia EXL3-v2-12GB full-model reference KL 0.091463 / Top-1 93.048% / ΔPPL -0.428%
+  (q4_35b ExLlamaV3, 12.649 GiB). WELQ INT4 Engram 66 B/row = 4.125 bpw =
+  10,560,236,544 B <= Mia stored payload 10,560,240,920 B. L0-L3 Match (dense 3.0 bpw,
+  experts 2.0 bpw) KL 0.035130 / Top-1 95.928% / +0.013% ΔPPL at 11,495,560,600 B;
+  OptMix (upgrade 455 experts to 2.5 bpw L=10) KL 0.032429 / Top-1 96.429% / -0.408%
+  at 11,585,017,240 B <= Mia 11,585,090,432 B, but its second 2.5-bpw pass adds
+  ~217–251 s/layer (projected ~261–283 min for 40 layers). Isolated Mia L0-L3 and
+  Mia Engram controllers were not yet available in exp115.
+- **exp116 Phase 4C** (`exp_opt116/README.md`, honest gate miss): extracted isolated
+  Mia L0-L3 BF16 overrides + Mia Engram compact tables via ExLlamaV3 (no custom EXL3
+  dequantizer) and isolated controls on Mia-11 smoke: Mia Engram-only KL 0.017879 /
+  Top-1 97.330% / ΔPPL +0.193%; Mia L0-3-only 0.026579 / 96.911% / +0.878%;
+  Mia L0-3+Engram 0.027423 / 96.803% / +0.903%; Mia live B=1 decode 91.56 tok/s
+  @ctx128 and 88.87 tok/s @ctx2048. Engram bake-off (66 B/row): INT4-naive SQNR
+  18.620 dB / KL 0.017806; **Had128+NF4 20.435 dB / KL 0.017831** (strictly beats Mia
+  Engram KL and Top-1 97.380% vs 97.330%, full-encode projection 0.30 min, bit_error 0)
+  — target KL <=0.008 missed; Sym4-4096 21.608 dB / KL 0.018518 (worse KL); V2-L4
+  21.533 dB / projected 55.14 min rejected as ineligible and not smoke-scored.
+  SpineINT8 pilot: per-row symmetric INT8 GDN/QSA/shared/router/indexer + WELQ-Col256
+  4.0/2.0 bpw HC + exact norms = **161,185,664 B <= Mia spine 161,810,024 B**;
+  Unif20 (all 1024 experts 2.0) and Mix1P (one 3.0-bpw L=8 expert, 1023 at 2.0;
+  single pass) exact full bytes **11,584,515,224 / 11,584,908,440 B <= Mia 11,585,090,432 B**;
+  Mix1P max layer 166.07 s (mean 162.41 s, projected 108.28 min <=2 h), all
+  bit_error==0.0. **Quality gate FAILS**: Unif20 BF16-Engram KL 0.029789 / Top-1
+  96.575%; Mix1P BF16-Engram 0.029127 / 96.562% (still worse than Mia L0-3-only
+  0.026579 / 96.911%); Mix1P+NF4 Engram 0.030448 / 96.404% vs Mia L0-3+Engram
+  0.027423 / 96.803%; layer SQNR close to Mia on cal batch but smoke KL does not
+  transfer. Phase 4D/full 40-layer work not triggered. Protected `v113` md5
+  `92dadb94…`, `v95` `d61571d4…`, `v111` `1d110ec6…` unchanged.
 
 ## Status
 
@@ -334,6 +384,20 @@ dense 2.0-bpw bandwidth is 231/204 GB/s (<250), and MoE cold-cache bandwidth at
 2.0/2.5 bpw is 130/150 GB/s (<200) although projected 40-layer throughput is 462–518
 tok/s and all parity/bit-exact/spill/quality-target gates pass. See
 `exp_opt114/README.md` and `exp_opt114/results/tables114.md`.
+
+**exp115 Phase 4B** delivered the reusable Qwen4 streaming BF16 evaluator, frozen
+Mia-11 smoke/full harness, Mia 12 GB baseline, zero-leakage cal256 Hessians, and
+L0-L3 WELQ pilots; OptMix meets exact byte budgets but is a second-pass quantizer
+(~261–283 min projected 40-layer), and isolated Mia L0-L3 controls were deferred.
+
+**exp116 Phase 4C** completed true apples-to-apples isolated Mia controls, live Mia
+decode throughput, the Had128+NF4 Engram upgrade (strict KL/Top-1 beat over isolated
+Mia Engram, target <=0.008 KL missed), and a bytes/timing/bit-error-valid SpineINT8
+single-pass L0-L3 pilot. Its quality gate honestly **FAILS**: Mix1P trails isolated
+Mia on both BF16-Engram and NF4-Engram KL/Top-1; no 40-layer quantization or Phase 4D
+work was started. All generated exp116 tables/verdict are reproducible from
+`exp_opt116/results/*.jsonl` via `exp_opt116/scripts/make_tables116.py`; protected
+checkpoint md5s are unchanged.
 
 ## License
 

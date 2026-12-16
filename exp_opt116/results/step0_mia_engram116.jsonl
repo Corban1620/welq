@@ -1,0 +1,1 @@
+{"bpw": 4.125009959151915, "cal_unique_rows": 2697340, "error_sq_sum": 90067.30480957031, "file_bytes": 10560262040, "kind": "mia_engram_isolated", "max_abs_diff": 0.160156, "n_rows": 2697340, "rms_pct": 6.5364, "row_dim": 128, "signal_sq_sum": 21080670.4453125, "smoke_unique_rows": 240289, "sqnr_db": 23.6932, "table_bytes": 10560240920, "trellis_words_per_row": 33}

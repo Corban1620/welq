@@ -139,10 +139,14 @@ class SparseNGramEmbedding(torch.nn.Module):
 class Qwen4StreamModel:
     def __init__(self, model_dir: str | Path, device: str = 'cuda:0', dtype: torch.dtype = torch.bfloat16,
                  max_layers: int | None = None, compact_engram_dir=None,
-                 override_dir=None, engram_int4: bool = False):
+                 override_dir=None, engram_int4: bool = False, override_exclude=None,
+                 override_include=None, override_dir2=None):
         self.model_dir = Path(model_dir)
         self.compact_engram_dir = compact_engram_dir
         self.override_dir = Path(override_dir) if override_dir else None
+        self.override_dir2 = Path(override_dir2) if override_dir2 else None
+        self.override_exclude = set(override_exclude or [])
+        self.override_include = set(override_include or [])
         self.engram_int4 = bool(engram_int4)
         self.device = torch.device(device)
         self.dtype = dtype
@@ -172,28 +176,35 @@ class Qwen4StreamModel:
         sd = {}
         requests = {}
         # Optional per-layer quantized-weight override (dequantized bf16 weights).
-        ov_keys = set()
-        ov_file = None
-        if self.override_dir is not None and prefix.startswith('model.language_model.layers.'):
+        ov_layers = []  # list of (safe_open handle, keys) in priority order
+        if (self.override_dir is not None or self.override_dir2 is not None) and prefix.startswith('model.language_model.layers.'):
             li_ov = int(prefix.split('.')[-1])
-            cand = self.override_dir / f'layer{li_ov}.safetensors'
-            if cand.exists():
-                from safetensors import safe_open as _so
-                ov_file = _so(str(cand), framework='pt', device='cpu')
-                ov_keys = set(ov_file.keys())
+            from safetensors import safe_open as _so
+            for od in (self.override_dir, self.override_dir2):
+                if od is None: continue
+                cand = od / f'layer{li_ov}.safetensors'
+                if cand.exists():
+                    fh = _so(str(cand), framework='pt', device='cpu')
+                    ov_layers.append((fh, set(fh.keys())))
         for k, shard in self.weight_map.items():
             if not k.startswith(prefix + '.'):
                 continue
             if any(s in k for s in skip):
                 continue
             rel = k[len(prefix) + 1:]
-            if ov_file is not None and rel in ov_keys:
-                t = ov_file.get_tensor(rel)
-                sd[rel] = t.to(device=self.device, dtype=self.dtype) if t.dtype.is_floating_point else t.to(device=self.device)
+            handled = False
+            if rel not in self.override_exclude and (not self.override_include or rel in self.override_include):
+                for fh, ok in ov_layers:
+                    if rel in ok:
+                        t = fh.get_tensor(rel)
+                        sd[rel] = t.to(device=self.device, dtype=self.dtype) if t.dtype.is_floating_point else t.to(device=self.device)
+                        handled = True
+                        break
+            if handled:
                 continue
             requests.setdefault(shard, []).append((rel, k))
-        if ov_file is not None:
-            del ov_file
+        for fh, _ in ov_layers:
+            del fh
         for shard, items in requests.items():
             with safe_open(str(self.model_dir / shard), framework='pt', device='cpu') as fh:
                 for rel, k in items:
