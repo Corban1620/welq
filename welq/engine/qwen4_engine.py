@@ -114,12 +114,26 @@ class Qwen4Engine:
         del raw_mm
         self.lm_xrot = torch.empty(self.Hdim, dtype=torch.float32, device=dev)
         self.logits = torch.empty(self.V, dtype=torch.float32, device=dev)
-        lut_bytes = open(self.ckpt_dir / 'engram_nf4_lut.bin', 'rb').read()
-        levels = np.frombuffer(lut_bytes, dtype=np.float16).astype(np.float32)
-        assert levels.shape == (16,)
-        self.engram_levels = torch.from_numpy(np.ascontiguousarray(levels)).to(dev).contiguous()
-        from welq.quant.engram_codec import had128_matrix
-        self.engram_H = had128_matrix(dev, torch.float32).contiguous()
+        # WELQ-Engram-v2: v125 checkpoint has no NF4 LUT file (66B/row V2-Trellis-4bpw L5 TB_circ)
+        self.engram_v2 = not (self.ckpt_dir / 'engram_nf4_lut.bin').exists()
+        if self.engram_v2:
+            from welq.codebooks.col256 import make_emit
+            from welq.quant.engram_codec_v2 import had128_np
+            v2_emit, _ = make_emit(8, 5, 1024)
+            pb = np.arange(256, dtype=np.int64)[:, None]
+            cb = np.arange(256, dtype=np.int64)[None, :]
+            Wp = (pb >> 3) | (cb << 5)
+            self._v2_pair0 = v2_emit[:, 0][Wp].astype(np.float32).copy()
+            self._v2_pair1 = v2_emit[:, 1][Wp].astype(np.float32).copy()
+            self._v2_Hn = had128_np()
+            self.engram_levels = None; self.engram_H = None
+        else:
+            lut_bytes = open(self.ckpt_dir / 'engram_nf4_lut.bin', 'rb').read()
+            levels = np.frombuffer(lut_bytes, dtype=np.float16).astype(np.float32)
+            assert levels.shape == (16,)
+            self.engram_levels = torch.from_numpy(np.ascontiguousarray(levels)).to(dev).contiguous()
+            from welq.quant.engram_codec import had128_matrix
+            self.engram_H = had128_matrix(dev, torch.float32).contiguous()
         engram_path = (self.ckpt_dir / 'engram_had128_nf4.bin').resolve()
         # Keep the 10.56 GB Engram NF4 table in OS page cache and fetch random 66-byte rows with
         # preadv into the pinned staging buffer.  NumPy fancy-indexing a memmap here costs ~2.3 ms
@@ -143,9 +157,13 @@ class Qwen4Engine:
                      'ple.ple_embedding.ngram_heads_vocab_sizes')
         self.ple_meta = None
         self.n_gdn = 0; self.n_qsa = 0
+        self.tb_mode = None
         for L in range(40):
             tlay = time.time()
             ld = torch.load(str(self.ckpt_dir / f'layer_{L:02d}.pt'), map_location='cpu', weights_only=False)
+            ltb = int((ld.get('meta') or {}).get('tb_mode', 0))
+            if self.tb_mode is None: self.tb_mode = ltb
+            else: assert self.tb_mode == ltb, (L, self.tb_mode, ltb)
             raw = {}; welq = {}; int8 = {}; meta_cpu = {}
             for rel, e in ld['tensors'].items():
                 kind = e['kind']
@@ -334,6 +352,13 @@ class Qwen4Engine:
         self.h_tok_np = self.h_tok_t.numpy()
         self.h_rows_np = self.h_rows_t.numpy()
         self._rows_mv = memoryview(self.h_rows_np).cast('B')
+        if self.engram_v2:
+            self.ngram_emb_t_t = torch.zeros(2048, dtype=torch.float32, pin_memory=True)
+            self._v2_out_np = self.ngram_emb_t_t.numpy().reshape(16, 128)
+            self._v2_rows_np = self.h_rows_np.reshape(16, 66)
+        else:
+            self.ngram_emb_t_t = None; self._v2_out_np = None; self._v2_rows_np = None
+        if self.tb_mode is None: self.tb_mode = 0
         self._ple_mult = [int(x) & 0xFFFFFFFFFFFFFFFF for x in self.ple_meta['mult']]
         self._ple_vocab = [int(x) for x in self.ple_meta['vocab']]
         self._ple_offs = [int(x) for x in self.ple_meta['offs']]
@@ -360,25 +385,38 @@ class Qwen4Engine:
         return dict(packed=packed, su=su_k, sv=sv, M=M, N=N, sk=self._choose_sk(M, N))
 
     def _pack_experts(self, ex, L):
+        exp_cfg = [('2.0', (4, 0, 10, 128)), ('2.5', (5, 0, 9, 1024)), ('3.0', (6, 0, 8, 1024)),
+                   ('2.75', (5, 6, 10, 1024))]
+        allowed = [x[0] for x in exp_cfg]
         rates = sorted(ex['gateup'].keys(), key=lambda s: float(s))
-        exp_cfg = [('2.0', (4, 10, 128)), ('2.5', (5, 9, 1024)), ('3.0', (6, 8, 1024))]
-        assert rates == [x[0] for x in exp_cfg], (L, rates)
+        rates_dn = sorted(ex['down'].keys(), key=lambda s: float(s))
+        assert rates == rates_dn, (L, rates, rates_dn)
+        assert all(r in allowed for r in rates), (L, rates)
         def pack_dir(direction, rt, M, N, su_len, sv_len):
             rate_of = torch.full((256,), -1, dtype=torch.int8)
             offs = [0] * 256; parts = []
             su_flat = torch.empty((256, su_len), dtype=torch.float32)
             sv_flat = torch.empty((256, sv_len), dtype=torch.float32)
             cur = 0
-            for r, (rate, (k0, L0, nl0)) in enumerate(exp_cfg):
+            for r, (rate, (k0, k1, L0, nl0)) in enumerate(exp_cfg):
+                if rate not in ex[direction]:
+                    continue
                 grp = ex[direction][rate]
                 k, Lq, nl = int(grp['k']), int(grp['L']), int(grp['n_lut'])
-                assert (k, Lq, nl) == (k0, L0, nl0), (L, direction, rate, k, Lq, nl)
+                k2g = int(grp.get('k_alt', 0) or 0)
+                assert (k, k2g, Lq, nl) == (k0, k1, L0, nl0), (L, direction, rate, k, k2g, Lq, nl)
                 ids = [int(x) for x in grp['expert_ids']]
                 ids_t = torch.tensor(ids, dtype=torch.long)
                 rate_of[ids_t] = r
                 for i, eid in enumerate(ids):
-                    arr = grp['packed'][i].reshape(-1).view(torch.int32)
-                    assert tuple(grp['packed'][i].shape) == ((M // 256), N // 8, 32, k)
+                    pk = grp['packed'][i]
+                    if k1 > 0:
+                        assert tuple(pk.shape) == ((M // 256), N // 8, 32, k0 + k1), (L, direction, rate, tuple(pk.shape))
+                        assert pk.dtype == torch.uint16, (L, direction, rate, pk.dtype)
+                    else:
+                        assert tuple(pk.shape) == ((M // 256), N // 8, 32, k0), (L, direction, rate, tuple(pk.shape))
+                        assert pk.dtype == torch.uint32, (L, direction, rate, pk.dtype)
+                    arr = pk.reshape(-1).view(torch.int32)
                     offs[eid] = cur
                     parts.append(arr.contiguous())
                     cur += arr.numel()
@@ -446,7 +484,19 @@ class Qwen4Engine:
         for i in range(16):
             os.preadv(fd, [mv[i * 66:(i + 1) * 66]], int(ids[i]) * 66)
         self.h_tok_np[0] = int(token_id)
-        self.ple_rows_flat.copy_(self.h_rows_t, non_blocking=True)
+        if self.engram_v2:
+            # vectorized CPU decode of 16x(64B L5-TB_circ payload + 2B fp16 scale) rows
+            rows = self._v2_rows_np
+            nb = rows[:, :64].astype(np.int64)
+            prev = np.empty_like(nb); prev[:, 0] = nb[:, 63]; prev[:, 1:] = nb[:, :63]
+            y = np.empty((16, 64, 2), dtype=np.float32)
+            y[:, :, 0] = self._v2_pair0[prev, nb]
+            y[:, :, 1] = self._v2_pair1[prev, nb]
+            sc = rows[:, 64:66].copy().view('<f2').reshape(16).astype(np.float32)
+            self._v2_out_np[:] = (y.reshape(16, 128) * sc[:, None]) @ self._v2_Hn
+            self.ngram_emb.copy_(self.ngram_emb_t_t, non_blocking=True)
+        else:
+            self.ple_rows_flat.copy_(self.h_rows_t, non_blocking=True)
         self.input_tok.copy_(self.h_tok_t, non_blocking=True)
 
     # ---------------- forward kernels ----------------
@@ -459,14 +509,15 @@ class Qwen4Engine:
 
     def _dense_kernel(self, dm, xrot, y, part):
         self.ext.dense_kernel(dm['packed'], dm['su'], xrot, dm['sv'], self.signs[dm['M']], y,
-                              part, dm['M'], dm['N'], dm['sk'], self.lut10)
+                              part, dm['M'], dm['N'], dm['sk'], self.lut10, self.tb_mode)
 
     def _forward_ops(self):
         ext = self.ext; sg = self.signs; eps = self.eps
         # embed repeat -> h
         ext.embed(self.embed, self.input_tok, self.h, 2048)
-        # Engram NF4 row decode -> ngram_emb
-        ext.engram_decode(self.ple_rows, self.engram_levels, self.engram_H, self.ngram_emb)
+        # Engram decode -> ngram_emb (v2 rows already decoded in pre_step)
+        if not self.engram_v2:
+            ext.engram_decode(self.ple_rows, self.engram_levels, self.engram_H, self.ngram_emb)
         for lay in self.layers:
             if lay['has_ple']:
                 ext.gemv_bf16(self.ngram_emb, lay['ple_key'], self.ple_key_raw, 8192, 2048, 0, 0)
@@ -482,7 +533,7 @@ class Qwen4Engine:
                 ext.dense_multi2(lay['qkv']['packed'], lay['qkv']['su'], self.xrot_mixed, lay['qkv']['sv'], sg[8192],
                                  self.qkv_proj, self.part_views['qkv'], 8192,
                                  lay['z']['packed'], lay['z']['su'], lay['z']['sv'], sg[4096],
-                                 self.z_proj, self.part_views['z'], 4096, 2048, lay['qkv']['sk'], self.lut10)
+                                 self.z_proj, self.part_views['z'], 4096, 2048, lay['qkv']['sk'], self.lut10, self.tb_mode)
                 ext.dense_epi2(self.part_views['qkv'], lay['qkv']['su'], sg[8192], self.qkv_proj, 8192, lay['qkv']['sk'],
                                self.part_views['z'], lay['z']['su'], sg[4096], self.z_proj, 4096, lay['z']['sk'])
                 ext.gemv_bf16(self.mixed, lay['ba_w'], self.gdn_ba, 64, 2048, 1, 0)
@@ -498,7 +549,7 @@ class Qwen4Engine:
                                  lay['k_proj']['packed'], lay['k_proj']['su'], lay['k_proj']['sv'], sg[512],
                                  self.k_proj, self.part_views['k_proj'], 512,
                                  lay['v_proj']['packed'], lay['v_proj']['su'], lay['v_proj']['sv'], sg[512],
-                                 self.v_proj, self.part_views['v_proj'], 512, 2048, 16, self.lut10)
+                                 self.v_proj, self.part_views['v_proj'], 512, 2048, 16, self.lut10, self.tb_mode)
                 ext.dense_epi3(self.part_views['q_proj'], lay['q_proj']['su'], sg[8192], self.q_proj, 8192, lay['q_proj']['sk'],
                                self.part_views['k_proj'], lay['k_proj']['su'], sg[512], self.k_proj, 512, lay['k_proj']['sk'],
                                self.part_views['v_proj'], lay['v_proj']['su'], sg[512], self.v_proj, 512, lay['v_proj']['sk'])
@@ -523,7 +574,7 @@ class Qwen4Engine:
             ext.dense_multi2(lay['shared_gate']['packed'], lay['shared_gate']['su'], self.xrot_mixed, lay['shared_gate']['sv'], sg[512],
                              self.shared_gate, self.part_views['shared_gate'], 512,
                              lay['shared_up']['packed'], lay['shared_up']['su'], lay['shared_up']['sv'], sg[512],
-                             self.shared_up, self.part_views['shared_up'], 512, 2048, 16, self.lut10)
+                             self.shared_up, self.part_views['shared_up'], 512, 2048, 16, self.lut10, self.tb_mode)
             ext.dense_epi2(self.part_views['shared_gate'], lay['shared_gate']['su'], sg[512], self.shared_gate, 512, lay['shared_gate']['sk'],
                            self.part_views['shared_up'], lay['shared_up']['su'], sg[512], self.shared_up, 512, lay['shared_up']['sk'])
             ext.act_prewht512(self.shared_gate, self.shared_up, sg[512], self.xrot_act)
@@ -531,10 +582,10 @@ class Qwen4Engine:
             ext.gemv_bf16(self.mixed, lay['router_gate_w'], self.router_gate_out, 257, 2048, 1, 0)
             ext.router_topk(self.router_logits, self.top8_ids, self.top8_w)
             ext.moe_gateup_mixed(ex['gu_packed'], ex['gu_off'], ex['gu_su'], ex['gu_sv'], sg[1024],
-                                 self.xrot_mixed, self.top8_ids, ex['rate_of'], self.y_gu, self.lut7, self.lut10)
+                                 self.xrot_mixed, self.top8_ids, ex['rate_of'], self.y_gu, self.lut7, self.lut10, self.tb_mode)
             ext.moe_down_mixed(ex['dn_packed'], ex['dn_off'], ex['dn_su'], ex['dn_sv'], sg[2048],
                                self.y_gu, sg[512], self.top8_ids, self.top8_w, ex['rate_of'], self.y_part,
-                               self.lut7, self.lut10)
+                               self.lut7, self.lut10, self.tb_mode)
             ext.moe_shared_epi_combine(self.part_views['shared_down'], lay['shared_down']['su'], sg[2048],
                                        self.y_part, self.shared_gate_logit, self.h, self.inj, 2048, lay['shared_down']['sk'])
         # final mixer (no combine) + fused lm_head pre-rotation

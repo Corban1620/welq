@@ -183,8 +183,25 @@ __global__ void __launch_bounds__(1024) viterbi_exp_fwd(const float* __restrict_
   } while(0)
 
   if(tb_mode==2){
-    // pass 1: uniform zero, no snapshots
-    FWD_BODY(false,false);
+    // pass 1 (exp125): uniform-zero wrap over the final K_wrap=32 steps only.
+    // Since ceil(L/K)<=3 steps completely flushes the trellis state, the last
+    // 32 steps (t=T-32..T-1) give circular boundary metrics m0 at 32/128 cost
+    // instead of a full second pass (16-step failed the 0.015 dB tolerance; see exp125).
+    constexpr int K_WRAP=(T==128)?32:T; // T=128 matrix wrap; preserve T=64 Engram full wrap bit-compatibility
+    for(int t=T-K_WRAP;t<T;t++){
+      _Pragma("unroll") for(int j=0;j<SPT;j++){ int s=tid+j*NTH; if(s<S) s_dp[s]=dp[j]; }
+      __syncthreads();
+      float x0=xt[2*t], x1=xt[2*t+1]; float w0=1.f,w1=1.f;
+      if(wt){ w0=wt[2*t]; w1=wt[2*t+1]; }
+      _Pragma("unroll") for(int j=0;j<SPT;j++){
+        int s=tid+j*NTH;
+        if(s<S){ float best; int bb,pred;
+          ct_step_var<L,K0,K1>(s_dp,emit_u32,x0,x1,w0,w1,t,s,best,bb,pred);
+          dp[j]=best;
+        }
+      }
+      __syncthreads();
+    }
     // min over final metrics
     float lv=1e30f;
     #pragma unroll
