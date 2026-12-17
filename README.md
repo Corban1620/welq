@@ -2,7 +2,7 @@
 
 Research code for **strictly-packed ~2.006 bpw weight quantization**, prototyped on
 Qwen3-8B and extended to **Qwen4-35B-A3B (MoE + Engram)** on a single AMD RX 9070 XT
-(gfx1201, 16 GB VRAM). Across 123 experiments:
+(gfx1201, 16 GB VRAM). Across 124 experiments:
 **Phase 1 (exp1–96)** built the pure-PyTorch quantization harness and Sphere8/Col256
 checkpoints (`v88`, `v89`, `v92`, locked `v95`); **Phase 2 (exp94–110)** moved to
 native gfx1201 HIP kernels, codebook bake-offs, and the `Par-v5` warp-coalesced decode
@@ -66,7 +66,24 @@ and v121, beats both Mia-16GB builds on 7/11 domain KLs, but honestly trails Mia
 in Overall KL and both Mia-16GB builds in PPL. Plugged directly into the exp122 native
 engine it passes exact-FP32 v123 parity 64/64 + 64/64 (cos 1.0000013/1.0000074), graph-
 vs-eager `max|diff| = 0.0`, and runs **101.75 / 97.80 / 97.37 tok/s @ctx128/2048/8192**
-(peak 12.899 GiB) > Mia-16GB live 91.129/88.410. Beating stock EXL3/QTIP at 2.0 bpw on paired WikiText-2 PPL/KLD was the first
+(peak 12.899 GiB) > Mia-16GB live 91.129/88.410. **Phase 5B (exp124)** upgraded the
+multi-BPW codec/kernels (`TB_circ` circular tail-biting, `WAVA_free`, L=10/11/12,
+fractional 1.5/2.25/2.75 rates): all 65 G_test configs plus 18 dense / 9 fused-MoE
+configs passed strict bit-error 0 / repack / decode parity and 557 compiled functions
+had 0 priv/spills. Raw-SQNR codec gains passed (+0.440/+0.407/+0.368 dB at 2.0/2.5/4.0)
+but byte-accounted net-RD missed at 2.5 (−0.0006 dB) and 4.0 (−0.116 dB); MoE cold decode
+passed <=60 µs/layer (max 56.94) while dense 2.0 LUT1024 bandwidth (186/164 GB/s) missed
+the 280/250 target (LUT128 faster 239/220). A 66 B/row **WELQ-Engram-v2** (Had128+V2-
+Trellis 4-bpw L5 TB fast, 22.951 dB, 340 s full encode, 5.50 µs `preadv`) fit the byte
+ceiling exactly (10,560,236,544 B) and lowered v123 smoke/Agentic KL by 0.001905/0.006895,
+triggering full Mia-11: **KL 0.059296 / Top-1 94.573% / PPL 2.1558** vs v123 0.060077 /
+94.496% / 2.1549 and Mia v2-16GB 0.058186 / 94.466% / 2.1519 (beats v123 and Mia v3 in
+KL, still trails Mia v2 in KL/PPL). The isolated L25 12GB/16GB dominance proof was an
+**honest FAIL**: fine-mix and codec-only candidates were bit-exact and within Mia L25
+bytes, and beat same-harness baseline hidden SQNR, but trailed Mia v2 L25 hidden SQNR at
+both budgets; at 16GB they also trailed Mia `J_proxy`, FineMix max RMS exceeded 33.5%
+(39.75/39.76%) and projected 40-layer time was 6.98–16.35 h (>3 h), so no 40-layer build
+was run. Beating stock EXL3/QTIP at 2.0 bpw on paired WikiText-2 PPL/KLD was the first
 milestone, not the final objective: later experiments explicitly test C4 and LAMBADA
 generalization, downstream zero-shot accuracy, and wall-clock throughput rather than
 overfitting to one benchmark or one model.
@@ -134,6 +151,14 @@ Qwen4-35B-A3B Phase 5A native engine (exp123 v123 plug-in into exp122 `qwen4_eng
 | 128 | **101.75** | 102.49 | 97.31 | 91.13 | 12.899 |
 | 2048 | **97.80** | 98.35 | 92.98 | 88.41 | 12.899 |
 | 8192 | **97.37** | 97.90 | 92.69 | — | 12.899 |
+
+Qwen4-35B-A3B Phase 5B pilot (exp124, no 40-layer build): Engram-v2 full Mia-11 + isolated L25 head-to-head
+
+| model / L25 variant | budget | Overall KL / J_proxy | Top-1 % / hidden SQNR dB | notes |
+|---|---:|---:|---:|---|
+| **v123 + WELQ-Engram-v2 (Had128+V2-Trellis L5 TB fast)** | full 116,007 tok | **0.059296** | **94.573%** | 10,560,236,544 B (<=10,560,240,920); beats v123 0.060077 / 94.496% and Mia v3 0.060386 / 94.278%, trails Mia v2-16GB 0.058186 / 94.466% in KL |
+| L25 baseline v121 / CodecOnly / FineMix / Mia v2 | 12 GB | 0.096830 / 0.094902 / 0.096348 / 0.098137 | SQNR 8.2016 / 8.2052 / 8.2088 / 8.2131 | FineMix & CodecOnly beat baseline+Mia J, trail Mia SQNR; FineMix max RMS 39.75% (>33.5), 6.98 h projected |
+| L25 baseline v123 / CodecOnly / FineMix / Mia v2 | 16 GB | 0.071344 / 0.070761 / 0.070810 / 0.070673 | SQNR 9.4870 / 9.4898 / 9.4909 / 9.5048 | both beat baseline J but trail Mia J & SQNR; FineMix max RMS 39.76%, 16.35 h projected |
 
 - `welq_col256_v111.pt` (V2-L14-ICDF Col256, 252/252 matrices): payload exact
   **2.000000 bpw** (1,736,441,856 B); linear payload + fp16 `(su_eff, sv)` + 256 B shared
@@ -289,6 +314,10 @@ plus `exp_opt2/fastcore/` shared infrastructure); single `main` branch.
   (107–111), the Phase-3B surgical patch audit + Split-KV/INT8-lm_head engine
   upgrade (112), and the Phase-3C KLD autopsy + full sequential H_q replay build of
   ALL-GREEN v113 (113).
+- `exp_opt114/` … `exp_opt124/` — Phase 4–5B Qwen4-35B-A3B production package (`welq/`),
+  multi-BPW Col256/HIP kernels, cal_long sequential builds v118/v121/v123, the native
+  Qwen4 decode engine, and the exp124 Phase 5B codec/Engram/L25 pilot (each README is
+  generated from its `results/*.jsonl`; no 40-layer build in exp124).
 - Per-experiment `results/*.jsonl` are the durable record; every README table is
   generated programmatically from them. Model weights, packed checkpoints (`*.pt`),
   gram caches and eval model copies (`work/`, `models/`) are gitignored — rebuild them
@@ -684,6 +713,43 @@ beating Mia-16GB live 91.129 / 88.410 tok/s. All generated tables/verdict are in
 `exp_opt123/results/*.jsonl` (exact cell parity, byte ceilings, bit_error 0.0, zero
 leakage, 0 spills/priv, protected MD5/snapshots unchanged); `v123` checkpoint lives in
 ignored `exp_opt123/work/welq_qwen4_35b_16gb_v123/` and was not committed.
+
+**exp124 Phase 5B** (quality codec leap pilot; no 40-layer build) upgraded the codec and
+kernel stack additively: `welq/kernels/viterbi_col256.hip` added fused forward/backward
+circular tail-biting (`TB_circ`, zero overhead), `WAVA_free`, multi-state `L=10/11/12`
+(with `SPT`/compact traceback), fractional alternating-k rates 1.5/2.25/2.75 and T=64
+Engram configs; `welq/kernels/gemv_col256.hip` added the matching TB/fractional dense and
+fused Top-8 MoE kernels with unconditional `ds_bpermute` wrap. Full G_test (4096² seed 123,
+65 configs) and all candidate layers pass `bit_error == 0.0`, repack equality and
+HIP-vs-torch decode `maxdiff == 0.0`; 18 dense + 9 fused-MoE configurations pass native
+parity (`cos >= 0.999999`, `rel_L2 <= 1e-5`), and `-Rpass-analysis=kernel-resource-usage`
+over 51 viterbi + 257 gemv-l10 + 249 gemv-l7 compiled functions reports **0 priv / 0 VGPR
+spills / 0 SGPR spills**. Raw-SQNR codec improvements are +0.4397/+0.4066/+0.3684 dB at
+2.0/2.5/4.0 bpw (WAVA_free L12/L10/L9), passing the raw thresholds, but byte-accounted net
+RD (`ΔSQNR − 6.0206·Δbpw`) is +0.2447/+0.2494/+0.2341 dB and honestly **misses 2.5 (0.0006
+dB) and 4.0 (0.116 dB)**; `TB_circ` itself reaches +0.2447 (L12 @2.0), +0.2494 (L10 @2.5)
+and +0.2341 (L9 @4.0) net. MoE fused cold decode passes <=60 µs/layer (max 56.94); dense
+2.0 LUT1024 cold bandwidth is 186.3/163.8 GB/s (GateUp/Down), below the 280/250 target and
+slower than LUT128 238.9/219.8 GB/s (honest diagnostic miss). Step 2 built the exact
+66 B/row **WELQ-Engram-v2 = Had128 + V2-Trellis 4-bpw L5 TB fast-scale**: cal SQNR 22.9507
+dB, CPU `preadv` decode 5.50 µs/row, full 160,003,584-row encode 340.0 s (GPU 296.5 s),
+file 10,560,236,544 B <= 10,560,240,920, reload byte error 0.0, zero sidecars. Plugged
+directly onto read-only v123 it lowered smoke KL 0.060535 -> 0.058630 (−0.001905) and
+Agentic KL 0.180635 -> 0.173740 (−0.006895), so the full 116,007-token Mia-11 eval was
+run: **v123+Engram-v2 KL 0.059296 / Top-1 94.573% / PPL 2.1558** vs v123 0.060077 /
+94.496% / 2.1549, Mia v3-16GB 0.060386 / 94.278% / 2.1407 and Mia v2-16GB 0.058186 /
+94.466% / 2.1519 (beats v123 and Mia v3 in KL, still trails Mia v2 in KL/PPL). Step 3
+isolated L25 12GB/16GB ablation on regenerated cal_long streams gave bit-exact candidates
+within Mia L25 budgets: paired same-harness `J_proxy` 12GB baseline 0.096830 / CodecOnly
+0.094902 / FineMix 0.096348 / Mia 0.098137 and 16GB 0.071344 / 0.070761 / 0.070810 /
+0.070673; hidden SQNR 8.2016 / 8.2052 / 8.2088 / 8.2131 dB (12GB) and 9.4870 / 9.4898 /
+9.4909 / 9.5048 dB (16GB). FineMix beat baseline J both budgets but trailed Mia hidden
+SQNR both budgets and Mia J at 16GB, had max RMS 39.75/39.76% (>33.5%), and projected
+40-layer quant time 6.98/16.35 h (>3 h); CodecOnly needed 2 half-bpw demotions at 12GB
+because fixed v121 L25 itself exceeds the isolated L25 ceiling by 326,784 B. Dominance
+gate **honest FAIL**, no 40-layer build; protected v113/v95 MD5s and v118/v121/v123
+snapshots unchanged, zero calibration leakage, protected assets untouched. All generated
+tables/verdict are in `exp_opt124/README.md` via `exp_opt124/scripts/make_tables124.py`.
 
 ## License
 

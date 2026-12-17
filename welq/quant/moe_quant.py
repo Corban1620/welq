@@ -21,7 +21,8 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from welq.codebooks.col256 import cfg, make_emit, emit_to_half2_u32, emit_half2_to_torch, words_to_packed
+from welq.codebooks.col256 import (cfg, make_emit, emit_to_half2_u32, emit_half2_to_torch, words_to_packed,
+                                   words_to_packed_frac)
 from welq.quant.codec import Col256Codec
 
 # Locked WELQ scale constants (sphere codebook RMS * PROD8, exp113/114).
@@ -339,7 +340,8 @@ def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int
     """
     t_all = time.time()
     codec = codec or Col256Codec(bpw, L, n_lut)
-    assert codec.bpw == round(float(bpw), 1)
+    assert abs(codec.bpw - round(float(bpw), 2)) < 1e-9
+    NW=2*codec.k if getattr(codec,'k1',0)==0 else codec.NW
     W = W.to(device=codec.device, dtype=torch.float32)
     H = H.to(device=codec.device, dtype=torch.float32)
     if p_bal < 0.999:
@@ -492,7 +494,7 @@ def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int
                         Wt = su2_m.reshape(E, M // 256, 256).unsqueeze(1).expand(E, Bc, M // 256, 256).reshape(-1, 256).contiguous()
                         P, w = codec.encode_points(Xt, Wt)
                         Pgrid = P.reshape(E, Bc, M // 256, 256).permute(0, 2, 3, 1).reshape(E, M, Bc) * Delta[:, None, None]
-                        wflat = w.reshape(-1, 2 * codec.k)
+                        wflat = w.reshape(-1, NW)
                         Pdec = codec.decode_words(wflat).reshape(E, Bc, M // 256, 256).permute(0, 2, 3, 1).reshape(E, M, Bc)
                         Pdec_grid = Pdec * Delta[:, None, None]
                         chunk_biterr = float((Pdec_grid - Pgrid).abs().max())
@@ -529,7 +531,7 @@ def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int
         P, w = codec.encode_points(Xt, Wt)
         Pgrid = P.reshape(E, Bc, M // 256, 256).permute(0, 2, 3, 1).reshape(E, M, Bc) * Delta[:, None, None]
         # Verify stored words decode bit-exact to the encoded grid points (pack/unpack round-trip).
-        wflat = w.reshape(-1, 2 * codec.k)
+        wflat = w.reshape(-1, NW)
         Pdec = codec.decode_words(wflat).reshape(E, Bc, M // 256, 256).permute(0, 2, 3, 1).reshape(E, M, Bc)
         Pdec_grid = Pdec * Delta[:, None, None]
         chunk_biterr = float((Pdec_grid - Pgrid).abs().max())
@@ -537,14 +539,17 @@ def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int
         Vrec[:, :, c0:c1] = Pdec_grid
         # w: [E,Bc,nt,2k] -> [E,nt,Bc,2k]
         nt = M // 256
-        w2 = w.reshape(E, Bc, nt, 2 * codec.k).permute(0, 2, 1, 3)
+        w2 = w.reshape(E, Bc, nt, NW).permute(0, 2, 1, 3)
         words_list.append(w2)
         del Xt, Wt, P, w, w2, wflat, Pdec, Pdec_grid, Pgrid
     bit_error = torch.zeros((E,), device=Vrec.device)
-    words_all = torch.cat(words_list, dim=2)  # [E,nt,N,2k]
+    words_all = torch.cat(words_list, dim=2)  # [E,nt,N,NW]
     # pad N to multiple of 8 guaranteed
-    words_flat = words_all.reshape(E * (M // 256), N, 2 * codec.k).cpu().numpy().astype(np.uint64)
-    packed = words_to_packed(words_flat, E * (M // 256), N, codec.k).reshape(E, M // 256, N // 8, 32, codec.k)
+    words_flat = words_all.reshape(E * (M // 256), N, NW).cpu().numpy().astype(np.uint64)
+    if getattr(codec,'k1',0)>0:
+        packed = words_to_packed_frac(words_flat, E * (M // 256), N, codec.k0, codec.k1).reshape(E, M // 256, N // 8, 32, codec.c['lane_words'])
+    else:
+        packed = words_to_packed(words_flat, E * (M // 256), N, codec.k).reshape(E, M // 256, N // 8, 32, codec.k)
     # final decoded bf16 weights
     W_unp = decode_U_batch(Vrec, su_final, ctx).to(torch.bfloat16).cpu()
     rms_final = rms_rel_batch(W_unp.float(), ctx['Wf'].cpu())
@@ -565,7 +570,10 @@ def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int
                        total=round(time.time() - t_all, 2)),
     )
     # exact stored bytes: packed payload + fp16 su[M] + fp16 sv[N] per expert
-    packed_bytes = int(E * (M // 256) * (N // 8) * 32 * codec.k * 4)
+    if getattr(codec,'k1',0)>0:
+        packed_bytes = int(E * (M // 256) * (N // 8) * 32 * int(codec.c['lane_words']) * 2)
+    else:
+        packed_bytes = int(E * (M // 256) * (N // 8) * 32 * codec.k * 4)
     scale_bytes = int(E * (M + N) * 2)
     stats['stored_bytes'] = packed_bytes + scale_bytes
     stats['packed_payload_bytes'] = packed_bytes
