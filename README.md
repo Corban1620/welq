@@ -2,7 +2,7 @@
 
 Research code for **strictly-packed ~2.006 bpw weight quantization**, prototyped on
 Qwen3-8B and extended to **Qwen4-35B-A3B (MoE + Engram)** on a single AMD RX 9070 XT
-(gfx1201, 16 GB VRAM). Across 122 experiments:
+(gfx1201, 16 GB VRAM). Across 123 experiments:
 **Phase 1 (exp1–96)** built the pure-PyTorch quantization harness and Sphere8/Col256
 checkpoints (`v88`, `v89`, `v92`, locked `v95`); **Phase 2 (exp94–110)** moved to
 native gfx1201 HIP kernels, codebook bake-offs, and the `Par-v5` warp-coalesced decode
@@ -53,7 +53,20 @@ real prompts; 192/192 incl. ID prompts), all kernel targets pass (MoE 51.87 us/l
 Engram pre-step 17.27 us), but the literal BF16-decoded `qwen4_stream` reference is an
 **honest parity miss** (`cos 0.9685/0.9762`, `rel 0.2547/0.2282`) because BF16 weight
 rounding flips discrete top-8 router selections; protected v121/v118/v113/v95 assets are
-unchanged. Beating stock EXL3/QTIP at 2.0 bpw on paired WikiText-2 PPL/KLD was the first
+unchanged. **Phase 5A (exp123)** audited Mia EXL3-v2/v3-16GB metadata (byte-identical text
+allocation; calibration 384×2048 → 294×4096) and measured both 16GB baselines on full
+Mia-11 (v2 KL 0.058186 / Top-1 94.466% / PPL 2.1519, live 91.129/88.410 tok/s; v3 KL
+0.060386 / 94.278% / 2.1407, live 90.857/88.101 tok/s), locked the L25 expert policy
+`A2_OptMix_20_25_30` (51/126/79 at 2.0/2.5/3.0 bpw) on the `J_proxy` tie-break, built the
+full 40-layer `cal_long_qwen4` checkpoint **v123** (12,909,342,720 B GPU text excl.
+lm_head = 12.022762 GiB <= Mia-16GB ceiling; 40/40 `bit_error == 0.0`; 0 sidecars; 0
+priv/spills across 109 + 117 gemv + 67 decode compiled functions), and scored full
+Mia-11: v123 KL **0.060077**, Top-1 **94.496%**, PPL 2.1549 — beats Mia v3-16GB KL/Top-1
+and v121, beats both Mia-16GB builds on 7/11 domain KLs, but honestly trails Mia v2-16GB
+in Overall KL and both Mia-16GB builds in PPL. Plugged directly into the exp122 native
+engine it passes exact-FP32 v123 parity 64/64 + 64/64 (cos 1.0000013/1.0000074), graph-
+vs-eager `max|diff| = 0.0`, and runs **101.75 / 97.80 / 97.37 tok/s @ctx128/2048/8192**
+(peak 12.899 GiB) > Mia-16GB live 91.129/88.410. Beating stock EXL3/QTIP at 2.0 bpw on paired WikiText-2 PPL/KLD was the first
 milestone, not the final objective: later experiments explicitly test C4 and LAMBADA
 generalization, downstream zero-shot accuracy, and wall-clock throughput rather than
 overfitting to one benchmark or one model.
@@ -103,6 +116,24 @@ Qwen4-35B-A3B Phase 4I native engine (exp122, packed v121, RX 9070 XT; 128 gener
 | 128 | 98.15 | **102.73** | 103.33 | 91.56 | 11.024 |
 | 2048 | 94.31 | **99.06** | 99.65 | 88.87 | 11.024 |
 | 8192 | 93.93 | **98.69** | 99.25 | — | 11.024 |
+
+Qwen4-35B-A3B Phase 5A full Mia-11 16GB showdown (exp123 v123; 160 conversations, 116,007 Qwen4 official assistant tokens, 11 domains):
+
+| model | Overall KL (nats/tok) | Top-1 % | PPL | notes |
+|---|---:|---:|---:|---|
+| BF16 teacher (exp118 layermajor cache) | 0.000000 | 100.000 | 2.1493 | 116,007 tokens |
+| Mia EXL3-v2-16GB | 0.058186 | 94.466 | 2.1519 | 12.515 GiB peak; live 91.129 / 88.410 tok/s @128/2048 |
+| Mia EXL3-v3-16GB | 0.060386 | 94.278 | 2.1407 | 12.515 GiB peak; live 90.857 / 88.101 tok/s @128/2048 |
+| WELQ-Qwen4-35B-12GB v121 | 0.084708 | 93.119 | 2.1541 | exp121; 12GB ceiling |
+| **WELQ-Qwen4-35B-16GB v123 (exp123, full 40L cal_long)** | **0.060077** | **94.496** | 2.1549 | GPU text excl./incl. lm_head 12,909,342,720 / 13,291,258,880 B (<=12,909,355,024 / 13,291,275,284); 40/40 bit_error 0.0; 7/11 domain KL wins vs each Mia-16GB; honest misses: PPL vs Mia-16GB and KL vs Mia v2-16GB |
+
+Qwen4-35B-A3B Phase 5A native engine (exp123 v123 plug-in into exp122 `qwen4_engine.py`; 128 generated tokens after warmup, zero graph re-capture):
+
+| ctx | Graph wall tok/s | Graph GPU tok/s | Eager wall tok/s | Mia-16GB live best tok/s | Graph peak VRAM GiB |
+|---:|---:|---:|---:|---:|---:|
+| 128 | **101.75** | 102.49 | 97.31 | 91.13 | 12.899 |
+| 2048 | **97.80** | 98.35 | 92.98 | 88.41 | 12.899 |
+| 8192 | **97.37** | 97.90 | 92.69 | — | 12.899 |
 
 - `welq_col256_v111.pt` (V2-L14-ICDF Col256, 252/252 matrices): payload exact
   **2.000000 bpw** (1,736,441,856 B); linear payload + fp16 `(su_eff, sv)` + 256 B shared
@@ -609,6 +640,50 @@ prompts, 32/32+32/32 on ID prompts, 192/192 total); against the literal BF16-dec
 used within 12 GiB. All generated tables/verdict are in `exp_opt122/README.md` via
 `exp_opt122/scripts/make_tables122.py` from `exp_opt122/results/*.jsonl` (hard assertions
 on cell parity, logit/greedy parity, zero spills/priv, speed/VRAM gates and protected MD5s).
+
+**exp123 Phase 5A** (Mia EXL3-16GB audit + full 40-layer cal_long WELQ-Qwen4-35B-16GB
+v123 + full Mia-11 showdown + exp122 engine plug-in) completed all stages. Step 0 metadata
+audit: v2-16GB and v3-16GB text allocations are byte/shape/bits identical (31,275 text
+keys, 40 layers 11,883,831,312 B, 2.61 bits; GDN/QSA/shared 5 bpw, QSA indexer INT8,
+routed experts all declared 2.5 bpw, Head 6 bits, MTP 4 bits, Engram 10,560,240,920 B
+stored/10,560,262,040 B file; v3 adds 1,137 keys: 128 duplicate ngram shards, 788 MTP,
+221 vision; calibration changes 384×2048 → 294×4096). Both baselines scored on full
+Mia-11: v2 KL 0.058186/Top-1 94.466%/PPL 2.1519 and v3 KL 0.060386/94.278%/2.1407; live
+B=1 heated decode v2 91.129/88.410 tok/s @ctx128/2048 (peak 12.0/12.034 GiB), v3
+90.857/88.101 (12.0/12.034 GiB). L25 pre-flight (`cal_long_qwen4`, 1,047,890 valid
+tokens, 172 batches) compared A1_Unif25_plus_30 (0/228/28, 296,781,208 B, hidden SQNR
+8.1536 dB, Agentic KL 0.221481, smoke 0.084136) vs A2_OptMix_20_25_30 (51/126/79, same
+bytes, SQNR 8.1556 dB, Agentic 0.222152, smoke 0.082858): no strict dominance on both
+KLs, so A2 was locked by the exp121-convention `J_proxy = 0.91*smoke + 0.09*agentic`
+(0.095394 vs 0.096497; A2 also faster 182.6 vs 218.0 s). Step 1 built all 40 layers
+sequentially from `cal_long_qwen4` (`P2B16` spine gammas 0.35/0.06, V2-Col256
+P4aB16/blend05 n_prior=2048, H_seq=0.8H_q+0.2H_t, 51/126/79 experts per layer except
+QSA 51/131/74; global 2040/5080/3120; wall 15,066.7 s). Strict reload integrity: 40/40
+layers `bit_error == 0.0`, 490 repack-equality checks, 1,129 tensors, zero sidecars,
+layer stored 11,883,819,008 B vs budget sum 11,883,831,312 B (final slack 12,304 B);
+GPU text excl. lm_head 12,909,342,720 B / 12.022762 GiB <= 12,909,355,024 B, incl.
+lm_head 13,291,258,880 B / 12.378449 GiB <= 13,291,275,284 B; Engram 10,560,236,544 B
++ 32 B LUT <= 10,560,240,920 B; lm_head 381,916,160 B <= 381,920,260 B; zero leakage
+vs MANIFEST (1,047,890 tokens, 512 windows); protected v113 md5 `92dadb94…`, v95 md5
+`d61571d4…`, 48-file v118 and v121 snapshots unchanged. Native `gemv_col256.hip`
+parity on reloaded L0/L25/L39 passes 19/19 dense + 9/9 fused MoE groups (`cos >=
+0.99999988`, `rel_L2 <= 6.23e-7`); resource audits 0 priv/0 VGPR/0 SGPR spills across
+109 (logn7) + 117 (logn10) + 67 (qwen4_decode) compiled functions. Step 2 full Mia-11:
+v123 Overall KL **0.060077**, Top-1 **94.496%**, PPL 2.1549 (+0.260% vs BF16); vs Mia
+v3-16GB KL -0.000309 / Top-1 +0.218 pp / PPL worse, vs Mia v2-16GB KL +0.001891 /
+Top-1 +0.030 pp / PPL worse, vs v121 KL -0.024631 / Top-1 +1.378 pp / 11/11 domains
+(7/11 domain KL wins vs each Mia-16GB build). Plugged directly into the unchanged
+exp122 `welq/engine/qwen4_engine.py`, exact-FP32-decoded v123 parity passes 64/64 +
+64/64 greedy (step-0 cos 1.000001311 / 1.000007391, rel 2.60e-6 / 1.63e-6, worst-pos
+cos >= 0.99999934), graph-vs-eager logit `max|diff| = 0.0` (argmax match), one
+captured graph, dynamic pos/kv OK, peak 12.899 GiB alloc / 12.926 GiB reserved (<=14.0),
+and heated single-capture HIP-Graph wall decode **101.75 / 97.80 / 97.37 tok/s
+@ctx128/2048/8192** (GPU 102.49 / 98.35 / 97.90; eager 97.31 / 92.98 / 92.69), strictly
+beating Mia-16GB live 91.129 / 88.410 tok/s. All generated tables/verdict are in
+`exp_opt123/README.md` via `exp_opt123/scripts/make_tables123.py` from
+`exp_opt123/results/*.jsonl` (exact cell parity, byte ceilings, bit_error 0.0, zero
+leakage, 0 spills/priv, protected MD5/snapshots unchanged); `v123` checkpoint lives in
+ignored `exp_opt123/work/welq_qwen4_35b_16gb_v123/` and was not committed.
 
 ## License
 
