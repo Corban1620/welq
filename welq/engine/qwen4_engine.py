@@ -1,384 +1,586 @@
-"""exp119 Part B: Qwen4-35B-A3B packed WELQ+INT6 live decode engine (gfx1201).
+"""exp122 Phase 4I: pure native gfx1201 HIP decode engine for packed Qwen4-35B-A3B v121.
 
-Loads the surgical v119/v118 packed checkpoint directly into GPU-resident packed tensors
-(no BF16 unpack of WELQ matrices) and reuses the audited Col256 dense/fused-MoE HIP
-kernels plus a new coalesced INT6 had2048 lm_head + blocked pre-WHT HIP extension.
-Complex activation/GDN/QSA/PLE/HC math uses the Qwen4 reference modules with a static
-KV/recurrent cache; Engram stays host-RAM mmap decoded on demand.
+All B=1 hot decode operations are native HIP kernels launched inside one full-model
+hipGraphExec_t (PyTorch CUDAGraph, backed by hipGraphExec_t): embed, Engram NF4 decode,
+RMSNorm, HyperConnections, GDN conv+recurrence+norm, QSA indexer/compression/selection/
+Split-KV attention, router top-8, mixed-BPW Col256 Top-8 MoE, shared expert, INT6
+had2048 lm_head, argmax and position update.  Host-side pre-step only computes the
+current token's 16 Engram n-gram ids and gathers their 16x66B NF4 rows into a pinned
+staging buffer before the single graph launch.  FP32 activations with exact float WELQ /
+INT8 / INT6 / NF4 dequantization; no persistent BF16 weight unpacking.
 """
 from __future__ import annotations
-import sys, os, json, math, time, gc, struct
+import os, sys, json, math, time, gc
 from pathlib import Path
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT)); sys.path.insert(0, str(ROOT / 'exp_opt118/scripts')); sys.path.insert(0, str(ROOT / 'exp_opt119/scripts'))
 import numpy as np
 import torch
-import torch.nn as nn
 from torch.utils.cpp_extension import load as _cpp_load
 
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+V121 = ROOT / 'exp_opt121/work/welq_qwen4_35b_12gb_v121'
 V119 = ROOT / 'exp_opt119/work/welq_qwen4_35b_12gb_v119'
 V118 = ROOT / 'exp_opt118/work/welq_qwen4_35b_12gb_v118'
 BASE = next((ROOT / 'hf_cache/hub/models--Qwen--Qwen4-35B-A3B/snapshots').iterdir())
+EOS = 248044
+HIDDEN = 2048
+HC = 4
+HC_DIM = 8192
+EPS = 1e-6
+ROWS_TOTAL = 160_003_584
 
-_EXT_ENG = None
-_EXT_GEMV = {}
-_LUTS = {}
-_SIGNS = {}
-_GM_H2048 = None
-
-
-def get_engine_ext():
-    global _EXT_ENG
-    if _EXT_ENG is None:
-        bd = Path(os.environ.get('WELQ_Q4_ENGINE_BUILD', str(ROOT / 'exp_opt119/work/extbuild_qwen4_engine')))
+_EXT = None
+def get_decode_ext():
+    global _EXT
+    if _EXT is None:
+        bd = Path(os.environ.get('WELQ_Q4_DECODE_BUILD', str(ROOT / 'exp_opt122/work/extbuild_qwen4_decode')))
         bd.mkdir(parents=True, exist_ok=True)
-        _EXT_ENG = _cpp_load(name='qwen4_engine_kernels', sources=[str(ROOT / 'welq/kernels/qwen4_engine_kernels.hip')],
-                             extra_cuda_cflags=['-O3', '--offload-arch=gfx1201'], build_directory=str(bd), verbose=False)
-    return _EXT_ENG
+        _EXT = _cpp_load(name='qwen4_decode', sources=[str(ROOT / 'welq/kernels/qwen4_decode.hip')],
+                         extra_cuda_cflags=['-O3', '--offload-arch=gfx1201'],
+                         build_directory=str(bd), verbose=False)
+    return _EXT
 
+get_engine_ext = get_decode_ext
 
-def get_gemv(n_lut):
-    from welq.kernels.col256_gemv import get_gemv_ext
-    if n_lut not in _EXT_GEMV:
-        logn = int(round(math.log2(n_lut)))
-        bd = Path(os.environ.get('WELQ_Q4_GEMV_BUILD', str(ROOT / 'exp_opt119/work'))) / f'extbuild_gemv_logn{logn}'
-        _EXT_GEMV[n_lut] = get_gemv_ext(n_lut, build_dir=str(bd))
-    return _EXT_GEMV[n_lut]
-
-
-def get_lut(k, L, n_lut, device):
-    key = (int(k), int(L), int(n_lut))
-    if key not in _LUTS:
-        from welq.codebooks.col256 import make_emit
-        emit, lut = make_emit(int(k), int(L), int(n_lut))
-        t = torch.from_numpy(np.ascontiguousarray(lut).view(np.uint16).copy()).to(device)
-        _LUTS[key] = t
-    return _LUTS[key]
-
-
-def signs(n, device):
-    key = (int(n), str(device))
-    if key not in _SIGNS:
-        from welq.quant.moe_quant import deterministic_signs
-        _SIGNS[key] = deterministic_signs(int(n), device=device).contiguous()
-    return _SIGNS[key]
-
-
-class PackedWelqLinear(nn.Module):
-    def __init__(self, e, alpha=1.0, device='cuda:0'):
-        super().__init__()
-        self.device = torch.device(device)
-        self.M = int(e['M']); self.N = int(e['N']); self.k = int(e['k']); self.L = int(e['L'])
-        self.n_lut = int(e['n_lut']); self.logn = int(round(math.log2(self.n_lut)))
-        packed = e['packed'].contiguous().to(self.device).reshape(-1).contiguous()
-        self.register_buffer('packed', packed)
-        su = e['su'].float().reshape(-1)
-        Delta = float(e['Delta'].float().reshape(-1)[0].item())
-        su_k = (su * Delta * float(alpha)).to(self.device, dtype=torch.float32).contiguous()
-        self.register_buffer('su_k', su_k)
-        self.register_buffer('sv', e['sv'].float().reshape(-1).to(self.device).contiguous())
-        self.register_buffer('dout', signs(self.M, self.device))
-        self.register_buffer('din', signs(self.N, self.device))
-        self.lut = get_lut(self.k, self.L, self.n_lut, self.device)
-        self.blk = int(_choose_blk(self.N))
-        self.ext = get_gemv(self.n_lut)
-        self.xrot = torch.empty(self.N, dtype=torch.float32, device=self.device)
-        self.obuf = torch.empty(self.M, dtype=torch.float32, device=self.device)
-
-    def _one(self, x):
-        xf = x.reshape(self.N).float()
-        get_engine_ext().prewht(xf, self.din, self.xrot, self.blk)
-        self.ext.launch_dense_multi(self.packed, self.su_k, self.xrot, self.sv, self.dout,
-                                    self.obuf, self.k, self.L, self.logn, self.lut,
-                                    self.M, self.N, 8, 1)
-        return self.obuf.to(x.dtype)
-
-    def forward(self, x):
-        lead = x.shape[:-1]; N = self.N; M = self.M
-        if x.numel() // N == 1:
-            return self._one(x.reshape(N)).reshape(*lead, M)
-        xf = x.reshape(-1, N)
-        outs = [self._one(xf[i]) for i in range(xf.shape[0])]
-        return torch.stack(outs, 0).reshape(*lead, M)
-
-
-def _choose_blk(N):
-    from welq.quant.moe_quant import choose_blk
-    return choose_blk(N)
-
-
-class PackedInt8Linear(nn.Module):
-    def __init__(self, e, device='cuda:0'):
-        super().__init__()
-        self.M = int(e['M']); self.N = int(e['N']); self.device = torch.device(device)
-        self.register_buffer('q', e['q'].to(self.device, dtype=torch.int8).contiguous())
-        self.register_buffer('scale', e['scale'].float().reshape(-1).to(self.device).contiguous())
-
-    def forward(self, x):
-        lead = x.shape[:-1]; N = self.N
-        xf = x.reshape(-1, N).float()
-        w = (self.q.float() * self.scale[:, None]).to(torch.bfloat16)
-        y = (xf.to(torch.bfloat16) @ w.t())
-        return y.to(x.dtype).reshape(*lead, self.M)
-
-
-class PackedExperts(nn.Module):
-    def __init__(self, ex, alpha_gu, alpha_dn, device='cuda:0'):
-        super().__init__()
-        self.device = torch.device(device)
-        self.groups = []
-        self.local_of = []
-        self.rate_of = torch.zeros(256, dtype=torch.long, device=self.device)
-        self.din2048 = signs(2048, device); self.din512 = signs(512, device)
-        self.dout1024 = signs(1024, device); self.dout2048 = signs(2048, device)
-        self.top8 = torch.arange(8, dtype=torch.int32, device=device)
-        # collect rate groups by gateup keys; down keys should match
-        rates = sorted(ex['gateup'].keys(), key=lambda s: float(s))
-        for r, rate in enumerate(rates):
-            gu = ex['gateup'][rate]; dn = ex['down'][rate]
-            ids = [int(x) for x in gu['expert_ids']]
-            assert ids == [int(x) for x in dn['expert_ids']]
-            E = len(ids)
-            k = int(gu['k']); L = int(gu['L']); n_lut = int(gu['n_lut'])
-            assert int(dn['k']) == k and int(dn['L']) == L and int(dn['n_lut']) == n_lut
-            ids_t = torch.tensor(ids, dtype=torch.long, device=self.device)
-            self.rate_of[ids_t] = r
-            loc = torch.zeros(256, dtype=torch.long, device=self.device)
-            loc[ids_t] = torch.arange(E, dtype=torch.long, device=self.device)
-            self.local_of.append(loc)
-            ag = torch.tensor([alpha_gu[i] for i in ids], dtype=torch.float32, device=self.device)
-            ad = torch.tensor([alpha_dn[i] for i in ids], dtype=torch.float32, device=self.device)
-            g = dict(E=E, k=k, L=L, n_lut=n_lut, logn=int(round(math.log2(n_lut))),
-                     packed=gu['packed'].contiguous().to(self.device),
-                     su_k=(gu['su'].float().to(self.device) * gu['Delta'].float().to(self.device)[:, None] * ag[:, None]).contiguous(),
-                     sv=gu['sv'].float().reshape(E, -1).to(self.device).contiguous(),
-                     dn_packed=dn['packed'].contiguous().to(self.device),
-                     dn_su_k=(dn['su'].float().to(self.device) * dn['Delta'].float().to(self.device)[:, None] * ad[:, None]).contiguous(),
-                     dn_sv=dn['sv'].float().reshape(E, -1).to(self.device).contiguous(),
-                     lut=get_lut(k, L, n_lut, self.device), ext=get_gemv(n_lut))
-            g['xrot_shared'] = torch.empty(2048, dtype=torch.float32, device=self.device)
-            g['xrot_gu'] = torch.empty((8, 2048), dtype=torch.float32, device=self.device)
-            g['y_gu'] = torch.empty((8, 1024), dtype=torch.float32, device=self.device)
-            g['xr_down'] = torch.empty((8, 512), dtype=torch.float32, device=self.device)
-            g['y_part'] = torch.empty((8, 2048), dtype=torch.float32, device=self.device)
-            g['y_out'] = torch.empty(2048, dtype=torch.float32, device=self.device)
-            self.groups.append(g)
-
-    def _one(self, hs, sel, wts):
-        x = hs.reshape(1, 2048).float()
-        ids = sel.reshape(-1).to(torch.long)
-        w = wts.reshape(-1).float()
-        ytot = torch.zeros((1, 2048), dtype=torch.float32, device=self.device)
-        for r, g in enumerate(self.groups):
-            loc = self.local_of[r][ids]
-            match = (self.rate_of[ids] == r)
-            wr = torch.where(match, w, torch.zeros_like(w)).contiguous()
-            gu_p = g['packed'].index_select(0, loc).contiguous()
-            gu_su = g['su_k'].index_select(0, loc).contiguous()
-            gu_sv = g['sv'].index_select(0, loc).contiguous()
-            dn_p = g['dn_packed'].index_select(0, loc).contiguous()
-            dn_su = g['dn_su_k'].index_select(0, loc).contiguous()
-            dn_sv = g['dn_sv'].index_select(0, loc).contiguous()
-            g['ext'].launch_moe_layer(gu_p, gu_su, gu_sv, dn_p, dn_su, dn_sv,
-                                      self.din2048, self.din512, self.dout1024, self.dout2048,
-                                      g['lut'], self.top8, wr, x,
-                                      g['xrot_shared'], g['xrot_gu'], g['y_gu'], g['xr_down'],
-                                      g['y_part'], g['y_out'], g['k'], g['L'], g['logn'], 8, 8)
-            ytot = ytot + g['y_out'][None, :]
-        return ytot.to(hs.dtype)
-
-    def forward(self, hidden_states, top_k_index, top_k_weights):
-        if hidden_states.shape[0] == 1:
-            return self._one(hidden_states, top_k_index, top_k_weights).reshape(1, 2048)
-        outs = [self._one(hidden_states[i], top_k_index[i], top_k_weights[i]) for i in range(hidden_states.shape[0])]
-        return torch.cat(outs, 0)
-
-
-class EngineNgEmbedding(nn.Module):
-    """Host-RAM full-table mmap lookup + exact NF4/Had128 decode for Qwen4 PLE."""
-    ROWS_TOTAL = 160_003_584
+# legacy helper retained only for reporting/pre-step compatibility (not used in hot loop)
+class EngineNgEmbedding(torch.nn.Module):
+    ROWS_TOTAL = ROWS_TOTAL
     def __init__(self, ckpt_dir, device='cuda:0'):
         super().__init__()
         self.device = torch.device(device)
-        # dummy .weight to satisfy Qwen4MoeTextNGramEmbedding execution_device probe
-        self.register_buffer('weight', torch.zeros(1, dtype=torch.bfloat16, device=self.device))
+        self.weight = torch.zeros(1, dtype=torch.bfloat16)
         p = Path(ckpt_dir) / 'engram_had128_nf4.bin'
-        if not p.exists():
-            p = V118 / 'engram_had128_nf4.bin'
-        self.table = np.memmap(str(p), dtype=np.uint8, mode='r', shape=(self.ROWS_TOTAL, 66))
+        self.table = np.memmap(str(p), dtype=np.uint8, mode='r', shape=(ROWS_TOTAL, 66))
         lut = Path(ckpt_dir) / 'engram_nf4_lut.bin'
-        if not lut.exists(): lut = V118 / 'engram_nf4_lut.bin'
-        raw = open(lut, 'rb').read()
-        self.levels = np.frombuffer(raw, dtype=np.float16).astype(np.float32)
-        assert self.levels.shape == (16,)
+        self.levels = np.frombuffer(open(lut, 'rb').read(), dtype=np.float16).astype(np.float32)
         from welq.quant.engram_codec import had128_matrix
         self.H = had128_matrix('cpu', torch.float32).numpy()
-
     @torch.no_grad()
     def forward(self, ngram_ids):
         ids_np = ngram_ids.detach().to('cpu', torch.int64).reshape(-1).numpy()
-        rows = np.asarray(self.table[ids_np])  # [n,66] uint8
+        rows = np.asarray(self.table[ids_np])
         n = rows.shape[0]
-        codes = rows[:, :64]
         idx = np.empty((n, 128), dtype=np.int64)
-        idx[:, 0::2] = codes & 0x0F
-        idx[:, 1::2] = (codes >> 4) & 0x0F
+        idx[:, 0::2] = rows[:, :64] & 0x0F
+        idx[:, 1::2] = (rows[:, :64] >> 4) & 0x0F
         sb = np.ascontiguousarray(rows[:, 64:66]).view(np.float16).reshape(n).astype(np.float32)
-        y = self.levels[idx] * sb[:, None]
-        y = y @ self.H
+        y = (self.levels[idx] * sb[:, None]).astype(np.float32) @ self.H
         t = torch.from_numpy(y).to(device=self.device, dtype=torch.bfloat16)
         return t.reshape(*ngram_ids.shape, 128)
 
 
 class Qwen4Engine:
-    def __init__(self, ckpt_dir=V119, device='cuda:0', dtype=torch.bfloat16, verbose=True):
-        self.ckpt_dir = Path(ckpt_dir); self.device = torch.device(device); self.dtype = dtype
-        self.t0 = time.time()
+    def __init__(self, ckpt_dir=V121, device='cuda:0', max_ctx=8448, verbose=True):
+        self.ckpt_dir = Path(ckpt_dir); self.device = torch.device(device)
+        self.max_ctx = int(max_ctx)
+        self.max_groups = self.max_ctx // 4 + 8
+        assert self.max_groups <= 4096, 'QSA score/select shared arrays support <=4096 groups (ctx<=16384)'
+        self.ext = get_decode_ext()
+        self.t0 = time.time(); self.verbose = verbose
+        dev = self.device
+        self.eps = EPS
+        # ---- global symbol / codebook tables ----
+        from welq.quant.moe_quant import deterministic_signs
+        from welq.codebooks.col256 import make_emit
+        self.signs = {}
+        for n in (512, 1024, 2048, 4096, 8192):
+            self.signs[n] = deterministic_signs(n, device=dev).contiguous()
+        _, l7 = make_emit(4, 10, 128)
+        self.lut7 = torch.from_numpy(np.ascontiguousarray(l7).astype(np.float32).copy()).to(dev)
+        _, l10 = make_emit(8, 8, 1024)
+        self.lut10 = torch.from_numpy(np.ascontiguousarray(l10).astype(np.float32).copy()).to(dev)
+        # ---- RoPE cos/sin table (text 1D positions, 32 freqs duplicated to 64) ----
         from transformers import AutoConfig
-        from transformers.models.qwen4_moe.modeling_qwen4_moe import (
-            Qwen4MoeTextDecoderLayer, Qwen4MoeTextGatedResidual, Qwen4MoeTextRotaryEmbedding)
+        from transformers.models.qwen4_moe.modeling_qwen4_moe import Qwen4MoeTextRotaryEmbedding
         root_cfg = AutoConfig.from_pretrained(str(BASE), trust_remote_code=True)
-        config = root_cfg.text_config if hasattr(root_cfg, 'text_config') and root_cfg.text_config is not None else root_cfg
-        config._attn_implementation = 'eager'
-        self.config = config
-        with torch.device('meta'):
-            self.rotary_emb = Qwen4MoeTextRotaryEmbedding(config=config)
-        self.rotary_emb.to_empty(device=self.device)
-        inv, scale = Qwen4MoeTextRotaryEmbedding.compute_default_rope_parameters(config)
-        self.rotary_emb.inv_freq = inv.to(self.device, dtype=self.dtype)
-        self.rotary_emb.original_inv_freq = inv.clone().to(self.device, dtype=self.dtype)
-        self.rotary_emb.attention_scaling = scale
-        # sidecar
-        sc_path = self.ckpt_dir / 'delta_scale_sidecar.json'
-        side = json.load(open(sc_path)) if sc_path.exists() else None
-        # embed
-        emb_path = self.ckpt_dir / 'embed_tokens.bin'
-        mm = np.memmap(str(emb_path), dtype=np.uint16, mode='r', shape=(248320, 2048))
-        self.embed = torch.from_numpy(np.asarray(mm).copy()).view(torch.bfloat16).to(self.device).contiguous()
-        # lm_head packed payload + scales
+        cfg = root_cfg.text_config if hasattr(root_cfg, 'text_config') and root_cfg.text_config is not None else root_cfg
+        inv, _scale = Qwen4MoeTextRotaryEmbedding.compute_default_rope_parameters(cfg)
+        freqs = (torch.arange(self.max_ctx + 8, device=dev, dtype=torch.float32)[:, None]
+                 * inv.to(dev, dtype=torch.float32)[None, :])
+        cos32 = freqs.cos().to(torch.float32); sin32 = freqs.sin().to(torch.float32)
+        self.cos_tab = torch.cat((cos32, cos32), dim=-1).contiguous()
+        self.sin_tab = torch.cat((sin32, sin32), dim=-1).contiguous()
+        # ---- embedding, lm_head, Engram ----
+        emb_mm = np.memmap(str(self.ckpt_dir / 'embed_tokens.bin'), dtype=np.uint16, mode='r', shape=(248320, 2048))
+        self.embed = torch.from_numpy(np.asarray(emb_mm).copy()).view(torch.int16).to(dev).contiguous()
+        del emb_mm
         lm_meta = json.load(open(self.ckpt_dir / 'lm_head_meta.json'))
-        lm_path = Path(lm_meta['file']) if Path(lm_meta['file']).exists() else (self.ckpt_dir / 'lm_head_int6.bin')
-        with open(lm_path, 'rb') as fh:
-            raw = fh.read()
         self.V = int(lm_meta['rows']); self.Hdim = int(lm_meta['cols'])
-        self.lm_payload = torch.from_numpy(np.frombuffer(raw, dtype=np.uint8, count=int(lm_meta['payload_bytes'])).copy()).reshape(self.V, -1).to(self.device).contiguous()
-        self.lm_scales = torch.from_numpy(np.frombuffer(raw, dtype=np.float16, count=self.V, offset=int(lm_meta['scales_offset'])).copy()).to(self.device).contiguous()
-        self.lm_din = torch.ones(self.Hdim, dtype=torch.float32, device=self.device)
-        self.lm_xrot = torch.empty(self.Hdim, dtype=torch.float32, device=self.device)
-        self.lm_logits = torch.empty(self.V, dtype=torch.float32, device=self.device)
-        # mixer fixed exact BF16
+        lm_path = Path(lm_meta['file']) if Path(lm_meta['file']).exists() else (self.ckpt_dir / 'lm_head_int6.bin')
+        raw_mm = np.memmap(str(lm_path), dtype=np.uint8, mode='r')
+        pb = int(lm_meta['payload_bytes']); so = int(lm_meta['scales_offset'])
+        self.lm_payload = torch.from_numpy(np.asarray(raw_mm[:pb]).reshape(self.V, self.Hdim * 6 // 8).copy()).to(dev).contiguous()
+        self.lm_scales = torch.from_numpy(np.asarray(raw_mm[so:so + self.V * 2]).copy()).view(torch.float16).reshape(self.V).to(dev).contiguous()
+        del raw_mm
+        self.lm_xrot = torch.empty(self.Hdim, dtype=torch.float32, device=dev)
+        self.logits = torch.empty(self.V, dtype=torch.float32, device=dev)
+        lut_bytes = open(self.ckpt_dir / 'engram_nf4_lut.bin', 'rb').read()
+        levels = np.frombuffer(lut_bytes, dtype=np.float16).astype(np.float32)
+        assert levels.shape == (16,)
+        self.engram_levels = torch.from_numpy(np.ascontiguousarray(levels)).to(dev).contiguous()
+        from welq.quant.engram_codec import had128_matrix
+        self.engram_H = had128_matrix(dev, torch.float32).contiguous()
+        engram_path = (self.ckpt_dir / 'engram_had128_nf4.bin').resolve()
+        # Keep the 10.56 GB Engram NF4 table in OS page cache and fetch random 66-byte rows with
+        # preadv into the pinned staging buffer.  NumPy fancy-indexing a memmap here costs ~2.3 ms
+        # per call for cold random rows; 16 preadv calls hit the warm page cache in ~10 us.
+        self.engram_fd = os.open(str(engram_path), os.O_RDONLY)
+        try:
+            os.posix_fadvise(self.engram_fd, 0, 0, os.POSIX_FADV_WILLNEED)
+        except Exception:
+            pass
+        # ---- fixed final mixer ----
         fixed = torch.load(str(self.ckpt_dir / 'fixed_text.pt'), map_location='cpu', weights_only=False)['tensors']
-        with torch.device('meta'):
-            mixer = Qwen4MoeTextGatedResidual(config, use_combine=False)
-        sd = {k: v.to(self.device) for k, v in fixed.items()}
-        miss, unexp = mixer.load_state_dict(sd, strict=False, assign=True)
-        assert not unexp and not miss, (miss, unexp)
-        self.mixer = mixer.eval()
-        del fixed, sd
-        # layers
+        self.fixed = {
+            'norm': fixed['hc_norm.weight'].to(dev).contiguous(),
+            'down': fixed['input_mix_weight_down.weight'].to(dev).contiguous(),
+            'up': fixed['input_mix_weight_up.weight'].to(dev).contiguous(),
+        }
+        del fixed
+        # ---- layers ----
         self.layers = []
-        weight_map = json.load(open(BASE / 'model.safetensors.index.json'))['weight_map']
+        meta_keys = ('ple.ple_embedding.layer_multipliers', 'ple.ple_embedding.ngram_heads_offsets',
+                     'ple.ple_embedding.ngram_heads_vocab_sizes')
+        self.ple_meta = None
+        self.n_gdn = 0; self.n_qsa = 0
         for L in range(40):
+            tlay = time.time()
             ld = torch.load(str(self.ckpt_dir / f'layer_{L:02d}.pt'), map_location='cpu', weights_only=False)
-            with torch.device('meta'):
-                layer = Qwen4MoeTextDecoderLayer(config, L)
-            raw_sd = {}
-            repl = []
+            raw = {}; welq = {}; int8 = {}; meta_cpu = {}
             for rel, e in ld['tensors'].items():
-                if e['kind'] == 'raw':
-                    raw_sd[rel] = e['tensor'].to(self.device)
-                    if raw_sd[rel].is_floating_point():
-                        raw_sd[rel] = raw_sd[rel].to(self.dtype)
+                kind = e['kind']
+                if kind == 'raw':
+                    if rel in meta_keys:
+                        meta_cpu[rel] = e['tensor'].clone()
+                    else:
+                        raw[rel] = e['tensor'].to(dev).contiguous()
+                elif kind == 'welq':
+                    M, N = int(e['M']), int(e['N']); k = int(e['k']); Lq = int(e['L']); nl = int(e['n_lut'])
+                    assert (k, Lq, nl) == (8, 8, 1024), (L, rel, k, Lq, nl)
+                    packed = e['packed'].contiguous().view(torch.int32).reshape(-1).to(dev)
+                    delta = float(e['Delta'].float().reshape(-1)[0])
+                    su_k = (e['su'].float().reshape(-1) * delta).to(dev).contiguous()
+                    sv = e['sv'].float().reshape(-1).to(dev).contiguous()
+                    welq[rel] = self._dense_pack(packed, su_k, sv, M, N)
+                elif kind == 'int8':
+                    int8[rel] = {
+                        'q': e['q'].to(torch.int8).contiguous().to(dev),
+                        'scale': e['scale'].contiguous().to(dev),
+                    }
                 else:
-                    repl.append((rel, e))
-            miss, unexp = layer.load_state_dict(raw_sd, strict=False, assign=True)
-            assert not unexp, (L, unexp[:5])
-            for rel, e in repl:
-                path = rel[:-7] if rel.endswith('.weight') else rel
-                if e['kind'] == 'welq':
-                    alpha = 1.0
-                    if side: alpha = float(side.get('dense', {}).get(str(L), {}).get(rel, 1.0))
-                    mod = PackedWelqLinear(e, alpha=alpha, device=self.device)
-                elif e['kind'] == 'int8':
-                    mod = PackedInt8Linear(e, device=self.device)
-                else:
-                    raise ValueError(e['kind'])
-                self._set_sub(layer, path, mod)
-            ag = [1.0] * 256; ad = [1.0] * 256
-            if side:
-                ex_s = side.get('experts', {}).get(str(L), {})
-                if 'gateup' in ex_s: ag = ex_s['gateup']
-                if 'down' in ex_s: ad = ex_s['down']
-            layer.mlp.experts = PackedExperts(ld['experts'], ag, ad, device=self.device)
-            if layer.ple is not None:
-                layer.ple.ple_embedding.ngram_embedding = EngineNgEmbedding(self.ckpt_dir, device=self.device)
-            bad = [n for n, p in layer.named_parameters() if p.device.type == 'meta']
-            bad += [n for n, b in layer.named_buffers() if b.device.type == 'meta']
-            assert not bad, (L, bad[:5])
-            layer = layer.eval()
-            self.layers.append(layer)
-            del ld, raw_sd
-            gc.collect(); torch.cuda.empty_cache()
+                    raise ValueError((L, rel, kind))
+            # expert flat buffers
+            ex_fields = self._pack_experts(ld['experts'], L)
+            del ld
+            # decode layer type from present keys
+            is_gdn = 'linear_attn.in_proj_qkv.weight' in welq
+            is_qsa = 'self_attn.q_proj.weight' in welq
+            assert is_gdn ^ is_qsa, (L, is_gdn, is_qsa)
+            hc_att = self._hc(raw, 'attn_hyper_connection')
+            hc_mlp = self._hc(raw, 'mlp_hyper_connection')
+            lay = dict(L=L, type='gdn' if is_gdn else 'qsa', attn_hc=hc_att, mlp_hc=hc_mlp, experts=ex_fields,
+                       shared_gate=welq['mlp.shared_expert.gate_proj.weight'],
+                       shared_up=welq['mlp.shared_expert.up_proj.weight'],
+                       shared_down=welq['mlp.shared_expert.down_proj.weight'],
+                       router_gate_w=torch.cat((raw['mlp.gate.weight'], raw['mlp.shared_expert_gate.weight']), 0).contiguous())
+            if is_gdn:
+                self.n_gdn += 1
+                lay.update(
+                    qkv=welq['linear_attn.in_proj_qkv.weight'],
+                    z=welq['linear_attn.in_proj_z.weight'],
+                    oproj=welq['linear_attn.out_proj.weight'],
+                    conv_w=raw['linear_attn.conv1d.weight'].reshape(8192, 4).contiguous(),
+                    A_log=raw['linear_attn.A_log'].contiguous(),
+                    dt_bias=raw['linear_attn.dt_bias'].contiguous(),
+                    norm_w=raw['linear_attn.norm.weight'].contiguous(),
+                    ba_w=torch.cat((raw['linear_attn.in_proj_b.weight'], raw['linear_attn.in_proj_a.weight']), 0).contiguous(),
+                    ssm_state=torch.zeros((32, 128, 128), dtype=torch.float32, device=dev),
+                    conv_state=torch.zeros((3, 8192), dtype=torch.float32, device=dev),
+                )
+                used = {'linear_attn.conv1d.weight','linear_attn.A_log','linear_attn.dt_bias','linear_attn.norm.weight',
+                        'linear_attn.in_proj_a.weight','linear_attn.in_proj_b.weight'}
+            else:
+                self.n_qsa += 1
+                lay.update(
+                    q_proj=welq['self_attn.q_proj.weight'],
+                    k_proj=welq['self_attn.k_proj.weight'],
+                    v_proj=welq['self_attn.v_proj.weight'],
+                    o_proj=welq['self_attn.o_proj.weight'],
+                    idx_q=int8['self_attn.indexer.index_qk_proj.weight']['q'],
+                    idx_scale=int8['self_attn.indexer.index_qk_proj.weight']['scale'],
+                    q_norm_w=raw['self_attn.q_norm.weight'].contiguous(),
+                    k_norm_w=raw['self_attn.k_norm.weight'].contiguous(),
+                    idx_qln=raw['self_attn.indexer.q_layernorm.weight'].contiguous(),
+                    idx_kln=raw['self_attn.indexer.k_layernorm.weight'].contiguous(),
+                    kcache=torch.zeros((self.max_ctx, 2, 256), dtype=torch.float32, device=dev),
+                    vcache=torch.zeros((self.max_ctx, 2, 256), dtype=torch.float32, device=dev),
+                    group_keys=torch.zeros((self.max_groups, 128), dtype=torch.float32, device=dev),
+                    tail=torch.zeros((4, 128), dtype=torch.float32, device=dev),
+                )
+                lay['q_proj']['sk'] = 16
+                used = {'self_attn.q_norm.weight','self_attn.k_norm.weight',
+                        'self_attn.indexer.q_layernorm.weight','self_attn.indexer.k_layernorm.weight'}
+            if 'ple.key_proj.weight' in raw:
+                assert L == 1
+                lay['has_ple'] = True
+                lay.update(
+                    ple_key=raw['ple.key_proj.weight'].contiguous(),
+                    ple_val=raw['ple.value_proj.weight'].contiguous(),
+                    ple_conv=raw['ple.conv1d.weight'].reshape(8192, 4).contiguous(),
+                    ple_norm_key=raw['ple.norm_key.weight'].contiguous(),
+                    ple_norm_query=raw['ple.norm_query.weight'].contiguous(),
+                    ple_norm_conv=raw['ple.norm_conv.weight'].contiguous(),
+                    ple_conv_state=torch.zeros((9, 8192), dtype=torch.float32, device=dev),
+                )
+                self.ple_meta = {
+                    'mult': meta_cpu['ple.ple_embedding.layer_multipliers'].numpy().astype(np.int64),
+                    'offs': meta_cpu['ple.ple_embedding.ngram_heads_offsets'].numpy().astype(np.int64),
+                    'vocab': meta_cpu['ple.ple_embedding.ngram_heads_vocab_sizes'].numpy().astype(np.int64),
+                }
+                used |= {'ple.key_proj.weight','ple.value_proj.weight','ple.conv1d.weight','ple.norm_key.weight',
+                         'ple.norm_query.weight','ple.norm_conv.weight'}
+            else:
+                lay['has_ple'] = False
+            # sanity: all raw keys consumed
+            leftovers = set(raw.keys()) - used - {
+                'attn_hyper_connection.hc_norm.weight','attn_hyper_connection.input_mix_weight_down.weight',
+                'attn_hyper_connection.input_mix_weight_up.weight','attn_hyper_connection.block_inject_weight.weight',
+                'mlp_hyper_connection.hc_norm.weight','mlp_hyper_connection.input_mix_weight_down.weight',
+                'mlp_hyper_connection.input_mix_weight_up.weight','mlp_hyper_connection.block_inject_weight.weight',
+                'mlp.gate.weight','mlp.shared_expert_gate.weight'}
+            # for GDN layers unused raw keys still in raw; keep dictionary alive? free
+            assert not leftovers, (L, leftovers)
+            self.layers.append(lay)
+            del raw, welq, int8
+            gc.collect()
             if verbose and (L % 8 == 7 or L == 39):
-                print(f'Q4ENGINE loaded layer {L} elapsed {time.time()-self.t0:.1f}s vram {torch.cuda.memory_allocated()/2**30:.3f} GiB', flush=True)
+                print(f'[q4native] loaded L{L} wall {time.time()-self.t0:.1f}s vram {torch.cuda.memory_allocated()/2**30:.3f} GiB', flush=True)
+        assert self.ple_meta is not None
+        # Synchronous page-cache warmup of the 10.56 GB Engram table after all layer files are loaded;
+        # guarantees random 16-row per-token lookups stay in RAM (~2-3 s additive load time).
+        if os.environ.get('WELQ_Q4_PREFETCH_ENGRAM', '1') != '0':
+            _buf = bytearray(32 * 1024 * 1024)
+            with open(engram_path, 'rb', buffering=0) as _f:
+                _mv = memoryview(_buf)
+                while True:
+                    _n = _f.readinto(_mv)
+                    if not _n:
+                        break
+            del _buf, _mv
         self.load_s = round(time.time() - self.t0, 2)
+        # ---- preallocated activation / scratch buffers ----
+        def f(n, shape=None):
+            return torch.empty(n if shape is None else shape, dtype=torch.float32, device=dev)
+        self.h = f(8192); self.mixed = f(2048); self.inj = f(4)
+        self.hc_normed = f(8192); self.hc_w = f(256); self.hc_up = f(8192)
+        self.xrot_mixed = f(2048); self.xrot_out = f(4096)
+        # dense outputs in ONE contiguous zeroable region (atomic split-K epilogue)
+        # layout: sub(2048), qkv(8192), z(4096), q_proj(8192), k_proj(512), v_proj(512),
+        #         shared_gate(512), shared_up(512), shared_down(2048)
+        sizes = [2048, 8192, 4096, 8192, 512, 512, 512, 512, 2048]
+        total = sum(sizes)
+        self.dense_out = f(total)
+        off = 0; spans = {}
+        for nm, sz in zip(['sub','qkv','z','q_proj','k_proj','v_proj','shared_gate','shared_up','shared_down'], sizes):
+            spans[nm] = self.dense_out[off:off+sz]; off += sz
+        self.sub = spans['sub']; self.qkv_proj = spans['qkv']; self.z_proj = spans['z']
+        self.q_proj = spans['q_proj']; self.k_proj = spans['k_proj']; self.v_proj = spans['v_proj']
+        self.shared_gate = spans['shared_gate']; self.shared_up = spans['shared_up']; self.shared_down = spans['shared_down']
+        # split-K partial buffers per dense output type (contiguous slices)
+        p_sizes = {'qkv':8192*8, 'z':4096*8, 'sub':2048*16, 'q_proj':8192*16, 'k_proj':512*16,
+                   'v_proj':512*16, 'shared_gate':512*16, 'shared_up':512*16, 'shared_down':2048*4}
+        self.partials = f(sum(p_sizes.values()))
+        self.part_views = {}; off = 0
+        for nm, sz in p_sizes.items():
+            self.part_views[nm] = self.partials[off:off+sz]; off += sz
+        # GDN scratch
+        self.qkv_conv = f(8192); self.gdn_norm = f(4096)
+        # QSA scratch
+        self.qbuf = f(4096); self.gatebuf = f(4096); self.qk_out = f(640); self.qidx = f(512)
+        self.qsa_scores = f(4096); self.qsa_sel = torch.empty(2051, dtype=torch.int32, device=dev)
+        self.qsa_pacc = f(16 * 32 * 256); self.qsa_pm = f(16 * 32); self.qsa_pl = f(16 * 32)
+        self.attn_raw = f(4096)
+        # PLE scratch
+        self.ngram_emb = f(2048); self.ple_key_raw = f(8192); self.ple_key_n = f(8192)
+        self.ple_query_n = f(8192); self.ple_value = f(2048); self.ple_gated = f(8192); self.ple_gated_n = f(8192)
+        self.ple_rows = torch.empty((16, 66), dtype=torch.uint8, device=dev)
+        self.ple_rows_flat = self.ple_rows.view(-1)
+        # MoE scratch
+        self.top8_ids = torch.empty(8, dtype=torch.int32, device=dev)
+        self.top8_w = f(8)
+        self.router_gate_out = f(257)
+        self.router_logits = self.router_gate_out[:256]
+        self.shared_gate_logit = self.router_gate_out[256:]
+        self.gdn_ba = f(64)
+        self.gdn_b_view = self.gdn_ba[:32]
+        self.gdn_a_view = self.gdn_ba[32:]
+        self.y_gu = f(8 * 1024); self.y_part = f(8 * 2048)
+        self.routed = f(2048); self.shared_gate = f(512); self.shared_up = f(512)
+        self.shared_down = f(2048); self.xrot_act = f(512)
+        self.final_mixed = f(2048)
+        # step scalar / token / ngram host staging
+        self.pos = torch.zeros(1, dtype=torch.int32, device=dev)
+        self.kv_len = torch.zeros(1, dtype=torch.int32, device=dev)
+        self.input_tok = torch.zeros(1, dtype=torch.int32, device=dev)
+        self.argmax_out = torch.zeros(1, dtype=torch.int32, device=dev)
+        self.argmax_pv = torch.empty(64, dtype=torch.float32, device=dev)
+        self.argmax_pi = torch.empty(64, dtype=torch.int32, device=dev)
+        self.empty_f32 = torch.empty(0, dtype=torch.float32, device=dev)
+        self.hc_npart = f(32); self.hc_injpart = f(128)
+        self.hc_bar_count = torch.zeros(1, dtype=torch.int32, device=dev)
+        self.hc_bar_gen = torch.zeros(1, dtype=torch.int32, device=dev)
+        self.h_tok_t = torch.zeros(1, dtype=torch.int32, pin_memory=True)
+        self.h_rows_t = torch.zeros(16 * 66, dtype=torch.uint8, pin_memory=True)
+        self.h_tok_np = self.h_tok_t.numpy()
+        self.h_rows_np = self.h_rows_t.numpy()
+        self._rows_mv = memoryview(self.h_rows_np).cast('B')
+        self._ple_mult = [int(x) & 0xFFFFFFFFFFFFFFFF for x in self.ple_meta['mult']]
+        self._ple_vocab = [int(x) for x in self.ple_meta['vocab']]
+        self._ple_offs = [int(x) for x in self.ple_meta['offs']]
+        self.hist = [EOS, EOS]
+        self.graph = None
+        self._warmed = False
+        self.reset_state()
+        if verbose:
+            print(f'[q4native] ready {self.load_s}s vram {torch.cuda.memory_allocated()/2**30:.3f} GiB', flush=True)
 
     @staticmethod
-    def _set_sub(mod, path, new):
-        parts = path.split('.')
-        parent = mod
-        for p in parts[:-1]:
-            parent = getattr(parent, p)
-        setattr(parent, parts[-1], new)
+    def _choose_sk(M, N):
+        if M >= 8192:
+            return 8
+        if M >= 4096:
+            return 8
+        if M >= 2048:
+            return 16 if N >= 4096 else 4
+        if M >= 512:
+            return 16
+        return 1
 
-    def make_cache(self, max_len):
-        from transformers.cache_utils import StaticCache
-        return StaticCache(config=self.config, max_batch_size=1, max_cache_len=int(max_len))
+    def _dense_pack(self, packed, su_k, sv, M, N):
+        return dict(packed=packed, su=su_k, sv=sv, M=M, N=N, sk=self._choose_sk(M, N))
 
-    @torch.no_grad()
-    def step(self, token_id, pos, cache, compute_logits=True):
-        from transformers.masking_utils import create_compression_mask
-        tok = torch.tensor([[int(token_id)]], dtype=torch.long, device=self.device)
-        emb = torch.nn.functional.embedding(tok, self.embed)  # [1,1,2048] bf16
-        hidden = emb.repeat(1, 1, self.config.hc_count)
-        pos_ids = torch.full((4, 1, 1), int(pos), dtype=torch.long, device=self.device)[1:]
-        pe = self.rotary_emb(emb, pos_ids)
-        am = torch.ones((1, int(pos) + 1), dtype=torch.long, device=self.device)
-        comp_mask = create_compression_mask(config=self.config, inputs_embeds=emb, attention_mask=am,
-                                            cache=cache, layer_idx=3)
-        cp = torch.tensor([int(pos)], dtype=torch.long, device=self.device)
-        for li, layer in enumerate(self.layers):
-            hidden = layer(hidden, position_embeddings=pe, attention_mask=comp_mask, conv_mask=None,
-                           cache=cache, ple_input_ids=tok, cache_position=cp)
-        hidden = self.mixer(hidden)
-        x = hidden.reshape(self.Hdim).to(torch.bfloat16)
-        if not compute_logits:
-            return x, None
-        ext = get_engine_ext()
-        ext.prewht(x.float(), self.lm_din, self.lm_xrot, 2048)
-        ext.lmhead_int6(self.lm_payload, self.lm_scales, self.lm_xrot, self.lm_logits, self.V, self.Hdim)
-        return x, self.lm_logits
+    def _pack_experts(self, ex, L):
+        rates = sorted(ex['gateup'].keys(), key=lambda s: float(s))
+        exp_cfg = [('2.0', (4, 10, 128)), ('2.5', (5, 9, 1024)), ('3.0', (6, 8, 1024))]
+        assert rates == [x[0] for x in exp_cfg], (L, rates)
+        def pack_dir(direction, rt, M, N, su_len, sv_len):
+            rate_of = torch.full((256,), -1, dtype=torch.int8)
+            offs = [0] * 256; parts = []
+            su_flat = torch.empty((256, su_len), dtype=torch.float32)
+            sv_flat = torch.empty((256, sv_len), dtype=torch.float32)
+            cur = 0
+            for r, (rate, (k0, L0, nl0)) in enumerate(exp_cfg):
+                grp = ex[direction][rate]
+                k, Lq, nl = int(grp['k']), int(grp['L']), int(grp['n_lut'])
+                assert (k, Lq, nl) == (k0, L0, nl0), (L, direction, rate, k, Lq, nl)
+                ids = [int(x) for x in grp['expert_ids']]
+                ids_t = torch.tensor(ids, dtype=torch.long)
+                rate_of[ids_t] = r
+                for i, eid in enumerate(ids):
+                    arr = grp['packed'][i].reshape(-1).view(torch.int32)
+                    assert tuple(grp['packed'][i].shape) == ((M // 256), N // 8, 32, k)
+                    offs[eid] = cur
+                    parts.append(arr.contiguous())
+                    cur += arr.numel()
+                delta = grp['Delta'].float().reshape(-1)
+                su_flat[ids_t] = grp['su'].float() * delta[:, None]
+                sv_flat[ids_t] = grp['sv'].float()
+            flat = torch.cat(parts).contiguous().to(self.device)
+            return flat, torch.tensor(offs, dtype=torch.int32, device=self.device), su_flat.to(self.device), sv_flat.to(self.device), rate_of.to(self.device)
+        gu_p, gu_off, gu_su, gu_sv, gu_rate = pack_dir('gateup', rates, 1024, 2048, 1024, 2048)
+        dn_p, dn_off, dn_su, dn_sv, dn_rate = pack_dir('down', rates, 2048, 512, 2048, 512)
+        assert bool((gu_rate == dn_rate).all()), (L, 'gateup/down rate partitions differ')
+        return dict(gu_packed=gu_p, gu_off=gu_off, gu_su=gu_su, gu_sv=gu_sv,
+                    dn_packed=dn_p, dn_off=dn_off, dn_su=dn_su, dn_sv=dn_sv, rate_of=gu_rate)
 
-    @torch.no_grad()
-    def generate_greedy(self, prompt_ids, max_new=32, max_len=None, return_logits_first=False):
-        max_len = int(max_len or (len(prompt_ids) + max_new + 4))
-        cache = self.make_cache(max_len)
-        pos = 0
-        last_logits = None
-        first_hidden = None; first_logits = None
-        for tid in prompt_ids:
-            x, last_logits = self.step(int(tid), pos, cache, compute_logits=(pos == len(prompt_ids) - 1))
-            if pos == 0:
-                first_hidden = x
-            pos += 1
-        if return_logits_first:
-            first_logits = last_logits.clone()
-        out = []
-        cur = int(last_logits.argmax().item())
-        out.append(cur)
-        for _ in range(max_new - 1):
-            x, last_logits = self.step(cur, pos, cache, compute_logits=True)
-            pos += 1
-            cur = int(last_logits.argmax().item())
-            out.append(cur)
-        return out, dict(first_hidden=first_hidden, first_logits=first_logits)
+    @staticmethod
+    def _hc(raw, pfx):
+        down = torch.cat((raw[pfx + '.input_mix_weight_down.weight'],
+                          raw[pfx + '.block_inject_weight.weight']), 0).contiguous()
+        return {
+            'norm': raw[pfx + '.hc_norm.weight'].contiguous(),
+            'down': down,
+            'up': raw[pfx + '.input_mix_weight_up.weight'].contiguous(),
+        }
+
+    # ---------------- state / pre-step ----------------
+    def reset_state(self):
+        for lay in self.layers:
+            if lay['type'] == 'gdn':
+                lay['ssm_state'].zero_(); lay['conv_state'].zero_()
+            else:
+                lay['kcache'].zero_(); lay['vcache'].zero_()
+                lay['group_keys'].zero_(); lay['tail'].zero_()
+            if lay['has_ple']:
+                lay['ple_conv_state'].zero_()
+        self.dense_out.zero_()
+        self.hc_bar_count.zero_(); self.hc_bar_gen.zero_()
+        self.pos.zero_(); self.kv_len.zero_(); self.input_tok.zero_()
+        self.argmax_out.zero_(); self.logits.zero_()
+        self.hist = [EOS, EOS]
+
+    def _ngram_ids(self, token_id):
+        h = self.hist
+        h.append(int(token_id))
+        h0, h1, h2 = h[-3], h[-2], h[-1]
+        e0 = 0 if h0 == EOS else -1
+        e1 = 1 if h1 == EOS else -1
+        maxs = 1 - (e0 if e0 > e1 else e1)
+        s0 = h2 if maxs >= 0 else EOS
+        s1 = h1 if maxs >= 1 else EOS
+        s2 = h0 if maxs >= 2 else EOS
+        MASK = 0xFFFFFFFFFFFFFFFF
+        m = self._ple_mult
+        mix2 = (((s0 & MASK) * m[0]) & MASK) ^ (((s1 & MASK) * m[1]) & MASK)
+        mix3 = (mix2 ^ (((s2 & MASK) * m[2]) & MASK)) & MASK
+        sgn2 = mix2 - (1 << 64) if (mix2 >> 63) else mix2
+        sgn3 = mix3 - (1 << 64) if (mix3 >> 63) else mix3
+        v = self._ple_vocab
+        o = self._ple_offs
+        return [sgn2 % v[i] + o[i] for i in range(8)] + [sgn3 % v[i] + o[i] for i in range(8, 16)]
+
+    def pre_step(self, token_id):
+        ids = self._ngram_ids(int(token_id))
+        mv = self._rows_mv
+        fd = self.engram_fd
+        for i in range(16):
+            os.preadv(fd, [mv[i * 66:(i + 1) * 66]], int(ids[i]) * 66)
+        self.h_tok_np[0] = int(token_id)
+        self.ple_rows_flat.copy_(self.h_rows_t, non_blocking=True)
+        self.input_tok.copy_(self.h_tok_t, non_blocking=True)
+
+    # ---------------- forward kernels ----------------
+    def _hc_prep(self, hc, out_mixed, out_inj):
+        ext = self.ext; h = self.h; eps = self.eps
+        ext.hc_norm_inj(h, hc['norm'], self.empty_f32, self.hc_normed, out_inj, eps, self.empty_f32)
+        ext.hc_down_split(self.hc_normed, hc['down'], self.hc_w, out_inj, 256, 8192)
+        ext.gemv_bf16(self.hc_w, hc['up'], self.hc_up, 8192, 256, 0, 0)
+        ext.hc_mix_prewht(self.hc_normed, self.hc_up, self.signs[2048], out_mixed, self.xrot_mixed)
+
+    def _dense_kernel(self, dm, xrot, y, part):
+        self.ext.dense_kernel(dm['packed'], dm['su'], xrot, dm['sv'], self.signs[dm['M']], y,
+                              part, dm['M'], dm['N'], dm['sk'], self.lut10)
+
+    def _forward_ops(self):
+        ext = self.ext; sg = self.signs; eps = self.eps
+        # embed repeat -> h
+        ext.embed(self.embed, self.input_tok, self.h, 2048)
+        # Engram NF4 row decode -> ngram_emb
+        ext.engram_decode(self.ple_rows, self.engram_levels, self.engram_H, self.ngram_emb)
+        for lay in self.layers:
+            if lay['has_ple']:
+                ext.gemv_bf16(self.ngram_emb, lay['ple_key'], self.ple_key_raw, 8192, 2048, 0, 0)
+                ext.gemv_bf16(self.ngram_emb, lay['ple_val'], self.ple_value, 2048, 2048, 0, 0)
+                ext.rmsnorm(self.ple_key_raw, lay['ple_norm_key'], self.ple_key_n, 2048, 4, 0, eps)
+                ext.rmsnorm(self.h, lay['ple_norm_query'], self.ple_query_n, 2048, 4, 0, eps)
+                ext.ple_gate(self.ple_key_n, self.ple_query_n, self.ple_value, self.ple_gated)
+                ext.rmsnorm(self.ple_gated, lay['ple_norm_conv'], self.ple_gated_n, 2048, 4, 0, eps)
+                ext.ple_short_conv(self.ple_gated, self.ple_gated_n, lay['ple_conv'], lay['ple_conv_state'], self.h, 8192)
+            # attention HC
+            self._hc_prep(lay['attn_hc'], self.mixed, self.inj)
+            if lay['type'] == 'gdn':
+                ext.dense_multi2(lay['qkv']['packed'], lay['qkv']['su'], self.xrot_mixed, lay['qkv']['sv'], sg[8192],
+                                 self.qkv_proj, self.part_views['qkv'], 8192,
+                                 lay['z']['packed'], lay['z']['su'], lay['z']['sv'], sg[4096],
+                                 self.z_proj, self.part_views['z'], 4096, 2048, lay['qkv']['sk'], self.lut10)
+                ext.dense_epi2(self.part_views['qkv'], lay['qkv']['su'], sg[8192], self.qkv_proj, 8192, lay['qkv']['sk'],
+                               self.part_views['z'], lay['z']['su'], sg[4096], self.z_proj, 4096, lay['z']['sk'])
+                ext.gemv_bf16(self.mixed, lay['ba_w'], self.gdn_ba, 64, 2048, 1, 0)
+                ext.gdn_conv(self.qkv_proj, lay['conv_w'], lay['conv_state'], self.qkv_conv, 8192)
+                ext.gdn_recurrent(self.qkv_conv, self.z_proj, self.gdn_b_view, self.gdn_a_view, lay['A_log'], lay['dt_bias'],
+                                  lay['norm_w'], lay['ssm_state'], self.gdn_norm, eps)
+                ext.prewht(self.gdn_norm, sg[4096], self.xrot_out, 4096, 2048)
+                self._dense_kernel(lay['oproj'], self.xrot_out, self.sub, self.part_views['sub'])
+                ext.dense_epi_addinj(self.part_views['sub'], lay['oproj']['su'], sg[2048], self.h, self.inj, 2048, lay['oproj']['sk'])
+            else:
+                ext.dense_multi3(lay['q_proj']['packed'], lay['q_proj']['su'], self.xrot_mixed, lay['q_proj']['sv'], sg[8192],
+                                 self.q_proj, self.part_views['q_proj'], 8192,
+                                 lay['k_proj']['packed'], lay['k_proj']['su'], lay['k_proj']['sv'], sg[512],
+                                 self.k_proj, self.part_views['k_proj'], 512,
+                                 lay['v_proj']['packed'], lay['v_proj']['su'], lay['v_proj']['sv'], sg[512],
+                                 self.v_proj, self.part_views['v_proj'], 512, 2048, 16, self.lut10)
+                ext.dense_epi3(self.part_views['q_proj'], lay['q_proj']['su'], sg[8192], self.q_proj, 8192, lay['q_proj']['sk'],
+                               self.part_views['k_proj'], lay['k_proj']['su'], sg[512], self.k_proj, 512, lay['k_proj']['sk'],
+                               self.part_views['v_proj'], lay['v_proj']['su'], sg[512], self.v_proj, 512, lay['v_proj']['sk'])
+                ext.qsa_q_norm_rope(self.q_proj, lay['q_norm_w'], self.cos_tab, self.sin_tab, self.pos,
+                                    self.qbuf, self.gatebuf, eps)
+                ext.qsa_kv_norm_rope_cache(self.k_proj, self.v_proj, lay['k_norm_w'], self.cos_tab, self.sin_tab,
+                                           self.pos, lay['kcache'], lay['vcache'], self.max_ctx, eps)
+                ext.gemv_int8(self.mixed, lay['idx_q'], lay['idx_scale'], self.qk_out, 640, 2048)
+                ext.qsa_indexer_q(self.qk_out, lay['idx_qln'], self.cos_tab, self.sin_tab, self.pos, self.qidx, eps)
+                ext.qsa_indexer_k_update(self.qk_out, lay['idx_kln'], self.cos_tab, self.sin_tab, self.pos,
+                                         lay['tail'], lay['group_keys'], eps)
+                ext.qsa_select(self.qidx, lay['group_keys'], self.qsa_scores, self.pos, self.qsa_sel, self.max_groups)
+                ext.qsa_attn_pass1(self.qbuf, lay['kcache'], lay['vcache'], self.qsa_sel, self.pos,
+                                   self.qsa_pacc, self.qsa_pm, self.qsa_pl)
+                ext.qsa_attn_pass2(self.qsa_pacc, self.qsa_pm, self.qsa_pl, self.attn_raw)
+                ext.gate_prewht4096(self.attn_raw, self.gatebuf, sg[4096], self.xrot_out)
+                self._dense_kernel(lay['o_proj'], self.xrot_out, self.sub, self.part_views['sub'])
+                ext.dense_epi_addinj(self.part_views['sub'], lay['o_proj']['su'], sg[2048], self.h, self.inj, 2048, lay['o_proj']['sk'])
+            # MLP HC
+            self._hc_prep(lay['mlp_hc'], self.mixed, self.inj)
+            ex = lay['experts']
+            ext.dense_multi2(lay['shared_gate']['packed'], lay['shared_gate']['su'], self.xrot_mixed, lay['shared_gate']['sv'], sg[512],
+                             self.shared_gate, self.part_views['shared_gate'], 512,
+                             lay['shared_up']['packed'], lay['shared_up']['su'], lay['shared_up']['sv'], sg[512],
+                             self.shared_up, self.part_views['shared_up'], 512, 2048, 16, self.lut10)
+            ext.dense_epi2(self.part_views['shared_gate'], lay['shared_gate']['su'], sg[512], self.shared_gate, 512, lay['shared_gate']['sk'],
+                           self.part_views['shared_up'], lay['shared_up']['su'], sg[512], self.shared_up, 512, lay['shared_up']['sk'])
+            ext.act_prewht512(self.shared_gate, self.shared_up, sg[512], self.xrot_act)
+            self._dense_kernel(lay['shared_down'], self.xrot_act, self.shared_down, self.part_views['shared_down'])
+            ext.gemv_bf16(self.mixed, lay['router_gate_w'], self.router_gate_out, 257, 2048, 1, 0)
+            ext.router_topk(self.router_logits, self.top8_ids, self.top8_w)
+            ext.moe_gateup_mixed(ex['gu_packed'], ex['gu_off'], ex['gu_su'], ex['gu_sv'], sg[1024],
+                                 self.xrot_mixed, self.top8_ids, ex['rate_of'], self.y_gu, self.lut7, self.lut10)
+            ext.moe_down_mixed(ex['dn_packed'], ex['dn_off'], ex['dn_su'], ex['dn_sv'], sg[2048],
+                               self.y_gu, sg[512], self.top8_ids, self.top8_w, ex['rate_of'], self.y_part,
+                               self.lut7, self.lut10)
+            ext.moe_shared_epi_combine(self.part_views['shared_down'], lay['shared_down']['su'], sg[2048],
+                                       self.y_part, self.shared_gate_logit, self.h, self.inj, 2048, lay['shared_down']['sk'])
+        # final mixer (no combine) + fused lm_head pre-rotation
+        ext.hc_norm_inj(self.h, self.fixed['norm'], self.empty_f32, self.hc_normed, self.empty_f32, eps, self.empty_f32)
+        ext.gemv_bf16(self.hc_normed, self.fixed['down'], self.hc_w, 256, 8192, 3, 1)
+        ext.gemv_bf16(self.hc_w, self.fixed['up'], self.hc_up, 8192, 256, 0, 0)
+        ext.hc_mix_prewht(self.hc_normed, self.hc_up, self.empty_f32, self.final_mixed, self.lm_xrot)
+        # INT6 lm_head + argmax + position increment
+        ext.lmhead_int6_fast(self.lm_payload, self.lm_scales, self.lm_xrot, self.logits, self.V, 1024)
+        ext.argmax(self.logits, self.V, self.argmax_out, self.argmax_pv, self.argmax_pi)
+        ext.step_end(self.pos, self.kv_len)
+
+    def capture_graph(self):
+        assert self.graph is None
+        # warmup on side stream
+        self.reset_state()
+        s = torch.cuda.Stream()
+        s.wait_stream(torch.cuda.current_stream())
+        with torch.cuda.stream(s):
+            self._forward_ops()
+        torch.cuda.current_stream().wait_stream(s)
+        self.reset_state()
+        g = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(g):
+            self._forward_ops()
+        self.graph = g
+        self.reset_state()
+        return g
+
+    def run_token(self, token_id, use_graph=True, sync=True):
+        self.pre_step(token_id)
+        if use_graph:
+            if self.graph is None:
+                self.capture_graph()
+            self.graph.replay()
+        else:
+            self._forward_ops()
+        if sync:
+            torch.cuda.synchronize()
+        return self
+
+    def get_argmax(self):
+        return int(self.argmax_out.item())
+
+    def get_logits_cpu(self):
+        return self.logits.detach().float().cpu()
+
+    def get_h_cpu(self):
+        return self.h.detach().float().cpu()

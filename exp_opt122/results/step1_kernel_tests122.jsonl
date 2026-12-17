@@ -1,0 +1,86 @@
+{"cos": 0.9999999403953552, "kind": "kernel_unit_test122", "max_abs": 9.5367431640625e-07, "name": "rmsnorm", "passed": true, "rel": 3.771254242224131e-08}
+{"cos": 1.0, "kind": "kernel_unit_test122", "max_abs": 5.0067901611328125e-06, "name": "prewht", "passed": true, "rel": 8.179951009879005e-07}
+{"cos": 1.0, "kind": "kernel_unit_test122", "max_abs": 6.103515625e-05, "name": "gemv 4x8192 b1 e0", "passed": true, "rel": 2.9447238603097503e-07}
+{"cos": 1.0, "kind": "kernel_unit_test122", "max_abs": 7.62939453125e-05, "name": "gemv 4x8192 b0 e0", "passed": true, "rel": 3.7025759525022295e-07}
+{"cos": 1.0, "kind": "kernel_unit_test122", "max_abs": 1.52587890625e-05, "name": "gemv 4x8192 b1 e1", "passed": true, "rel": 2.7940387781200116e-07}
+{"cos": 1.0000001192092896, "kind": "kernel_unit_test122", "max_abs": 1.734723475976807e-16, "name": "gemv 4x8192 b1 e2", "passed": true, "rel": 6.179020646925396e-17}
+{"cos": 1.0000001192092896, "kind": "kernel_unit_test122", "max_abs": 5.340576171875e-05, "name": "gemv 256x2048 b1 e0", "passed": true, "rel": 3.180053340656741e-07}
+{"cos": 1.0000001192092896, "kind": "kernel_unit_test122", "max_abs": 5.340576171875e-05, "name": "gemv 256x2048 b0 e0", "passed": true, "rel": 3.0903277092875214e-07}
+{"cos": 1.0000001192092896, "kind": "kernel_unit_test122", "max_abs": 1.1444091796875e-05, "name": "gemv 256x2048 b1 e1", "passed": true, "rel": 3.201480751613417e-07}
+{"cos": 1.0, "kind": "kernel_unit_test122", "max_abs": 4.172325134277344e-06, "name": "gemv 256x2048 b1 e2", "passed": true, "rel": 3.918709126082831e-07}
+{"cos": 0.9999999403953552, "kind": "kernel_unit_test122", "max_abs": 3.4332275390625e-05, "name": "gemv 8192x256 b1 e0", "passed": true, "rel": 3.027284378731565e-07}
+{"cos": 0.9999999403953552, "kind": "kernel_unit_test122", "max_abs": 3.4332275390625e-05, "name": "gemv 8192x256 b0 e0", "passed": true, "rel": 3.027284378731565e-07}
+{"cos": 0.9999999403953552, "kind": "kernel_unit_test122", "max_abs": 8.58306884765625e-06, "name": "gemv 8192x256 b1 e1", "passed": true, "rel": 3.170057425450068e-07}
+{"cos": 1.0, "kind": "kernel_unit_test122", "max_abs": 1.9073486328125e-06, "name": "gemv 8192x256 b1 e2", "passed": true, "rel": 1.5586854829052754e-07}
+{"cos": 1.0, "kind": "kernel_unit_test122", "max_abs": 3.0517578125e-05, "name": "gemv 32x2048 b1 e0", "passed": true, "rel": 2.433219776776241e-07}
+{"cos": 1.0, "kind": "kernel_unit_test122", "max_abs": 4.1961669921875e-05, "name": "gemv 32x2048 b0 e0", "passed": true, "rel": 2.9919351618445944e-07}
+{"cos": 1.0000001192092896, "kind": "kernel_unit_test122", "max_abs": 3.814697265625e-06, "name": "gemv 32x2048 b1 e1", "passed": true, "rel": 2.438799810988712e-07}
+{"cos": 1.0, "kind": "kernel_unit_test122", "max_abs": 2.0265579223632812e-06, "name": "gemv 32x2048 b1 e2", "passed": true, "rel": 2.962754876989493e-07}
+{"cos": 1.0000001192092896, "kind": "kernel_unit_test122", "max_abs": 7.62939453125e-05, "name": "gemv 512x2048 b1 e0", "passed": true, "rel": 4.2419739543220203e-07}
+{"cos": 1.0000001192092896, "kind": "kernel_unit_test122", "max_abs": 7.62939453125e-05, "name": "gemv 512x2048 b0 e0", "passed": true, "rel": 4.206319488275767e-07}
+{"cos": 1.0000001192092896, "kind": "kernel_unit_test122", "max_abs": 1.52587890625e-05, "name": "gemv 512x2048 b1 e1", "passed": true, "rel": 4.2178822923233383e-07}
+{"cos": 0.9999999403953552, "kind": "kernel_unit_test122", "max_abs": 5.364418029785156e-06, "name": "gemv 512x2048 b1 e2", "passed": true, "rel": 5.067336132924538e-07}
+{"cos": 0.9999998807907104, "kind": "kernel_unit_test122", "max_abs": 1.9073486328125e-06, "name": "dense 4096x2048 sk1", "passed": true, "rel": 3.59005639438692e-07}
+{"cos": 0.9999998807907104, "kind": "kernel_unit_test122", "max_abs": 1.6689300537109375e-06, "name": "dense 4096x2048 sk4", "passed": true, "rel": 2.6338565817241033e-07}
+{"cos": 0.9999998807907104, "kind": "kernel_unit_test122", "max_abs": 1.1920928955078125e-06, "name": "dense 4096x2048 sk8", "passed": true, "rel": 2.432944086194766e-07}
+{"cos": 0.9999998807907104, "kind": "kernel_unit_test122", "max_abs": 1.9073486328125e-06, "name": "dense 4096x2048 sk16", "passed": true, "rel": 2.4073645477074024e-07}
+{"cos": 0.9999998807907104, "kind": "kernel_unit_test122", "max_abs": 2.3245811462402344e-06, "name": "gdn_recurrent", "passed": true, "rel": 2.8912188554386375e-07}
+{"cos": 1.0, "kind": "kernel_unit_test122", "max_abs": 5.960464477539063e-08, "name": "gdn_state", "passed": true, "rel": 4.327803893033888e-08}
+{"cos": 0.9999998807907104, "kind": "kernel_unit_test122", "max_abs": 1.1920928955078125e-07, "name": "hc_mix", "passed": true, "rel": 5.692180593541707e-08}
+{"cos": 0.9999999403953552, "kind": "kernel_unit_test122", "max_abs": 4.76837158203125e-07, "name": "hc_add_inj", "passed": true, "rel": 3.770455592189137e-08}
+{"cos": 1.0, "detail": "ids exact", "kind": "kernel_unit_test122", "max_abs": 0.0, "name": "router_topk_ids", "passed": true, "rel": 0.0}
+{"cos": 1.0, "kind": "kernel_unit_test122", "max_abs": 0.0, "name": "router_wts", "passed": true, "rel": 0.0}
+{"cos": 1.0000001192092896, "kind": "kernel_unit_test122", "max_abs": 2.384185791015625e-07, "name": "ple_short_conv accum", "passed": true, "rel": 7.929642009685267e-08}
+{"cos": 0.9999998807907104, "kind": "kernel_unit_test122", "max_abs": 0.0, "name": "ple_short_conv state", "passed": true, "rel": 0.0}
+{"cos": 0.9999998807907104, "kind": "kernel_unit_test122", "max_abs": 3.5762786865234375e-07, "name": "engram_decode", "passed": true, "rel": 1.8094111453592632e-07}
+{"cos": 1.0000001192092896, "kind": "kernel_unit_test122", "max_abs": 7.152557373046875e-07, "name": "lmhead_int6_fast", "passed": true, "rel": 1.8252654854222783e-07}
+{"cos": 1.0000001192092896, "kind": "kernel_unit_test122", "max_abs": 4.190951585769653e-09, "name": "moe mixed", "passed": true, "rel": 3.71816355482224e-07}
+{"cos": 1.0000001192092896, "kind": "kernel_unit_test122", "max_abs": 9.5367431640625e-07, "name": "qsa q_norm_rope", "passed": true, "rel": 5.859221019477445e-08}
+{"cos": 0.9999998807907104, "kind": "kernel_unit_test122", "max_abs": 0.0, "name": "qsa gate", "passed": true, "rel": 0.0}
+{"cos": 1.0000001192092896, "kind": "kernel_unit_test122", "max_abs": 1.9073486328125e-06, "name": "qsa kv k", "passed": true, "rel": 1.0852302523289836e-07}
+{"cos": 1.0000001192092896, "kind": "kernel_unit_test122", "max_abs": 0.0, "name": "qsa kv v", "passed": true, "rel": 0.0}
+{"cos": 0.9999998807907104, "kind": "kernel_unit_test122", "max_abs": 9.5367431640625e-07, "name": "qsa indexer q", "passed": true, "rel": 6.503089622356129e-08}
+{"cos": 1.0000001192092896, "kind": "kernel_unit_test122", "max_abs": 4.76837158203125e-07, "name": "qsa group key g0", "passed": true, "rel": 2.3766457246665595e-08}
+{"cos": 1.0, "kind": "kernel_unit_test122", "max_abs": 4.76837158203125e-07, "name": "qsa group key g1", "passed": true, "rel": 7.440168303674e-08}
+{"cos": 1.0000001192092896, "kind": "kernel_unit_test122", "max_abs": 2.86102294921875e-06, "name": "scores", "passed": true, "rel": 1.4664836101019318e-07}
+{"cos": 1.0, "detail": "G=515 tail=0 exact selected set", "kind": "kernel_unit_test122", "max_abs": 0.0, "name": "qsa_select_set_pos2059", "passed": true, "rel": 0.0}
+{"cos": 1.0000001192092896, "kind": "kernel_unit_test122", "max_abs": 3.259629011154175e-09, "name": "qsa attn pos 2059", "passed": true, "rel": 3.4354192735008837e-07}
+{"cos": 1.0000001192092896, "kind": "kernel_unit_test122", "max_abs": 2.86102294921875e-06, "name": "scores", "passed": true, "rel": 1.4664836101019318e-07}
+{"cos": 1.0, "detail": "G=515 tail=1 exact selected set", "kind": "kernel_unit_test122", "max_abs": 0.0, "name": "qsa_select_set_pos2060", "passed": true, "rel": 0.0}
+{"cos": 1.0, "kind": "kernel_unit_test122", "max_abs": 3.259629011154175e-09, "name": "qsa attn pos 2060", "passed": true, "rel": 3.572069715573889e-07}
+{"cos": 1.0, "kind": "kernel_unit_test122", "max_abs": 3.026798367500305e-09, "name": "qsa attn pos 2047", "passed": true, "rel": 3.554866623289854e-07}
+{"cos": 0.9999998807907104, "kind": "kernel_unit_test122", "max_abs": 1.1175870895385742e-08, "name": "qsa attn pos 128", "passed": true, "rel": 2.457150856116641e-07}
+{"cos": 0.9999999403953552, "kind": "kernel_unit_test122", "max_abs": 0.0, "name": "embed_repeat", "passed": true, "rel": 0.0}
+{"cos": 1.0, "kind": "kernel_unit_test122", "max_abs": 4.76837158203125e-06, "name": "prewht_random_din", "passed": true, "rel": 7.753347404104716e-07}
+{"cos": 0.9999999403953552, "kind": "kernel_unit_test122", "max_abs": 1.6689300537109375e-06, "name": "act_prewht512", "passed": true, "rel": 4.630302328223479e-07}
+{"cos": 1.0000001192092896, "kind": "kernel_unit_test122", "max_abs": 1.1324882507324219e-06, "name": "gate_prewht4096", "passed": true, "rel": 4.153461077294196e-07}
+{"cos": 0.9999998807907104, "kind": "kernel_unit_test122", "max_abs": 1.9073486328125e-06, "name": "hc_norm_inj_norm", "passed": true, "rel": 6.609474922925074e-08}
+{"cos": 1.0, "kind": "kernel_unit_test122", "max_abs": 1.4889251025954498e-23, "name": "hc_norm_inj_inject", "passed": true, "rel": 0.0}
+{"cos": 1.0, "detail": "zero_buf exact", "kind": "kernel_unit_test122", "max_abs": 0.0, "name": "hc_norm_inj_zerobuf", "passed": true, "rel": 0.0}
+{"cos": 0.9999998807907104, "kind": "kernel_unit_test122", "max_abs": 9.918212890625e-05, "name": "hc_down_split_down", "passed": true, "rel": 8.645420166430995e-07}
+{"cos": 1.0000001192092896, "kind": "kernel_unit_test122", "max_abs": 1.55717134475708e-06, "name": "hc_down_split_inject", "passed": true, "rel": 4.49634455890191e-07}
+{"cos": 1.0000001192092896, "kind": "kernel_unit_test122", "max_abs": 1.7881393432617188e-07, "name": "hc_mix_prewht_mix", "passed": true, "rel": 5.0061817802316e-08}
+{"cos": 1.0, "kind": "kernel_unit_test122", "max_abs": 2.0265579223632812e-06, "name": "hc_mix_prewht_xrot", "passed": true, "rel": 7.94266725279158e-07}
+{"cos": 1.0, "kind": "kernel_unit_test122", "max_abs": 0.001739501953125, "name": "gemv_int8", "passed": true, "rel": 2.1846264530722692e-07}
+{"cos": 0.9999998807907104, "kind": "kernel_unit_test122", "max_abs": 4.57763671875e-05, "name": "gemv_bf16_m128n2048_b4_e0", "passed": true, "rel": 3.220463611341984e-07}
+{"cos": 1.0, "kind": "kernel_unit_test122", "max_abs": 1.1444091796875e-05, "name": "gemv_bf16_m128n2048_b4_e1", "passed": true, "rel": 2.76751308092571e-07}
+{"cos": 0.9999999403953552, "kind": "kernel_unit_test122", "max_abs": 2.6226043701171875e-06, "name": "gemv_bf16_m128n2048_b4_e2", "passed": true, "rel": 4.0865577943804965e-07}
+{"cos": 1.0, "kind": "kernel_unit_test122", "max_abs": 3.814697265625e-05, "name": "gemv_bf16_m128n2048_b2_e0", "passed": true, "rel": 3.0796203986938053e-07}
+{"cos": 1.0000001192092896, "kind": "kernel_unit_test122", "max_abs": 1.049041748046875e-05, "name": "gemv_bf16_m128n2048_b2_e1", "passed": true, "rel": 3.8595476326008793e-07}
+{"cos": 0.9999998807907104, "kind": "kernel_unit_test122", "max_abs": 3.0994415283203125e-06, "name": "gemv_bf16_m128n2048_b2_e2", "passed": true, "rel": 3.678755717828608e-07}
+{"cos": 0.9999998807907104, "kind": "kernel_unit_test122", "max_abs": 4.57763671875e-05, "name": "gemv_bf16_m128n2048_b3_e0", "passed": true, "rel": 3.104977395196329e-07}
+{"cos": 1.0, "kind": "kernel_unit_test122", "max_abs": 9.5367431640625e-06, "name": "gemv_bf16_m128n2048_b3_e1", "passed": true, "rel": 3.3509820696053794e-07}
+{"cos": 1.0000001192092896, "kind": "kernel_unit_test122", "max_abs": 3.4570693969726562e-06, "name": "gemv_bf16_m128n2048_b3_e2", "passed": true, "rel": 3.886883632731042e-07}
+{"cos": 1.0, "kind": "kernel_unit_test122", "max_abs": 4.76837158203125e-07, "name": "gdn_conv_out", "passed": true, "rel": 5.3161887336727887e-08}
+{"cos": 1.0, "kind": "kernel_unit_test122", "max_abs": 0.0, "name": "gdn_conv_state", "passed": true, "rel": 0.0}
+{"cos": 1.0000001192092896, "kind": "kernel_unit_test122", "max_abs": 0.0, "name": "ple_gate", "passed": true, "rel": 0.0}
+{"cos": 1.0, "detail": "argmax=96270 ref=96270", "kind": "kernel_unit_test122", "max_abs": 0.0, "name": "argmax_fused", "passed": true, "rel": 0.0}
+{"cos": 1.0, "detail": "pos=6 kv_len=6", "kind": "kernel_unit_test122", "max_abs": 0.0, "name": "step_end_dynamic_pos", "passed": true, "rel": 0.0}
+{"cos": 1.0, "kind": "kernel_unit_test122", "max_abs": 1.430511474609375e-06, "name": "dense_multi2_epi2_qkv", "passed": true, "rel": 2.441205708691996e-07}
+{"cos": 0.9999998807907104, "kind": "kernel_unit_test122", "max_abs": 1.1920928955078125e-06, "name": "dense_multi2_epi2_z", "passed": true, "rel": 2.384608421834855e-07}
+{"cos": 1.0000001192092896, "kind": "kernel_unit_test122", "max_abs": 1.430511474609375e-06, "name": "dense_multi3_epi3_q", "passed": true, "rel": 2.4059784209384816e-07}
+{"cos": 0.9999999403953552, "kind": "kernel_unit_test122", "max_abs": 8.195638656616211e-07, "name": "dense_multi3_epi3_k", "passed": true, "rel": 2.3985577968232974e-07}
+{"cos": 1.0000001192092896, "kind": "kernel_unit_test122", "max_abs": 9.5367431640625e-07, "name": "dense_multi3_epi3_v", "passed": true, "rel": 2.422952718461602e-07}
+{"cos": 0.9999999403953552, "kind": "kernel_unit_test122", "max_abs": 3.337860107421875e-06, "name": "dense_epi_addinj", "passed": true, "rel": 2.197061945707901e-07}
+{"cos": 0.9999999403953552, "kind": "kernel_unit_test122", "max_abs": 1.9073486328125e-06, "name": "moe_shared_epi_combine", "passed": true, "rel": 8.410894025701054e-08}
+{"all_pass": true, "kind": "kernel_tests_summary122", "max_rel": 8.645420166430995e-07, "min_cos": 0.9999998807907104, "n_tests": 85, "wall_s": 1.24}

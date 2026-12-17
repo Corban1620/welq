@@ -2,7 +2,7 @@
 
 Research code for **strictly-packed ~2.006 bpw weight quantization**, prototyped on
 Qwen3-8B and extended to **Qwen4-35B-A3B (MoE + Engram)** on a single AMD RX 9070 XT
-(gfx1201, 16 GB VRAM). Across 121 experiments:
+(gfx1201, 16 GB VRAM). Across 122 experiments:
 **Phase 1 (exp1–96)** built the pure-PyTorch quantization harness and Sphere8/Col256
 checkpoints (`v88`, `v89`, `v92`, locked `v95`); **Phase 2 (exp94–110)** moved to
 native gfx1201 HIP kernels, codebook bake-offs, and the `Par-v5` warp-coalesced decode
@@ -38,8 +38,22 @@ with zero sidecars and all byte ceilings <= Mia 12GB, and scored the full 116,00
 Mia-11 head-to-head: v121 Overall KL **0.084708** (4.03% lower than Mia, 1.84% lower than
 v118) with 10/11 domain KL wins and Agentic KL 0.218399 (-0.010181 vs v118), but Top-1
 93.119%, PPL 2.1541, the <=0.0847 KL target (missed by 0.000008) and >=93.2% Top-1 target
-(missed by 0.081pp) are honest quality-gate misses (exp115–121; honest misses below).
-Beating stock EXL3/QTIP at 2.0 bpw on paired WikiText-2 PPL/KLD was the first
+(missed by 0.081pp) are honest quality-gate misses (exp115–121; honest misses below);
+**Phase 4I (exp122)** replaced the Qwen4 engine with a pure native `gfx1201` HIP decode
+engine (42 bound launchers / 67 compiled device functions, **67/67 zero priv and zero
+VGPR/SGPR spills**; 85/85 kernel unit tests `cos >= 0.99999988`) capturing embed, Engram
+decode, all 40 layers and INT6 lm_head + argmax into one `hipGraphExec_t`, reaching
+**102.73 tok/s wall @ctx128, 99.06 @ctx2048, 98.69 @ctx8192** (GPU event 103.33 / 99.65 /
+99.25; Eager 98.15 / 94.31 / 93.93) vs Mia live 91.56 / 88.87 tok/s, peak **11.024 GiB
+allocated / 11.051 GiB reserved**, 8.62 s load, graph-vs-eager logit `max|diff| = 0.0`
+and dynamic `pos`/`kv_len` with zero re-capture. Exact-FP32-decoded v121 parity passes
+(`cos 1.0000006/1.0000054`, `rel 2.0e-6/1.5e-6`, 64/64 + 64/64 greedy matches on both
+real prompts; 192/192 incl. ID prompts), all kernel targets pass (MoE 51.87 us/layer, GDN
+18.91 us/layer, QSA 0.298 ms@128 / 0.746 ms@2048, INT6 lm_head 0.638 ms / 598.5 GB/s,
+Engram pre-step 17.27 us), but the literal BF16-decoded `qwen4_stream` reference is an
+**honest parity miss** (`cos 0.9685/0.9762`, `rel 0.2547/0.2282`) because BF16 weight
+rounding flips discrete top-8 router selections; protected v121/v118/v113/v95 assets are
+unchanged. Beating stock EXL3/QTIP at 2.0 bpw on paired WikiText-2 PPL/KLD was the first
 milestone, not the final objective: later experiments explicitly test C4 and LAMBADA
 generalization, downstream zero-shot accuracy, and wall-clock throughput rather than
 overfitting to one benchmark or one model.
@@ -81,6 +95,14 @@ Qwen4-35B-A3B Phase 4E/4H full Mia-11 head-to-head (160 conversations, 116,007 Q
 | Mia EXL3-v2-12GB (`q4_35b` ExLlamaV3, chunked target-row lm_head) | 0.088267 | 93.016 | -1.058 | 2.1266; 10.640 GiB peak |
 | **WELQ-Qwen4-35B-A3B-12GB v118 (full 40 layers)** | **0.086271** | **93.180** | -0.424 | 2.1402; GPU text excl./incl. lm_head 10,894,110,720 / 11,276,026,880 B; Engram 10,560,236,544 B |
 | **WELQ-Qwen4-35B-A3B-12GB v121 (exp121, cal_long L20–L29 requant)** | **0.084708** | 93.119 | +0.221 | 2.1541; GPU text excl./incl. lm_head 10,896,076,800 / 11,277,992,960 B; Engram 10,560,236,576 B; 10/11 domain KL wins vs Mia, Agentic KL 0.218399 (vs v118 0.228580); honest misses: KL >0.0847 by 0.000008, Top-1 <93.2% by 0.081pp, PPL worse |
+
+Qwen4-35B-A3B Phase 4I native engine (exp122, packed v121, RX 9070 XT; 128 generated tokens after warmup, zero graph re-capture):
+
+| ctx | Eager wall tok/s | Graph wall tok/s | Graph GPU tok/s | Mia live tok/s | Graph peak VRAM GiB |
+|---:|---:|---:|---:|---:|---:|
+| 128 | 98.15 | **102.73** | 103.33 | 91.56 | 11.024 |
+| 2048 | 94.31 | **99.06** | 99.65 | 88.87 | 11.024 |
+| 8192 | 93.93 | **98.69** | 99.25 | — | 11.024 |
 
 - `welq_col256_v111.pt` (V2-L14-ICDF Col256, 252/252 matrices): payload exact
   **2.000000 bpw** (1,736,441,856 B); linear payload + fp16 `(su_eff, sv)` + 256 B shared
@@ -556,6 +578,37 @@ Top-1 target >=93.2% missed by 0.081 pp, and PPL regresses vs v118/Mia despite K
 All generated tables/verdict are in `exp_opt121/README.md` via
 `exp_opt121/scripts/make_tables121.py` from `exp_opt121/results/*.jsonl`; `qwen4_engine.py`
 was not modified (dedicated exp122 engine follows).
+
+**exp122 Phase 4I** (native engine only; no quantization, protected v121/v118/v113/v95
+unchanged) replaced `welq/engine/qwen4_engine.py` with a pure native `gfx1201` HIP decode
+engine (`welq/kernels/qwen4_decode.hip`): ZERO eager HF fallback in the B=1 loop (no
+`Qwen4MoeDecoderLayer.forward`, no `StaticCache`, no Python per-expert loop), 42 bound
+launchers / 67 compiled device functions with **0 priv / 0 VGPR spills / 0 SGPR spills**
+across every compiled function (`-Rpass-analysis=kernel-resource-usage`), and 85/85
+independent kernel unit tests (`min cos 0.999999881`, `max rel 8.645e-7`). One
+`torch.cuda.CUDAGraph` (`hipGraphExec_t`) captures embed, Engram NF4 decode, all 40 layers,
+INT6 lm_head + argmax; host pre-step computes 16 n-grams, `os.preadv`s 16×66 B rows into
+pinned staging and enqueues H2D before ONE graph replay with device-side dynamic
+`pos`/`kv_len` and zero re-capture (pre-step mean 17.27 us <=40 us). Kernel targets pass:
+L25 mixed MoE 51.87 us/layer (<=65; 6×2.0/1×2.5/1×3.0), GDN L0 18.91 us/layer (<=35),
+QSA 10-layer 0.298 ms@ctx128 (<=0.35) / 0.746 ms@ctx2048 (<=0.95) / 0.781@ctx8192, INT6
+lm_head 0.638 ms / 598.5 GB/s (+argmax 0.648 ms <=0.75; >=520 GB/s). Live heated decode
+(128 tokens after warmup): Graph wall **102.73 tok/s @ctx128** (GPU 103.33), **99.06
+@ctx2048** (99.65), **98.69 @ctx8192** (99.25) vs Eager 98.15 / 94.31 / 93.93 and Mia
+EXL3-v2-12GB live 91.56 / 88.87; peak GPU memory **11.024 GiB allocated / 11.051 GiB
+reserved** (<=12.0 @ctx2048), load 8.62 s, graph-vs-eager logit `max|diff| = 0.0`.
+Step 0 root cause of exp119 `cos=0.9879`: BF16 rounding of decoded WELQ weights in the
+standard `qwen4_stream.py` BF16 reference flips discrete top-8 router selections (a hybrid
+BF16-dense/float-expert test already flips L3 router p1 and yields ~0.043 rel-L2),
+whereas the engine evaluates exact packed WELQ/INT8/INT6/NF4 values in float math. Against
+the exact-FP32-decoded v121 reference parity passes (`cos 1.0000006 / 1.0000054`,
+`rel_L2 2.0e-6 / 1.5e-6`, worst-pos cos >=0.9999988, 64/64 greedy on both real Qwen4Tokenizer
+prompts, 32/32+32/32 on ID prompts, 192/192 total); against the literal BF16-decoded
+`qwen4_stream` reference it is an **honest parity miss** (`cos 0.9685 / 0.9762`, `rel
+0.2547 / 0.2282`, argmax 1/2) because BF16-decoded MoE weights (64 GB) cannot fit or be
+used within 12 GiB. All generated tables/verdict are in `exp_opt122/README.md` via
+`exp_opt122/scripts/make_tables122.py` from `exp_opt122/results/*.jsonl` (hard assertions
+on cell parity, logit/greedy parity, zero spills/priv, speed/VRAM gates and protected MD5s).
 
 ## License
 

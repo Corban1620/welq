@@ -1,0 +1,4 @@
+{"combine_us": 3.81, "down_us": 16.32, "gateup_us": 44.13, "kind": "step1_kernel_bench122", "layer": 25, "name": "moe_l25_mixed", "passed": true, "selected_ids": [0, 1, 2, 3, 4, 5, 6, 51], "selected_rates": [0, 0, 0, 0, 0, 0, 1, 2], "target_us": 65.0, "us_per_layer": 51.87}
+{"conv_us": 3.14, "kind": "step1_kernel_bench122", "layer": 0, "name": "gdn_layer0", "passed": true, "prewht_us": 7.21, "recurrent_us": 8.61, "target_us": 35.0, "us_per_layer": 18.91}
+{"argmax_ms": 0.0095, "bytes": 381916160, "gbps": 598.55, "kind": "step1_kernel_bench122", "lmhead_ms": 0.6381, "name": "int6_lmhead_argmax", "passed": true, "target_gbps": 520.0, "target_ms": 0.74, "total_ms": 0.6484}
+{"kind": "step1_kernel_bench122", "max_us": 23.63, "mean_us": 17.27, "median_us": 16.99, "n": 512, "name": "engram_prestep", "p90_us": 18.27, "passed": true, "target_us": 40.0}
