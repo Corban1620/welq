@@ -73,6 +73,13 @@ def main():
     ev128rows = load('step2_eval128.jsonl')
     refs = load('refs128.jsonl')
     prot = load('protected_md5_128.jsonl')
+    pmd5 = {r['tag']: r for r in prot if r.get('kind') == 'protected_md5_128'}
+    assert pmd5['v113']['unchanged'] is True and pmd5['v113']['md5'] == V113_MD5
+    assert pmd5['v95']['unchanged'] is True and pmd5['v95']['md5'] == V95_MD5
+    psnap_chk = {r['tag']: r for r in prot if r.get('kind') == 'protected_snapshot_128'}
+    assert set(psnap_chk) == {'v127', 'v125', 'v121', 'v118', 'v123'}
+    for tag, r in psnap_chk.items():
+        assert r['unchanged'] is True and int(r['n_files']) > 0, tag
     epar = load('step2_engine_parity128.jsonl')
     ebench = load('step2_engine_bench128.jsonl')
     epref = load('step2_prefill128.jsonl')
@@ -623,6 +630,9 @@ def main():
     A(f"- Step 0.1 disk free at check: {comma(m3chk['disk_free_bytes'])} B; threshold {comma(m3chk['threshold_bytes'])} B.")
     A(f"- `cal_bal_qwen4` was reused from exp127 with SHA256 re-assertion against `MANIFEST.json`; model weights were quantized "
       f"on the 800,000-token equal 4-bucket calibration set with min-max fairness and `H_seq = 0.80 H_q + 0.20 H_t`.")
+    A(f"- Repack count is structural: 410 packed-group checks = 250 spine WELQ tensors + 160 expert groups "
+      f"(40 layers x 2 directions x 2 rate classes: 2.0 and 2.5 bpw; no 3.0-bpw group exists in C3). "
+      f"exp127's 490 included 80 extra 3.0-bpw group checks; every packed tensor in v128 is repacked and equal.")
     A(f"- Honest gate outcome: quality release gate **{'PASS' if quality_pass else 'FAIL'}**; engine/structural gates "
       f"**{'PASS' if (struct_prot_ok and eng_parity_ok and gve_ok and eng_speed_ok and eng_pref_ok) else 'FAIL'}**; "
       f"Phase 6C overall release verdict **{verdict}**. See the release gate table for exact numeric margins.")
