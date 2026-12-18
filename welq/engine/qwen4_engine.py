@@ -315,8 +315,8 @@ class Qwen4Engine:
                     vcache=torch.zeros((self.max_ctx, 2, 256),
                                        dtype=torch.float32 if self.kv_mode == 0 else (torch.int16 if self.kv_mode == 1 else torch.uint8),
                                        device=dev),
-                    kscale=torch.zeros((self.max_ctx, 2), dtype=torch.float32, device=dev),
-                    vscale=torch.zeros((self.max_ctx, 2), dtype=torch.float32, device=dev),
+                    kscale=torch.zeros((self.max_ctx, 2), dtype=torch.float16, device=dev),
+                    vscale=torch.zeros((self.max_ctx, 2), dtype=torch.float16, device=dev),
                     group_keys=torch.zeros((self.max_groups, 128), dtype=torch.float32, device=dev),
                     tail=torch.zeros((4, 128), dtype=torch.float32, device=dev),
                 )
@@ -428,8 +428,9 @@ class Qwen4Engine:
         self.gdn_a_view = self.gdn_ba[32:]
         self.y_gu = f(8 * 1024); self.y_part = f(8 * 2048)
         self.y_gu_part = f(2 * 8 * 1024); self.xr_down = f(8 * 512)
-        self.routed = f(2048); self.shared_gate = f(512); self.shared_up = f(512)
-        self.shared_down = f(2048); self.xrot_act = f(512)
+        # exp129 Step0: shared_gate/up/down are views into dense_out (allocated above);
+        # do not shadow them with dead duplicate buffers. Only xrot_act is separate.
+        self.xrot_act = f(512)
         self.final_mixed = f(2048)
         # step scalar / token / ngram host staging
         self.pos = torch.zeros(1, dtype=torch.int32, device=dev)

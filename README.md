@@ -3,30 +3,43 @@
 Strictly-packed ~2.0 bpw weight quantization for LLMs on a single AMD RX 9070 XT
 (gfx1201, 16 GB VRAM): native gfx1201 HIP decode kernels, multi-BPW Col256 trellis
 codecs, and full Qwen3-8B (2.0 bpw) / Qwen4-35B-A3B (12GB and 16GB tiers) packed
-checkpoints with a live `B=1` decode engine. Across **128 experiments**, all under
-`exp_opt/` (`exp_opt/exp_opt1` … `exp_opt/exp_opt128`).
+checkpoints with a live `B=1` decode engine. Across **129 experiments**, all under
+`exp_opt/` (`exp_opt/exp_opt1` … `exp_opt/exp_opt129`).
 
-## Latest result — Phase 6C (exp128, 12GB tier)
+## Latest result — Phase 7A (exp129, engine & serving only)
 
-WELQ **v128** (40 layers, 32-step `TB_circ`, `cal_bal_qwen4` min-max fairness, locked
-L25 recipe `C3_25only_P4` `P4aB16`, exact BF16 HC/router/norms,
-hardlinked WELQ-Engram-v2 + INT6 lm_head): **10.148 GiB**
-GPU text excl. lm_head (10,896,076,800 B <= 10,896,089,104),
-Engram 10,560,236,544 B <= 10,560,240,920, 40/40 layers
-`bit_error == 0.0`, 410 repack checks, zero sidecars/zero leakage.
+No backbone re-quantisation; protected checkpoints `v113`/`v95` and snapshots
+`v127/v128/v125/v121/v118/v123` unchanged. All tables are generated from
+`exp_opt/exp_opt129/results/*.jsonl` with exact cell-parity assertions.
 
-- **Mia-11 full (116,007 tokens):** KL **0.072341** / Top-1 **93.612%** / PPL **2.1404**
-  — KL **18.04%** lower than Mia v2-12GB (0.088267) and **14.60%** lower
-  than v121 (0.084708); domain KL wins **11/11** vs Mia v2-12GB, **8/11** vs v121.
-  Mia v3-12GB was not evaluated: free disk 14.86 GiB < 40 GiB Step 0.1
-  threshold (metadata ceilings verified identical to v2-12GB).
-- **Unchanged exp126 engine:** exact-FP32 parity **128/128**, graph-vs-eager
-  max|diff| **0.0**, heated single-graph **123.32 / 118.45 / 117.45 tok/s**
-  @ctx128/2048/8192 bf16 and **115.99 tok/s** @ctx32768 fp8 (peak 12.168 GiB),
-  chunk=256 prefill ≥ **1589.8 tok/s** at 2K/8K, 431 HIP functions
-  0 private/spills.
-- **Gate verdict:** ALL-GREEN PASS (quality PASS, engine/structural PASS;
-  full tables/assertions in `exp_opt/exp_opt128/README.md`).
+- **Step 0 fixes:** direct BF16/FP8 QSA KV writes (FP8 smoke |ΔKL| 0.000644 ≤0.001),
+  exact 2.75 bpw `ri==3` dequant parity (min cos 0.9999985), short-prompt (`T<=48`)
+  native-decode path: 22-token TTFT **183.0/178.7 ms** (v127/v128, ≤220; max|diff| 0.0);
+  K=0 ctx128 **121.11/123.97 tok/s**; chunk256 prefill **1572/1594 tok/s** (v127
+  2K/8K; v128 1588/1657); v127 32K fp8 peak **13.9834 GiB**.
+- **Step 1 shared MTP:** `work/mtp_welq.pt` **452,803,836 B** ≤455,178,792 B,
+  `bit_error==0.0`, repack/zero-leakage PASS; 4.0 bpw TB_circ experts+spine, exact
+  BF16 fc/router/norms, INT8 HC/indexer; 32-step parity logit cos **0.99866 mean /
+  0.99500 min**, top-1 **32/32**. **Honest miss:** full draft graph **0.8793 ms/draft**
+  vs ≤0.85 target (shared INT6 lm_head alone ~0.62 ms at ~617 GB/s; block ~0.25 ms).
+- **Step 2 verify + rollback:** fused M=2/3/4 path, on-GPU expert dedup, 1-slot backup
+  **66,179,080 B (63.11 MiB ≤65 MiB)** + fast exact state replay (rejection rollback
+  **1.02 ms** vs 16.57 ms old K=0 rerun; pre-step 12.4 µs). **Lossless 384/384 for
+  K=1/2/3 on BOTH v127 and v128 (6/6)**; v127+MTP 32K fp8 **14.748/14.807 GiB**;
+  535 HIP functions audited **0 private / 0 spills**.
+- **Release speed gate PASS:** best-K Coding/JSON ≥145 tok/s on every ckpt/ctx (up to
+  **224.85 tok/s**, ≥1.20× K=0, ≥1.75× Mia); best K=3 average beats K=0 on all 3 workloads.
+- **Step 3 server:** `welq/server.py` OpenAI `/v1/models` + streaming/non-stream
+  `/v1/chat/completions` PASS (tools/reasoning_effort/sampling), loopback TTFT 0.515 s,
+  decode 188.2 tok/s; full tables in `exp_opt/exp_opt129/README.md`.
+
+### Prior quality record — Phase 6C (exp128, 12GB tier)
+
+WELQ **v128** (40 layers, 32-step `TB_circ`, `cal_bal_qwen4` fairness, locked L25 recipe,
+exact BF16 HC/router/norms, WELQ-Engram-v2 + INT6 lm_head): **10.148 GiB**, 40/40
+`bit_error==0.0`, 410 repack checks, zero sidecars/leakage; Mia-11 full KL **0.072341** /
+Top-1 **93.612%** / PPL **2.1404** (18.04% lower KL than Mia v2-12GB, 11/11 domain wins);
+engine parity 128/128, graph max|diff| 0.0, **ALL-GREEN PASS** (`exp_opt/exp_opt128/README.md`).
 
 ### Qwen4-35B-A3B — full Mia-11 head-to-head (160 conversations, 116,007 official assistant tokens)
 
@@ -84,16 +97,17 @@ Engram 10,560,236,544 B <= 10,560,240,920, 40/40 layers
 
 ## Repository layout
 
-- `exp_opt/exp_opt1` … `exp_opt/exp_opt128/` — all experiments (`scripts/`, `results/`,
+- `exp_opt/exp_opt1` … `exp_opt/exp_opt129/` — all experiments (`scripts/`, `results/`,
   generated `README.md`); `exp_opt/exp_opt2/fastcore/` shared speed infrastructure.
 - `welq/` — production package (`quant/`, `codebooks/`, `kernels/`, `models/`, `eval/`,
-  `engine/`, `cli.py`).
-- `welq/engine/qwen4_engine.py` + `welq/kernels/qwen4_decode.hip` — unchanged native
-  Qwen4 decode engine (exp126), validated against exp128 without edits.
+  `engine/`, `cli.py`, `server.py`).
+- `welq/engine/qwen4_engine.py`, `qwen4_prefill.py`, `qwen4_mtp.py`, `qwen4_verify.py`,
+  `qwen4_spec.py`, `welq/server.py` + `welq/kernels/qwen4_decode.hip` — native decode /
+  chunked prefill, shared MTP drafter, fused small-M verify + exact rollback, OpenAI server.
 - Each experiment's `results/*.jsonl` is the durable record; README tables are generated
   programmatically from them. Checkpoints (`*.pt`), model weights and external work dirs
   are gitignored and rebuilt with per-experiment scripts.
-- Exp114–128 were moved from the repo root into `exp_opt/` with script path constants
+- Exp114–129 were moved from the repo root into `exp_opt/` with script path constants
   updated; a local gitignored `exp_opt118` symlink preserves the targets of unchanged
   protected v118/v121 checkpoint symlinks without editing those assets.
 
@@ -119,19 +133,22 @@ Engram 10,560,236,544 B <= 10,560,240,920, 40/40 layers
 | Phase 5 | exp122–125 | Native Qwen4 decode engine; 16GB v123; TB_circ multi-BPW codec + WELQ-Engram-v2; full 16GB v125. | `exp_opt/exp_opt125/README.md` |
 | Phase 6A–6B | exp126–127 | Engine fusion, chunked prefill, FP8 32K KV, CLI; zero-leakage 4-bucket cal_bal + fairness L25; 16GB v127 ALL-GREEN. | `exp_opt/exp_opt127/README.md` |
 | Phase 6C | exp128 | 12GB backport of cal_bal fairness + 32-step TB_circ + WELQ-Engram-v2 -> v128 KL 0.072341 / Top-1 93.612%; engine unchanged; **ALL-GREEN PASS** (Mia v3-12GB disk-skipped). | `exp_opt/exp_opt128/README.md` |
+| Phase 7A | exp129 | Engine & serving only: Step0 fixes, shared 452.8 MB MTP drafter (cos ≥0.995 PASS; 0.879 ms/draft honest miss vs 0.85), fused M=2/3/4 verify + 1.02 ms exact rollback, lossless 384/384 v127&v128 K1/2/3, K3 up to 224.9 tok/s, v127+MTP 32K fp8 14.75 GiB, OpenAI SSE server PASS. | `exp_opt/exp_opt129/README.md` |
 
 ## Status and honest limitations
 
 - Latest quality gates: exp128 v128 **PASS** (KL target ≤0.0760,
   beats v121 and Mia v2-12GB, domain wins ≥10/11); engine/structural gates
-  **PASS**; overall **ALL-GREEN PASS**.
+  **PASS**; overall **ALL-GREEN PASS**. Exp129 Phase 7A release gates **PASS**
+  (lossless 384/384 v127&v128, speed, VRAM 14.75 GiB, server), with an honest
+  **MISS** on the MTP ≤0.85 ms/draft speed target (0.879 ms; shared lm_head bound).
 - Mia v3-12GB full eval and live decode remain unmeasured by the explicit Step 0.1
   ≥40 GiB free-disk rule; its metadata ceilings equal Mia v2-12GB.
 - Calibration-domain balance is zero-sum (WT2 ↔ C4 ↔ LAMBADA); H_cal SQNR wins do not
   reliably transfer to held-out PPL/KLD, so all decisions use end-to-end paired eval.
 - Protected assets unchanged: v113 MD5 `92dadb945c5f714ed405a3332179406d`, v95 MD5
-  `d61571d4b6bd044944ffb57624b7d65d`; v127/v125/v121/v118/v123 snapshots and exp126
-  engine files byte-identical (engine unchanged vs commit `4a5f6d0`).
+  `d61571d4b6bd044944ffb57624b7d65d`; v127/v128/v125/v121/v118/v123 snapshots unchanged.
+  Exp129 modified engine/prefill/decode-kernel sources and added MTP/verify/server files.
 
 ## License
 

@@ -963,6 +963,62 @@ DEV_INLINE void frac_accum_col(const uint32_t* __restrict__ wcur, const uint32_t
   }
 }
 
+// exp129 Step0: exact fractional (alternating-k) Col256 dequant to U^T [N,M] BF16/FP16.
+// Packed layout matches words_to_packed_frac: uint16 [ntr, N/8, 32, K0+K1] words/lane.
+template<int K0,int K1,int L,int LOGN,int TBMODE,bool OUT_FP16>
+__global__ void __launch_bounds__(256) dequant_col256_frac_dtype_kernel(
+        const uint16_t* __restrict__ packed, uint16_t* __restrict__ outT,
+        const float* __restrict__ lut_mag, int M, int N){
+  constexpr int BP=2*(K0+K1);
+  constexpr int NW16=(8*BP)/16;
+  int warp=threadIdx.x>>5, lane=threadIdx.x&31;
+  int tr=blockIdx.x;
+  int ncg=N>>3;
+  int cg=blockIdx.y*8+warp;
+  if(cg>=ncg) return;
+  const uint16_t* p=packed+(((size_t)tr*ncg+cg)*32+lane)*NW16;
+  uint64_t b[3], pb[3];
+  load_frac_lane<NW16>(p,b);
+  if constexpr(TBMODE==2){
+    frac_prev_tb(b,pb,lane);
+  } else {
+    if(lane>0){ load_frac_lane<NW16>(p-NW16,pb); }
+    else { pb[0]=0ull; pb[1]=0ull; pb[2]=0ull; }
+  }
+  int row0=tr*256+lane*8;
+  int col0=cg*8;
+  #pragma unroll
+  for(int c=0;c<8;c++){
+    uint32_t seg=frac_get_seg(b,c*BP,BP);
+    uint32_t pseg=frac_get_seg(pb,c*BP,BP);
+    uint32_t bits=(uint32_t)(((uint64_t)seg<<L)|(pseg>>(BP-L)));
+    uint32_t Wd0=(bits>>0)&((1u<<(L+K0))-1u);
+    uint32_t Wd1=(bits>>K0)&((1u<<(L+K1))-1u);
+    uint32_t Wd2=(bits>>(K0+K1))&((1u<<(L+K0))-1u);
+    uint32_t Wd3=(bits>>(2*K0+K1))&((1u<<(L+K1))-1u);
+    uint16_t b8[8];
+    float e0,e1;
+    emit_pair_fl<LOGN>(Wd0,lut_mag,e0,e1);
+    if constexpr(OUT_FP16){ b8[0]=q4_fp16_from_f32(e0); b8[1]=q4_fp16_from_f32(e1); }
+    else { b8[0]=q4_bf16_from_f32(e0); b8[1]=q4_bf16_from_f32(e1); }
+    emit_pair_fl<LOGN>(Wd1,lut_mag,e0,e1);
+    if constexpr(OUT_FP16){ b8[2]=q4_fp16_from_f32(e0); b8[3]=q4_fp16_from_f32(e1); }
+    else { b8[2]=q4_bf16_from_f32(e0); b8[3]=q4_bf16_from_f32(e1); }
+    emit_pair_fl<LOGN>(Wd2,lut_mag,e0,e1);
+    if constexpr(OUT_FP16){ b8[4]=q4_fp16_from_f32(e0); b8[5]=q4_fp16_from_f32(e1); }
+    else { b8[4]=q4_bf16_from_f32(e0); b8[5]=q4_bf16_from_f32(e1); }
+    emit_pair_fl<LOGN>(Wd3,lut_mag,e0,e1);
+    if constexpr(OUT_FP16){ b8[6]=q4_fp16_from_f32(e0); b8[7]=q4_fp16_from_f32(e1); }
+    else { b8[6]=q4_bf16_from_f32(e0); b8[7]=q4_bf16_from_f32(e1); }
+    uint4 pack=make_uint4(
+      (uint32_t)b8[0] | ((uint32_t)b8[1]<<16),
+      (uint32_t)b8[2] | ((uint32_t)b8[3]<<16),
+      (uint32_t)b8[4] | ((uint32_t)b8[5]<<16),
+      (uint32_t)b8[6] | ((uint32_t)b8[7]<<16));
+    *reinterpret_cast<uint4*>(outT+(size_t)(col0+c)*M+row0)=pack;
+  }
+}
+
 template<int K0,int K1,int L,int LOGN,int W,int SPLITK>
 __global__ void __launch_bounds__(W*32) dense_col256_frac_kernel(const uint16_t* __restrict__ packed,
         const float* __restrict__ su, const float* __restrict__ xrot, const float* __restrict__ svec,
@@ -1333,14 +1389,25 @@ void launch_moe_layer(torch::Tensor gu_packed, torch::Tensor gu_su, torch::Tenso
 
 void launch_dequant_col256_common(torch::Tensor packed, torch::Tensor outT,
         int64_t M_, int64_t N_, int64_t k_, int64_t L_, int64_t logn_, torch::Tensor lut_mag,
-        int64_t packed_off_, int64_t tb_mode_, int64_t fp16){
+        int64_t packed_off_, int64_t tb_mode_, int64_t fp16, int64_t k_alt_){
   int M=(int)M_, N=(int)N_, k=(int)k_, L=(int)L_, logn=(int)logn_, tb=(int)tb_mode_;
+  int k_alt=(int)k_alt_;
   hipStream_t st=at::cuda::getCurrentCUDAStream().stream();
   const uint32_t* pk=(const uint32_t*)packed.data_ptr()+packed_off_;
+  const uint16_t* pk16=(const uint16_t*)packed.data_ptr()+2*packed_off_;
   uint16_t* out=(uint16_t*)outT.data_ptr();
   const float* lut=lut_mag.data_ptr<float>();
   int ntr=M/256; int gy=((N/8)+7)/8;
   dim3 grid(ntr,gy);
+  if(k_alt>0){
+    #define DQFRAC(K0_,K1_,L_,LOGN_,TB_) if(k==K0_ && k_alt==K1_ && L==L_ && logn==LOGN_ && tb==TB_){ \
+      if(fp16) { dequant_col256_frac_dtype_kernel<K0_,K1_,L_,LOGN_,TB_,true><<<grid,256,0,st>>>(pk16,out,lut,M,N); } \
+      else { dequant_col256_frac_dtype_kernel<K0_,K1_,L_,LOGN_,TB_,false><<<grid,256,0,st>>>(pk16,out,lut,M,N); } return; }
+    DQFRAC(4,5,10,10,2) DQFRAC(5,6,10,10,2)
+    DQFRAC(4,5,10,10,0) DQFRAC(5,6,10,10,0)
+    #undef DQFRAC
+    TORCH_CHECK(false,"unsupported dequant_col256 fractional config");
+  }
   #define DQ(K_,L_,LOGN_,TB_) if(k==K_ && L==L_ && logn==LOGN_ && tb==TB_){ \
     if(fp16) { dequant_col256_dtype_kernel<K_,L_,LOGN_,TB_,true><<<grid,256,0,st>>>(pk,out,lut,M,N); } \
     else { dequant_col256_dtype_kernel<K_,L_,LOGN_,TB_,false><<<grid,256,0,st>>>(pk,out,lut,M,N); } return; }
@@ -1353,13 +1420,13 @@ void launch_dequant_col256_common(torch::Tensor packed, torch::Tensor outT,
 }
 void launch_dequant_col256_bf16(torch::Tensor packed, torch::Tensor outT,
         int64_t M, int64_t N, int64_t k, int64_t L, int64_t logn, torch::Tensor lut_mag,
-        int64_t packed_off, int64_t tb_mode){
-  launch_dequant_col256_common(packed,outT,M,N,k,L,logn,lut_mag,packed_off,tb_mode,0);
+        int64_t packed_off, int64_t tb_mode, int64_t k_alt){
+  launch_dequant_col256_common(packed,outT,M,N,k,L,logn,lut_mag,packed_off,tb_mode,0,k_alt);
 }
 void launch_dequant_col256_fp16(torch::Tensor packed, torch::Tensor outT,
         int64_t M, int64_t N, int64_t k, int64_t L, int64_t logn, torch::Tensor lut_mag,
-        int64_t packed_off, int64_t tb_mode){
-  launch_dequant_col256_common(packed,outT,M,N,k,L,logn,lut_mag,packed_off,tb_mode,1);
+        int64_t packed_off, int64_t tb_mode, int64_t k_alt){
+  launch_dequant_col256_common(packed,outT,M,N,k,L,logn,lut_mag,packed_off,tb_mode,1,k_alt);
 }
 void launch_prefill_prewht(torch::Tensor x, torch::Tensor din, torch::Tensor sv,
         torch::Tensor out, int64_t blk_, int64_t out_mode_){
@@ -1638,8 +1705,12 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m){
   m.def("launch_moe_layer_tb",&launch_moe_layer_tb,"exp124 fused MoE with TB/frac");
   m.def("launch_dense_epilogue",&launch_dense_epilogue,"dense Col256 epilogue");
   m.def("launch_moe_layer",&launch_moe_layer,"fused Top-8 MoE Col256 layer");
-  m.def("dequant_col256_bf16",&launch_dequant_col256_bf16,"exp126 dequant Col256 to U^T BF16");
-  m.def("dequant_col256_fp16",&launch_dequant_col256_fp16,"exp126 exact-FP16 Col256 dequant to U^T");
+  m.def("dequant_col256_bf16",&launch_dequant_col256_bf16,"exp129 exact Col256 dequant to U^T BF16 (int/frac)",
+        py::arg("packed"),py::arg("outT"),py::arg("M"),py::arg("N"),py::arg("k"),py::arg("L"),
+        py::arg("logn"),py::arg("lut_mag"),py::arg("packed_off"),py::arg("tb_mode"),py::arg("k_alt")=0);
+  m.def("dequant_col256_fp16",&launch_dequant_col256_fp16,"exp129 exact Col256 dequant to U^T FP16 (int/frac)",
+        py::arg("packed"),py::arg("outT"),py::arg("M"),py::arg("N"),py::arg("k"),py::arg("L"),
+        py::arg("logn"),py::arg("lut_mag"),py::arg("packed_off"),py::arg("tb_mode"),py::arg("k_alt")=0);
   m.def("prefill_prewht",&launch_prefill_prewht,"exp126 batched block pre-WHT");
   m.def("prefill_epi_h128",&launch_prefill_epi_h128,"exp126 batched H128 epilogue");
   m.def("prefill_prewht_fp16_scaled",&launch_prefill_prewht_fp16_scaled,"exp126 scaled fp16 prewht");

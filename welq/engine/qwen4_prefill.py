@@ -24,8 +24,8 @@ HIDDEN = 2048
 HC = 4
 HC_DIM = 8192
 EPS = 1e-6
-# rate_of index -> (k, L, logn); index 3 (fractional 2.75) unsupported in prefill
-EXP_CFG = [(4, 10, 7), (5, 9, 10), (6, 8, 10)]
+# rate_of index -> (k, k_alt, L, logn); index 3 is fractional 2.75 (alternating 5/6 bits)
+EXP_CFG = [(4, 0, 10, 7), (5, 0, 9, 10), (6, 0, 8, 10), (5, 6, 10, 10)]
 
 
 def _had_last(x: torch.Tensor, blk: int) -> torch.Tensor:
@@ -112,10 +112,10 @@ class _PrefillCtx:
         return self.eng.lut7 if logn == 7 else self.eng.lut10
 
     # ---------- WELQ primitives (fp16 exact dequant + row-scaled FP16 GEMM) ----------
-    def dequant_at(self, packed, M, N, k, L, logn, packed_off, elem_off):
+    def dequant_at(self, packed, M, N, k, L, logn, packed_off, elem_off, k_alt=0):
         out = self.scratch[elem_off:elem_off + N * M]
         self.extg.dequant_col256_fp16(packed, out, M, N, k, L, logn,
-                                      self._lut(logn), int(packed_off), self.tb)
+                                      self._lut(logn), int(packed_off), self.tb, int(k_alt))
         return out.view(N, M)
 
     def _ws_tensor(self, shape, dtype):
@@ -338,31 +338,40 @@ class _PrefillCtx:
         self.extg.prefill_inject_add(h_slice, aout, inj, t)
 
     # ---------- QSA chunk ----------
-    def _kv_store_work(self, kwork, vwork, kpos, v, c0, c1):
-        """Prefill attention uses high-precision fp32 working KV (identical trajectory across
-        kv_dtype); the target BF16/FP8 cache is committed after each layer for decode."""
-        kwork[0, c0:c1].copy_(kpos[:, 0]); kwork[1, c0:c1].copy_(kpos[:, 1])
-        vwork[0, c0:c1].copy_(v[:, 0]); vwork[1, c0:c1].copy_(v[:, 1])
-
-    def _kv_commit(self, lay, kwork, vwork, L):
+    def _kv_write(self, lay, kpos, vraw, c0, c1):
+        """Write QSA K/V chunk directly into the target BF16/FP8 cache (no FP32 work buffers)."""
         mode = self.eng.kv_mode
         if mode == 0:
-            lay['kcache'][:L].copy_(kwork[:, :L].transpose(0, 1))
-            lay['vcache'][:L].copy_(vwork[:, :L].transpose(0, 1))
+            lay['kcache'][c0:c1].copy_(kpos)
+            lay['vcache'][c0:c1].copy_(vraw)
         elif mode == 1:
-            lay['kcache'][:L].view(torch.bfloat16).copy_(kwork[:, :L].transpose(0, 1))
-            lay['vcache'][:L].view(torch.bfloat16).copy_(vwork[:, :L].transpose(0, 1))
+            lay['kcache'][c0:c1].view(torch.bfloat16).copy_(kpos.to(torch.bfloat16))
+            lay['vcache'][c0:c1].view(torch.bfloat16).copy_(vraw.to(torch.bfloat16))
         else:
-            def q8(x):  # x [2,L,256] f32 -> fp8 bytes [L,2,256] + per-head/token scales [L,2]
-                am = x.abs().amax(dim=-1)
-                sc = torch.where(am > 0, am / 448.0, torch.ones_like(am))
-                qf = (x / sc.unsqueeze(-1)).to(torch.float8_e4m3fn).view(torch.uint8)
-                return qf.transpose(0, 1).contiguous(), sc.transpose(0, 1).contiguous()
-            ku, ks = q8(kwork[:, :L]); vu, vs = q8(vwork[:, :L])
-            lay['kcache'][:L].copy_(ku); lay['vcache'][:L].copy_(vu)
-            lay['kscale'][:L].copy_(ks); lay['vscale'][:L].copy_(vs)
+            ak = kpos.abs().amax(dim=-1)
+            av = vraw.abs().amax(dim=-1)
+            sk = torch.where(ak > 0, ak / 448.0, torch.ones_like(ak))
+            sv = torch.where(av > 0, av / 448.0, torch.ones_like(av))
+            qk = (kpos / sk.unsqueeze(-1)).to(torch.float8_e4m3fn).view(torch.uint8)
+            qv = (vraw / sv.unsqueeze(-1)).to(torch.float8_e4m3fn).view(torch.uint8)
+            lay['kcache'][c0:c1].copy_(qk)
+            lay['vcache'][c0:c1].copy_(qv)
+            # exp129 Step0: FP8 scales stored in fp16 (half the bytes of fp32)
+            lay['kscale'][c0:c1].copy_(sk.to(torch.float16))
+            lay['vscale'][c0:c1].copy_(sv.to(torch.float16))
 
-    def qsa_chunk(self, lay, h_slice, c0, t, U_q, U_k, U_v, U_o, Widx, mixed, inj, kwork, vwork):
+    def _kv_read_head(self, lay, key, kh, n):
+        mode = self.eng.kv_mode
+        cache = lay['kcache' if key == 'k' else 'vcache']
+        if mode == 0:
+            return cache[:n, kh].contiguous()
+        if mode == 1:
+            return cache[:n, kh].contiguous().view(torch.bfloat16).float()
+        raw = cache[:n, kh].contiguous().view(torch.float8_e4m3fn).float()
+        sc = lay['kscale' if key == 'k' else 'vscale'][:n, kh].float()
+        return raw * sc.unsqueeze(-1)
+
+    def qsa_chunk(self, lay, h_slice, c0, t, U_q, U_k, U_v, U_o, Widx, mixed, inj):
         dev = self.dev; eps = self.eps; L = self.L; c1 = c0 + t
         qproj = self.lin_chunk_dm(mixed, lay['q_proj'], U_q)
         kproj = self.lin_chunk_dm(mixed, lay['k_proj'], U_k)
@@ -376,7 +385,7 @@ class _PrefillCtx:
         kn = _rmsnorm_last(kraw, lay['k_norm_w'], eps, True)
         qpos = _rope_partial(qn, cos32[:, None, :], sin32[:, None, :])
         kpos = _rope_partial(kn, cos32[:, None, :], sin32[:, None, :])
-        self._kv_store_work(kwork, vwork, kpos, vraw, c0, c1)
+        self._kv_write(lay, kpos, vraw, c0, c1)
         # indexer q/k projections and 4-token group key state updates
         qk_out = F.linear(mixed, Widx)  # [t,640]
         qi_raw = qk_out[:, :512].reshape(t, 4, 128)
@@ -403,12 +412,12 @@ class _PrefillCtx:
         for p in range(max(c0, c1 - 4), c1):
             lay['tail'][p & 3].copy_(ki_raw[p - c0])
         qidx = qidx_
-        # dense/sparse attention in subchunks of rows to cap score memory
+        # dense/sparse attention directly from the target KV cache, head-outer to keep
+        # only one head's dequantized K/V resident at a time (no 134 MB FP32 kwork/vwork).
         kmax = c1
         achunk = max(1, min(128, 8_000_000 // max(1, 8 * kmax)))
-        attn = torch.empty((t, 16, 256), dtype=torch.float32, device=dev)
         gk_all = lay['group_keys']
-        kv_bf = None  # attention reads px working fp32 cache slices directly
+        masks = []
         for a0 in range(0, t, achunk):
             a1 = min(t, a0 + achunk); na = a1 - a0
             tQ = torch.arange(c0 + a0, c0 + a1, device=dev, dtype=torch.int64)
@@ -443,17 +452,21 @@ class _PrefillCtx:
                     mask = torch.where((tQ <= 2050)[:, None], causal, tm)
                 else:
                     mask = causal
-            qc = qpos[a0:a1]
-            oc = torch.empty((na, 16, 256), dtype=torch.float32, device=dev)
-            for kh in range(2):
-                qkh = qc[:, kh * 8:(kh + 1) * 8, :]
-                kk_h, vv_h = kwork[kh, :kmax], vwork[kh, :kmax]
+            masks.append((a0, a1, mask))
+        attn = torch.empty((t, 16, 256), dtype=torch.float32, device=dev)
+        for kh in range(2):
+            kk_h = self._kv_read_head(lay, 'k', kh, kmax)
+            vv_h = self._kv_read_head(lay, 'v', kh, kmax)
+            for a0, a1, mask in masks:
+                na = a1 - a0
+                qkh = qpos[a0:a1, kh * 8:(kh + 1) * 8, :]
                 s = torch.matmul(qkh.reshape(-1, 256), kk_h.t()).reshape(na, 8, kmax) * 0.0625
                 s = s.masked_fill(~mask[:, None, :], float('-inf'))
                 p = torch.softmax(s, dim=-1)
                 o_h = torch.matmul(p.reshape(na * 8, kmax), vv_h)
-                oc[:, kh * 8:(kh + 1) * 8, :] = o_h.reshape(na, 8, 256)
-            attn[a0:a1] = oc
+                attn[a0:a1, kh * 8:(kh + 1) * 8, :] = o_h.reshape(na, 8, 256)
+                del s, p, o_h
+            del kk_h, vv_h
         attn = attn * torch.sigmoid(gate)
         attn = attn.reshape(t, 4096)
         aout = self.lin_chunk_dm(attn, lay['o_proj'], U_o)
@@ -519,9 +532,9 @@ class _PrefillCtx:
                 continue
             start = pos_; pos_ += cnt
             ri = rate_cpu[e]
-            if ri < 0 or ri >= 3:
-                raise NotImplementedError('fractional expert rate unsupported in prefill')
-            kk, LL, logn = EXP_CFG[ri]
+            if ri < 0 or ri >= len(EXP_CFG):
+                raise ValueError(f'unsupported expert rate index {ri}')
+            kk, kk_alt, LL, logn = EXP_CFG[ri]
             gu_su_e = gu_su[e].float(); gu_sv_e = gu_sv[e].float()
             dn_su_e = dn_su[e].float(); dn_sv_e = dn_sv[e].float()
             for sub in range(0, cnt, MAXB):
@@ -534,7 +547,7 @@ class _PrefillCtx:
                 rgu = rg_buf[:c]
                 self.extg.prefill_gather_scale_fp16_scaled(Bpre, tok_i32, gu_sv_e,
                                                            hl_gu[:c], hl_gu[c:], rgu)
-                Ugu = self.dequant_at(ex['gu_packed'], 1024, 2048, kk, LL, logn, gu_off[e], 0)
+                Ugu = self.dequant_at(ex['gu_packed'], 1024, 2048, kk, LL, logn, gu_off[e], 0, kk_alt)
                 Dgu = dg_buf[:2 * c]
                 self.extg.prefill_gemm_f16_f32(Ugu, hl_gu, Dgu, 1024, 2048, 2 * c, 0)
                 hmid = hmid_buf[:c]
@@ -544,7 +557,7 @@ class _PrefillCtx:
                 rdn = rd_buf[:c]
                 self.extg.prefill_prewht_fp16_scaled(hmid, sg[512], dn_sv_e,
                                                      hl_dn[:c], hl_dn[c:], rdn, 512)
-                Udn = self.dequant_at(ex['dn_packed'], 2048, 512, kk, LL, logn, dn_off[e], 0)
+                Udn = self.dequant_at(ex['dn_packed'], 2048, 512, kk, LL, logn, dn_off[e], 0, kk_alt)
                 Ddn = dd_buf[:2 * c]
                 self.extg.prefill_gemm_f16_f32(Udn, hl_dn, Ddn, 2048, 512, 2 * c, 0)
                 self.extg.prefill_epi_scatter(Ddn, dn_su_e, sg[2048], ws, rdn, tok_i32, out_mlp, 2048, c)
@@ -561,6 +574,25 @@ def prefill_chunked(eng, token_ids, chunk_size=128):
     if int(eng.pos.item()) != 0:
         raise RuntimeError('prefill_chunked expects fresh reset state (pos==0)')
     assert L <= eng.max_ctx, (L, eng.max_ctx)
+    # exp129 Step0: automatic short-prompt fast path via the native single-token decode graph.
+    # Avoids first-call chunked-prefill setup/scratch overhead for <=48-token prompts while
+    # producing the exact same state (pos/kv_len/hist/h/logits) as sequential decode.
+    if L <= 48:
+        cap_h = bool(getattr(eng, 'capture_h_stack', False))
+        if cap_h:
+            hs = torch.empty((L, HC_DIM), dtype=torch.bfloat16, device=eng.device)
+        for i, tid in enumerate(ids):
+            eng.pre_step(int(tid))
+            if eng.graph is not None:
+                eng.graph.replay()
+            else:
+                eng._forward_ops()
+            if cap_h:
+                hs[i].copy_(eng.h.to(torch.bfloat16))
+            torch.cuda.synchronize()
+        if cap_h:
+            eng.last_h_stack = hs
+        return eng.logits
     cs = int(chunk_size)
     ctx = _PrefillCtx(eng, ids, cs)
     dev = ctx.dev
@@ -618,19 +650,27 @@ def prefill_chunked(eng, token_ids, chunk_size=128):
             U_o = ctx.dequant_at(op['packed'], op['M'], op['N'], 8, 8, 10, 0, off); off += op['N'] * op['M']
             assert off <= ctx.scratch.numel()
             Widx = lay['idx_q'].float() * lay['idx_scale'].float().unsqueeze(1)
-            kwork = torch.empty((2, L, 256), dtype=torch.float32, device=dev)
-            vwork = torch.empty((2, L, 256), dtype=torch.float32, device=dev)
             for c0 in range(0, L, cs):
                 c1 = min(L, c0 + cs)
                 ctx.qsa_chunk(lay, h[c0:c1], c0, c1 - c0, U_q, U_k, U_v, U_o, Widx,
-                              mixed_all[c0:c1], inj_all[c0:c1], kwork, vwork)
-            ctx._kv_commit(lay, kwork, vwork, L)
-            del kwork, vwork, U_o, U_q, U_k, U_v, Widx
+                              mixed_all[c0:c1], inj_all[c0:c1])
+            del U_o, U_q, U_k, U_v, Widx
         # MLP stage: tiled tokenwise HC2 mixed/inj, then shared + token-grouped MoE
         ctx.gated_residual_into(h, lay['_mlp_hc_pre'], mixed_all, inj_all, True)
         ctx.mlp_stage(lay, mixed_all, inj_all, h, cs)
         for k in ('_attn_hc_pre', '_mlp_hc_pre'):
             lay.pop(k, None)
+    # exp129: optional export of the trunk pre-collapse stream stack [L,8192] (BF16).
+    # Keep it in pinned host memory for long prompts (chunked D2H conversion) so the
+    # MTP prompt-context prefill does not add a 512 MiB GPU peak at 32K context.
+    if getattr(eng, 'capture_h_stack', False):
+        hs_cpu = torch.empty((L, HC_DIM), dtype=torch.bfloat16, pin_memory=True)
+        for c0 in range(0, L, 512):
+            c1 = min(L, c0 + 512)
+            chunk_cpu = h[c0:c1].to('cpu', torch.float32)
+            hs_cpu[c0:c1].copy_(chunk_cpu.to(torch.bfloat16))
+            del chunk_cpu
+        eng.last_h_stack = hs_cpu
     # final mixer on the last token only
     fpre = ctx.hc_prepare(eng.fixed)
     final_mixed, _ = ctx.gated_residual(h[-1:].contiguous(), fpre, False)

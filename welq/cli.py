@@ -12,6 +12,7 @@ from pathlib import Path
 import torch
 
 ROOT = Path(__file__).resolve().parents[1]
+EOS = 248044
 
 
 def _ensure_tokenizer_deps():
@@ -27,8 +28,9 @@ def _ensure_tokenizer_deps():
     env = os.environ.get('WELQ_TOKENIZER_DEPS')
     if env:
         cands.append(Path(env))
-    for p in sorted(ROOT.glob('*/work/pydeps'), reverse=True):
-        cands.append(p)
+    for pat in ('*/work/pydeps', 'exp_opt/*/work/pydeps'):
+        for p in sorted(ROOT.glob(pat), reverse=True):
+            cands.append(p)
     for p in cands:
         if (p / 'tiktoken').is_dir():
             if str(p) not in sys.path:
@@ -55,6 +57,11 @@ def main(argv=None):
     ap.add_argument('--bench', action='store_true', help='Run an extra warmed graph decode benchmark and print details')
     ap.add_argument('--model-dir', default=None, help='Optional Qwen4 HF model dir (config/tokenizer)')
     ap.add_argument('--chunk-size', type=int, default=256, help='Prefill chunk size (default 256)')
+    ap.add_argument('--mtp', action='store_true', help='Enable native MTP speculative decoding')
+    ap.add_argument('--mtp-path', default=str(ROOT / 'exp_opt' / 'exp_opt129' / 'work' / 'mtp_welq.pt'),
+                    help='Packed MTP draft checkpoint (mtp_welq.pt)')
+    ap.add_argument('--draft-k', type=int, default=2, choices=[1, 2, 3],
+                    help='Number of MTP draft tokens per verify step (default 2)')
     args = ap.parse_args(argv)
     if not (1 <= args.max_tokens <= 4096):
         ap.error('--max-tokens must be in [1, 4096]')
@@ -74,22 +81,42 @@ def main(argv=None):
     eng = Qwen4Engine(args.checkpoint, max_ctx=args.max_ctx, kv_dtype=args.kv_dtype,
                       verbose=False, model_dir=model_dir)
     eng.reset_state(); eng.capture_graph(); eng.reset_state()
+    spec = None
+    if args.mtp:
+        from welq.engine.qwen4_mtp import Qwen4MTP
+        from welq.engine.qwen4_spec import Qwen4SpecSession
+        mtp = Qwen4MTP(eng, args.mtp_path, max_ctx=args.max_ctx, kv_mode=1, verbose=False)
+        spec = Qwen4SpecSession(eng, mtp, K=args.draft_k, verbose=False)
     load_s = time.perf_counter() - t_load
     torch.cuda.reset_peak_memory_stats()
 
     torch.cuda.synchronize(); t0 = time.perf_counter()
-    eng.prefill_chunked(ids, chunk_size=args.chunk_size)
+    if spec is not None:
+        spec.prefill(ids, chunk_size=args.chunk_size, sync=True)
+    else:
+        eng.prefill_chunked(ids, chunk_size=args.chunk_size)
+        torch.cuda.synchronize()
     prefill_s = time.perf_counter() - t0
-    first = int(eng.get_argmax())
-    gen = []
-    decode_s = 0.0
-    cur = first
-    for _ in range(args.max_tokens):
-        gen.append(cur)
-        t0 = time.perf_counter()
-        eng.pre_step(cur); eng.graph.replay(); torch.cuda.synchronize()
-        decode_s += time.perf_counter() - t0
-        cur = int(eng.get_argmax())
+    gen = []; decode_s = 0.0
+    if spec is not None:
+        t_dec = time.perf_counter()
+        while len(gen) < args.max_tokens:
+            emitted, _rec = spec.step()
+            for t in emitted:
+                if len(gen) >= args.max_tokens: break
+                gen.append(int(t))
+                if int(t) == EOS: break
+            if gen and gen[-1] == EOS: break
+        decode_s = time.perf_counter() - t_dec
+    else:
+        first = int(eng.get_argmax())
+        cur = first
+        for _ in range(args.max_tokens):
+            gen.append(cur)
+            t0 = time.perf_counter()
+            eng.pre_step(cur); eng.graph.replay(); torch.cuda.synchronize()
+            decode_s += time.perf_counter() - t0
+            cur = int(eng.get_argmax())
     response = tok.decode(gen, skip_special_tokens=True)
 
     prefill_tok_s = len(ids) / prefill_s if prefill_s > 0 else 0.0
@@ -107,20 +134,35 @@ def main(argv=None):
     print(f'vram: {alloc_gib:.3f} GiB allocated, {res_gib:.3f} GiB reserved, '
           f'{peak_alloc_gib:.3f} GiB peak alloc, {peak_res_gib:.3f} GiB peak reserved')
     if args.bench:
-        # extra warmed decode benchmark (graph replay only timing) from current state
-        n = 32
-        st = torch.cuda.Event(enable_timing=True); en = torch.cuda.Event(enable_timing=True)
-        tw = time.perf_counter(); gpu = 0.0; pre = 0.0
-        for _ in range(n):
-            c = int(eng.get_argmax())
-            a = time.perf_counter(); eng.pre_step(c); b = time.perf_counter(); pre += (b - a) * 1e6
-            st.record(); eng.graph.replay(); en.record(); torch.cuda.synchronize()
-            gpu += st.elapsed_time(en)
-        bench_wall = time.perf_counter() - tw
-        print(f'bench: decode wall {n / bench_wall:.2f} tok/s  gpu {1000.0 * n / gpu:.2f} tok/s '
-              f'({gpu / n:.3f} ms/tok)  pre_step {pre / n:.2f} us  load {load_s:.2f} s')
-        print(f'bench: peak_vram {torch.cuda.max_memory_allocated() / 2**30:.3f} GiB alloc / '
-              f'{torch.cuda.max_memory_reserved() / 2**30:.3f} GiB reserved  pos {int(eng.pos.item())}')
+        if spec is not None:
+            # warmed speculative benchmark over a few rounds
+            n_tok = 32; spec.prefill(ids, chunk_size=args.chunk_size, sync=True)
+            tw = time.perf_counter(); emitted_total = 0; acc = 0; rounds = 0
+            while emitted_total < n_tok:
+                em, rec = spec.step()
+                emitted_total += len(em); acc += rec['accepted_drafts']; rounds += 1
+            bench_wall = time.perf_counter() - tw
+            print(f'bench: spec MTP K={args.draft_k} wall {emitted_total / bench_wall:.2f} tok/s '
+                  f'({emitted_total} tok in {bench_wall:.3f}s, {rounds} rounds, '
+                  f'accept {acc}/{rounds * args.draft_k} = {100.0 * acc / max(1, rounds * args.draft_k):.1f}%)  '
+                  f'load {load_s:.2f} s')
+            print(f'bench: peak_vram {torch.cuda.max_memory_allocated() / 2**30:.3f} GiB alloc / '
+                  f'{torch.cuda.max_memory_reserved() / 2**30:.3f} GiB reserved')
+        else:
+            # extra warmed decode benchmark (graph replay only timing) from current state
+            n = 32
+            st = torch.cuda.Event(enable_timing=True); en = torch.cuda.Event(enable_timing=True)
+            tw = time.perf_counter(); gpu = 0.0; pre = 0.0
+            for _ in range(n):
+                c = int(eng.get_argmax())
+                a = time.perf_counter(); eng.pre_step(c); b = time.perf_counter(); pre += (b - a) * 1e6
+                st.record(); eng.graph.replay(); en.record(); torch.cuda.synchronize()
+                gpu += st.elapsed_time(en)
+            bench_wall = time.perf_counter() - tw
+            print(f'bench: decode wall {n / bench_wall:.2f} tok/s  gpu {1000.0 * n / gpu:.2f} tok/s '
+                  f'({gpu / n:.3f} ms/tok)  pre_step {pre / n:.2f} us  load {load_s:.2f} s')
+            print(f'bench: peak_vram {torch.cuda.max_memory_allocated() / 2**30:.3f} GiB alloc / '
+                  f'{torch.cuda.max_memory_reserved() / 2**30:.3f} GiB reserved  pos {int(eng.pos.item())}')
     return 0
 
 

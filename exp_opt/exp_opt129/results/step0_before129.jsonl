@@ -1,0 +1,10 @@
+{"ckpt": "v127", "kind": "baseline129", "load_s": 15.2, "metric": "ttft22", "ms": 208.635, "peak_vram_gib": 13.1028, "samples_ms": [210.096, 208.635, 208.631]}
+{"chunk": 256, "ckpt": "v127", "kind": "baseline129", "metric": "prefill", "ntok": 2048, "peak_vram_gib": 13.1028, "time_s": 1.2997, "tok_s": 1575.77}
+{"chunk": 256, "ckpt": "v127", "kind": "baseline129", "metric": "prefill", "ntok": 8192, "peak_vram_gib": 13.4105, "time_s": 5.038, "tok_s": 1626.06}
+{"ckpt": "v127", "gpu_ms": 8.1944, "gpu_tok_s": 122.035, "kind": "baseline129", "metric": "k0_ctx128", "peak_vram_gib": 13.4105, "wall_tok_s": 121.387}
+{"ckpt": "v128", "kind": "baseline129", "load_s": 13.77, "metric": "ttft22", "ms": 204.419, "peak_vram_gib": 11.2278, "samples_ms": [204.748, 204.343, 204.419]}
+{"chunk": 256, "ckpt": "v128", "kind": "baseline129", "metric": "prefill", "ntok": 2048, "peak_vram_gib": 11.2278, "time_s": 1.2825, "tok_s": 1596.93}
+{"chunk": 256, "ckpt": "v128", "kind": "baseline129", "metric": "prefill", "ntok": 8192, "peak_vram_gib": 11.5355, "time_s": 4.9325, "tok_s": 1660.84}
+{"ckpt": "v128", "gpu_ms": 8.0508, "gpu_tok_s": 124.212, "kind": "baseline129", "metric": "k0_ctx128", "peak_vram_gib": 11.5355, "wall_tok_s": 123.534}
+{"ckpt": "v127", "kind": "baseline129", "load_s": 14.17, "metric": "fp8_ctx32768", "peak_alloc_gib": 14.0146, "peak_reserved_gib": 14.043, "prefill_s": 11.939, "prefill_tok_s": 2744.7}
+{"ckpt": "v128", "kind": "baseline129", "load_s": 12.11, "metric": "fp8_ctx32768", "peak_alloc_gib": 12.1396, "peak_reserved_gib": 12.168, "prefill_s": 11.932, "prefill_tok_s": 2746.26}
