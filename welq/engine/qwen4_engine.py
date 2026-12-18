@@ -1,4 +1,4 @@
-"""exp122 Phase 4I: pure native gfx1201 HIP decode engine for packed Qwen4-35B-A3B v121.
+"""Native gfx1201 HIP decode engine (exp122-126) for packed Qwen4-35B-A3B WELQ checkpoints.
 
 All B=1 hot decode operations are native HIP kernels launched inside one full-model
 hipGraphExec_t (PyTorch CUDAGraph, backed by hipGraphExec_t): embed, Engram NF4 decode,
@@ -10,18 +10,15 @@ staging buffer before the single graph launch.  FP32 activations with exact floa
 INT8 / INT6 / NF4 dequantization; no persistent BF16 weight unpacking.
 """
 from __future__ import annotations
-import os, sys, json, math, time, gc
+import os
+os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')
+import sys, json, math, time, gc, warnings
 from pathlib import Path
 import numpy as np
 import torch
 from torch.utils.cpp_extension import load as _cpp_load
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
-V121 = ROOT / 'exp_opt121/work/welq_qwen4_35b_12gb_v121'
-V119 = ROOT / 'exp_opt119/work/welq_qwen4_35b_12gb_v119'
-V118 = ROOT / 'exp_opt118/work/welq_qwen4_35b_12gb_v118'
-BASE = next((ROOT / 'hf_cache/hub/models--Qwen--Qwen4-35B-A3B/snapshots').iterdir())
 EOS = 248044
 HIDDEN = 2048
 HC = 4
@@ -33,7 +30,7 @@ _EXT = None
 def get_decode_ext():
     global _EXT
     if _EXT is None:
-        bd = Path(os.environ.get('WELQ_Q4_DECODE_BUILD', str(ROOT / 'exp_opt122/work/extbuild_qwen4_decode')))
+        bd = Path(os.environ.get('WELQ_Q4_DECODE_BUILD', str(ROOT / '.welq_build' / 'qwen4_decode')))
         bd.mkdir(parents=True, exist_ok=True)
         _EXT = _cpp_load(name='qwen4_decode', sources=[str(ROOT / 'welq/kernels/qwen4_decode.hip')],
                          extra_cuda_cflags=['-O3', '--offload-arch=gfx1201'],
@@ -41,6 +38,70 @@ def get_decode_ext():
     return _EXT
 
 get_engine_ext = get_decode_ext
+
+
+def _build_pair_table(mag, logn, nwords):
+    """Expand the deterministic Col256 hash+sign+magnitude LUT into a direct fp16x2
+    edge table for qwen4_decode.hip emit_pair (bit-identical values)."""
+    np_mag = np.asarray(mag, dtype=np.float16).view(np.uint16).astype(np.uint32)
+    W = np.arange(nwords, dtype=np.uint64)
+    h = (W * np.uint64(0x2C1B3C6D)) & np.uint64(0xFFFFFFFF)
+    h ^= h >> np.uint64(16)
+    b0 = (h >> np.uint64(24)) & np.uint64(0xFF)
+    b1 = (h >> np.uint64(16)) & np.uint64(0xFF)
+    if logn == 7:
+        m0 = b0 & np.uint64(127)
+        m1 = b1 & np.uint64(127)
+    else:
+        m0 = ((b0 & np.uint64(127)) << np.uint64(3)) | ((h >> np.uint64(13)) & np.uint64(7))
+        m1 = ((b1 & np.uint64(127)) << np.uint64(3)) | ((h >> np.uint64(10)) & np.uint64(7))
+    v0 = np_mag[m0.astype(np.int64)] ^ (((b0 >> np.uint64(7)) & 1).astype(np.uint32) << np.uint32(15))
+    v1 = np_mag[m1.astype(np.int64)] ^ (((b1 >> np.uint64(7)) & 1).astype(np.uint32) << np.uint32(15))
+    out = (v0 | (v1 << np.uint32(16))).astype(np.uint32)
+    return torch.from_numpy(np.ascontiguousarray(out.view(np.int32)).copy()).to('cuda:0')
+
+def resolve_model_dir(ckpt_dir=None, model_dir=None):
+    """Locate the local Qwen4 HF model directory (config/tokenizer/rotary) without
+    hard-coded experiment paths.  Priority: explicit model_dir, WELQ_QWEN4_MODEL_DIR /
+    WELQ_QWEN4_BASE env, checkpoint dir, repo/nearest-parent hf_cache snapshot, HF cache."""
+    cands = []
+    if model_dir:
+        cands.append(Path(model_dir))
+    for k in ('WELQ_QWEN4_MODEL_DIR', 'WELQ_QWEN4_BASE'):
+        v = os.environ.get(k)
+        if v:
+            cands.append(Path(v))
+    roots = []
+    if ckpt_dir:
+        ck = Path(ckpt_dir).resolve()
+        cands.append(ck)
+        roots.extend(list(ck.parents)[:6])
+    roots.append(ROOT)
+    seen = set()
+    for root in roots:
+        if root in seen:
+            continue
+        seen.add(root)
+        for hub in (root / 'hf_cache' / 'hub', root / 'hub'):
+            pat = hub / 'models--Qwen--Qwen4-35B-A3B' / 'snapshots'
+            if pat.is_dir():
+                for snap in sorted(pat.iterdir(), reverse=True):
+                    cands.append(snap)
+    hf_home = os.environ.get('HF_HOME') or os.environ.get('TRANSFORMERS_CACHE')
+    if hf_home:
+        pat = Path(hf_home) / 'hub' / 'models--Qwen--Qwen4-35B-A3B' / 'snapshots'
+        if pat.is_dir():
+            for snap in sorted(pat.iterdir(), reverse=True):
+                cands.append(snap)
+    for c in cands:
+        try:
+            if (c / 'config.json').exists():
+                return c.resolve()
+        except OSError:
+            pass
+    raise FileNotFoundError(
+        'Qwen4 model directory (config.json) not found; set WELQ_QWEN4_MODEL_DIR or pass model_dir')
+
 
 # legacy helper retained only for reporting/pre-step compatibility (not used in hot loop)
 class EngineNgEmbedding(torch.nn.Module):
@@ -70,15 +131,36 @@ class EngineNgEmbedding(torch.nn.Module):
 
 
 class Qwen4Engine:
-    def __init__(self, ckpt_dir=V121, device='cuda:0', max_ctx=8448, verbose=True):
+    def __init__(self, ckpt_dir=None, device='cuda:0', max_ctx=8192, kv_dtype='fp32', verbose=True,
+                 model_dir=None):
+        if ckpt_dir is None:
+            ckpt_dir = os.environ.get('WELQ_CHECKPOINT')
+            if not ckpt_dir:
+                raise ValueError('Qwen4Engine requires ckpt_dir (or WELQ_CHECKPOINT)')
         self.ckpt_dir = Path(ckpt_dir); self.device = torch.device(device)
+        self.model_dir = resolve_model_dir(self.ckpt_dir, model_dir)
+        try:
+            if torch.cuda.is_available():
+                with warnings.catch_warnings():
+                    warnings.simplefilter('ignore', FutureWarning)
+                    torch.cuda.memory._set_allocator_settings('expandable_segments:True')
+        except Exception:
+            pass
         self.max_ctx = int(max_ctx)
+        assert 128 <= self.max_ctx <= 32768, 'max_ctx must be in [128, 32768]'
+        self.kv_dtype = str(kv_dtype).lower()
+        assert self.kv_dtype in ('fp32', 'bf16', 'fp8'), self.kv_dtype
+        self.kv_mode = {'fp32': 0, 'bf16': 1, 'fp8': 2}[self.kv_dtype]
         self.max_groups = self.max_ctx // 4 + 8
-        assert self.max_groups <= 4096, 'QSA score/select shared arrays support <=4096 groups (ctx<=16384)'
         self.ext = get_decode_ext()
         self.t0 = time.time(); self.verbose = verbose
         dev = self.device
         self.eps = EPS
+        self.side_stream = torch.cuda.Stream() if dev.type == 'cuda' else None
+        self.ev_mlp = torch.cuda.Event()
+        self.ev_router = torch.cuda.Event()
+        self.ev_act = torch.cuda.Event()
+        self.ev_shared = torch.cuda.Event()
         # ---- global symbol / codebook tables ----
         from welq.quant.moe_quant import deterministic_signs
         from welq.codebooks.col256 import make_emit
@@ -92,7 +174,7 @@ class Qwen4Engine:
         # ---- RoPE cos/sin table (text 1D positions, 32 freqs duplicated to 64) ----
         from transformers import AutoConfig
         from transformers.models.qwen4_moe.modeling_qwen4_moe import Qwen4MoeTextRotaryEmbedding
-        root_cfg = AutoConfig.from_pretrained(str(BASE), trust_remote_code=True)
+        root_cfg = AutoConfig.from_pretrained(str(self.model_dir), trust_remote_code=True)
         cfg = root_cfg.text_config if hasattr(root_cfg, 'text_config') and root_cfg.text_config is not None else root_cfg
         inv, _scale = Qwen4MoeTextRotaryEmbedding.compute_default_rope_parameters(cfg)
         freqs = (torch.arange(self.max_ctx + 8, device=dev, dtype=torch.float32)[:, None]
@@ -126,6 +208,9 @@ class Qwen4Engine:
             self._v2_pair0 = v2_emit[:, 0][Wp].astype(np.float32).copy()
             self._v2_pair1 = v2_emit[:, 1][Wp].astype(np.float32).copy()
             self._v2_Hn = had128_np()
+            self._v2_pair0_t = torch.from_numpy(self._v2_pair0).to(dev).contiguous()
+            self._v2_pair1_t = torch.from_numpy(self._v2_pair1).to(dev).contiguous()
+            self._v2_H_t = torch.from_numpy(self._v2_Hn.copy()).to(dev).contiguous()
             self.engram_levels = None; self.engram_H = None
         else:
             lut_bytes = open(self.ckpt_dir / 'engram_nf4_lut.bin', 'rb').read()
@@ -135,14 +220,7 @@ class Qwen4Engine:
             from welq.quant.engram_codec import had128_matrix
             self.engram_H = had128_matrix(dev, torch.float32).contiguous()
         engram_path = (self.ckpt_dir / 'engram_had128_nf4.bin').resolve()
-        # Keep the 10.56 GB Engram NF4 table in OS page cache and fetch random 66-byte rows with
-        # preadv into the pinned staging buffer.  NumPy fancy-indexing a memmap here costs ~2.3 ms
-        # per call for cold random rows; 16 preadv calls hit the warm page cache in ~10 us.
-        self.engram_fd = os.open(str(engram_path), os.O_RDONLY)
-        try:
-            os.posix_fadvise(self.engram_fd, 0, 0, os.POSIX_FADV_WILLNEED)
-        except Exception:
-            pass
+        self.engram_path = engram_path
         # ---- fixed final mixer ----
         fixed = torch.load(str(self.ckpt_dir / 'fixed_text.pt'), map_location='cpu', weights_only=False)['tensors']
         self.fixed = {
@@ -201,6 +279,7 @@ class Qwen4Engine:
                        shared_up=welq['mlp.shared_expert.up_proj.weight'],
                        shared_down=welq['mlp.shared_expert.down_proj.weight'],
                        router_gate_w=torch.cat((raw['mlp.gate.weight'], raw['mlp.shared_expert_gate.weight']), 0).contiguous())
+            lay['shared_gate']['sk'] = 8; lay['shared_up']['sk'] = 8
             if is_gdn:
                 self.n_gdn += 1
                 lay.update(
@@ -230,8 +309,14 @@ class Qwen4Engine:
                     k_norm_w=raw['self_attn.k_norm.weight'].contiguous(),
                     idx_qln=raw['self_attn.indexer.q_layernorm.weight'].contiguous(),
                     idx_kln=raw['self_attn.indexer.k_layernorm.weight'].contiguous(),
-                    kcache=torch.zeros((self.max_ctx, 2, 256), dtype=torch.float32, device=dev),
-                    vcache=torch.zeros((self.max_ctx, 2, 256), dtype=torch.float32, device=dev),
+                    kcache=torch.zeros((self.max_ctx, 2, 256),
+                                       dtype=torch.float32 if self.kv_mode == 0 else (torch.int16 if self.kv_mode == 1 else torch.uint8),
+                                       device=dev),
+                    vcache=torch.zeros((self.max_ctx, 2, 256),
+                                       dtype=torch.float32 if self.kv_mode == 0 else (torch.int16 if self.kv_mode == 1 else torch.uint8),
+                                       device=dev),
+                    kscale=torch.zeros((self.max_ctx, 2), dtype=torch.float32, device=dev),
+                    vscale=torch.zeros((self.max_ctx, 2), dtype=torch.float32, device=dev),
                     group_keys=torch.zeros((self.max_groups, 128), dtype=torch.float32, device=dev),
                     tail=torch.zeros((4, 128), dtype=torch.float32, device=dev),
                 )
@@ -274,17 +359,27 @@ class Qwen4Engine:
             if verbose and (L % 8 == 7 or L == 39):
                 print(f'[q4native] loaded L{L} wall {time.time()-self.t0:.1f}s vram {torch.cuda.memory_allocated()/2**30:.3f} GiB', flush=True)
         assert self.ple_meta is not None
-        # Synchronous page-cache warmup of the 10.56 GB Engram table after all layer files are loaded;
-        # guarantees random 16-row per-token lookups stay in RAM (~2-3 s additive load time).
-        if os.environ.get('WELQ_Q4_PREFETCH_ENGRAM', '1') != '0':
-            _buf = bytearray(32 * 1024 * 1024)
-            with open(engram_path, 'rb', buffering=0) as _f:
-                _mv = memoryview(_buf)
-                while True:
-                    _n = _f.readinto(_mv)
-                    if not _n:
-                        break
-            del _buf, _mv
+        # Load the 10.56 GB Engram table into anonymous host memory (not reclaimable page cache) so
+        # random 16-row per-token gathers are pure memcpy in ~1-2 us on every checkpoint/machine state.
+        _engram_bytes = int(engram_path.stat().st_size)
+        self.engram_table = np.empty(_engram_bytes, dtype=np.uint8)
+        _tmv = memoryview(self.engram_table)
+        _fd = os.open(str(engram_path), os.O_RDONLY)
+        try:
+            _pos = 0; _chunk = 32 * 1024 * 1024
+            while _pos < _engram_bytes:
+                _n = os.preadv(_fd, [_tmv[_pos:_pos + _chunk]], _pos)
+                if _n <= 0:
+                    raise IOError(f'short read of Engram table at {_pos}')
+                _pos += _n
+            try:
+                os.posix_fadvise(_fd, 0, 0, os.POSIX_FADV_DONTNEED)
+            except Exception:
+                pass
+        finally:
+            os.close(_fd)
+            del _tmv
+        self._engram_table_ptr = int(self.engram_table.ctypes.data)
         self.load_s = round(time.time() - self.t0, 2)
         # ---- preallocated activation / scratch buffers ----
         def f(n, shape=None):
@@ -305,7 +400,7 @@ class Qwen4Engine:
         self.q_proj = spans['q_proj']; self.k_proj = spans['k_proj']; self.v_proj = spans['v_proj']
         self.shared_gate = spans['shared_gate']; self.shared_up = spans['shared_up']; self.shared_down = spans['shared_down']
         # split-K partial buffers per dense output type (contiguous slices)
-        p_sizes = {'qkv':8192*8, 'z':4096*8, 'sub':2048*16, 'q_proj':8192*16, 'k_proj':512*16,
+        p_sizes = {'qkv':8192*16, 'z':4096*16, 'sub':2048*16, 'q_proj':8192*16, 'k_proj':512*16,
                    'v_proj':512*16, 'shared_gate':512*16, 'shared_up':512*16, 'shared_down':2048*4}
         self.partials = f(sum(p_sizes.values()))
         self.part_views = {}; off = 0
@@ -321,8 +416,7 @@ class Qwen4Engine:
         # PLE scratch
         self.ngram_emb = f(2048); self.ple_key_raw = f(8192); self.ple_key_n = f(8192)
         self.ple_query_n = f(8192); self.ple_value = f(2048); self.ple_gated = f(8192); self.ple_gated_n = f(8192)
-        self.ple_rows = torch.empty((16, 66), dtype=torch.uint8, device=dev)
-        self.ple_rows_flat = self.ple_rows.view(-1)
+        # (combined staged token+rows buffer allocated below with pinned host staging)
         # MoE scratch
         self.top8_ids = torch.empty(8, dtype=torch.int32, device=dev)
         self.top8_w = f(8)
@@ -333,31 +427,39 @@ class Qwen4Engine:
         self.gdn_b_view = self.gdn_ba[:32]
         self.gdn_a_view = self.gdn_ba[32:]
         self.y_gu = f(8 * 1024); self.y_part = f(8 * 2048)
+        self.y_gu_part = f(2 * 8 * 1024); self.xr_down = f(8 * 512)
         self.routed = f(2048); self.shared_gate = f(512); self.shared_up = f(512)
         self.shared_down = f(2048); self.xrot_act = f(512)
         self.final_mixed = f(2048)
         # step scalar / token / ngram host staging
         self.pos = torch.zeros(1, dtype=torch.int32, device=dev)
         self.kv_len = torch.zeros(1, dtype=torch.int32, device=dev)
-        self.input_tok = torch.zeros(1, dtype=torch.int32, device=dev)
         self.argmax_out = torch.zeros(1, dtype=torch.int32, device=dev)
-        self.argmax_pv = torch.empty(64, dtype=torch.float32, device=dev)
-        self.argmax_pi = torch.empty(64, dtype=torch.int32, device=dev)
+        self.argmax_pv = torch.empty(8192, dtype=torch.float32, device=dev)
+        self.argmax_pi = torch.empty(8192, dtype=torch.int32, device=dev)
         self.empty_f32 = torch.empty(0, dtype=torch.float32, device=dev)
-        self.hc_npart = f(32); self.hc_injpart = f(128)
+        self.hc_npart = f(64); self.hc_injpart = f(128)
         self.hc_bar_count = torch.zeros(1, dtype=torch.int32, device=dev)
         self.hc_bar_gen = torch.zeros(1, dtype=torch.int32, device=dev)
-        self.h_tok_t = torch.zeros(1, dtype=torch.int32, pin_memory=True)
-        self.h_rows_t = torch.zeros(16 * 66, dtype=torch.uint8, pin_memory=True)
-        self.h_tok_np = self.h_tok_t.numpy()
-        self.h_rows_np = self.h_rows_t.numpy()
+        # Single pinned staging buffer: [4-byte token][16 x 66-byte Engram rows].
+        nstage = 4 + 16 * 66
+        self._stage_t = torch.zeros(nstage, dtype=torch.uint8, pin_memory=True)
+        self._stage_dev = torch.empty(nstage, dtype=torch.uint8, device=dev).contiguous()
+        self.ple_rows = self._stage_dev[4:].view(16, 66)
+        self.ple_rows_flat = self.ple_rows.view(-1)
+        self.input_tok = self._stage_dev[:4].view(torch.int32)
+        self.h_tok_t = self._stage_t[:4].view(torch.int32)
+        self.h_rows_t = self._stage_t[4:]
+        self._stage_np = self._stage_t.numpy()
+        self._tok_np = self._stage_np[:4].view(np.int32)
+        self.h_tok_np = self._tok_np
+        self.h_rows_np = self._stage_np[4:]
         self._rows_mv = memoryview(self.h_rows_np).cast('B')
-        if self.engram_v2:
-            self.ngram_emb_t_t = torch.zeros(2048, dtype=torch.float32, pin_memory=True)
-            self._v2_out_np = self.ngram_emb_t_t.numpy().reshape(16, 128)
-            self._v2_rows_np = self.h_rows_np.reshape(16, 66)
-        else:
-            self.ngram_emb_t_t = None; self._v2_out_np = None; self._v2_rows_np = None
+        self._row_mvs = [self._rows_mv[i * 66:(i + 1) * 66] for i in range(16)]
+        self._stage_rows_ptr = int(self.h_rows_np.ctypes.data)
+        self._engram_offs_t = torch.empty(16, dtype=torch.int64)
+        self._engram_offs_np = self._engram_offs_t.numpy()
+        self.ngram_emb_t_t = None; self._v2_out_np = None; self._v2_rows_np = None
         if self.tb_mode is None: self.tb_mode = 0
         self._ple_mult = [int(x) & 0xFFFFFFFFFFFFFFFF for x in self.ple_meta['mult']]
         self._ple_vocab = [int(x) for x in self.ple_meta['vocab']]
@@ -365,16 +467,20 @@ class Qwen4Engine:
         self.hist = [EOS, EOS]
         self.graph = None
         self._warmed = False
+        # Preload Step-2 prefill kernels + 67.2 MB (<=128 MB) dequant scratchpad now so the
+        # first prefill_chunked call measures pure prefill, not one-time extension loading.
+        from welq.kernels.col256_gemv import get_gemv_ext
+        self._prefill_ext = get_gemv_ext(n_lut=1024)
+        self._w_scratch = torch.empty(33_600_000, dtype=torch.float16, device=dev)
+        self.load_s = round(time.time() - self.t0, 2)
         self.reset_state()
         if verbose:
             print(f'[q4native] ready {self.load_s}s vram {torch.cuda.memory_allocated()/2**30:.3f} GiB', flush=True)
 
     @staticmethod
     def _choose_sk(M, N):
-        if M >= 8192:
-            return 8
         if M >= 4096:
-            return 8
+            return 16
         if M >= 2048:
             return 16 if N >= 4096 else 4
         if M >= 512:
@@ -429,7 +535,8 @@ class Qwen4Engine:
         dn_p, dn_off, dn_su, dn_sv, dn_rate = pack_dir('down', rates, 2048, 512, 2048, 512)
         assert bool((gu_rate == dn_rate).all()), (L, 'gateup/down rate partitions differ')
         return dict(gu_packed=gu_p, gu_off=gu_off, gu_su=gu_su, gu_sv=gu_sv,
-                    dn_packed=dn_p, dn_off=dn_off, dn_su=dn_su, dn_sv=dn_sv, rate_of=gu_rate)
+                    dn_packed=dn_p, dn_off=dn_off, dn_su=dn_su, dn_sv=dn_sv, rate_of=gu_rate,
+                    gu_off_cpu=gu_off.cpu(), dn_off_cpu=dn_off.cpu(), rate_of_cpu=gu_rate.cpu())
 
     @staticmethod
     def _hc(raw, pfx):
@@ -448,6 +555,7 @@ class Qwen4Engine:
                 lay['ssm_state'].zero_(); lay['conv_state'].zero_()
             else:
                 lay['kcache'].zero_(); lay['vcache'].zero_()
+                lay['kscale'].zero_(); lay['vscale'].zero_()
                 lay['group_keys'].zero_(); lay['tail'].zero_()
             if lay['has_ple']:
                 lay['ple_conv_state'].zero_()
@@ -478,32 +586,36 @@ class Qwen4Engine:
         return [sgn2 % v[i] + o[i] for i in range(8)] + [sgn3 % v[i] + o[i] for i in range(8, 16)]
 
     def pre_step(self, token_id):
-        ids = self._ngram_ids(int(token_id))
-        mv = self._rows_mv
-        fd = self.engram_fd
-        for i in range(16):
-            os.preadv(fd, [mv[i * 66:(i + 1) * 66]], int(ids[i]) * 66)
-        self.h_tok_np[0] = int(token_id)
-        if self.engram_v2:
-            # vectorized CPU decode of 16x(64B L5-TB_circ payload + 2B fp16 scale) rows
-            rows = self._v2_rows_np
-            nb = rows[:, :64].astype(np.int64)
-            prev = np.empty_like(nb); prev[:, 0] = nb[:, 63]; prev[:, 1:] = nb[:, :63]
-            y = np.empty((16, 64, 2), dtype=np.float32)
-            y[:, :, 0] = self._v2_pair0[prev, nb]
-            y[:, :, 1] = self._v2_pair1[prev, nb]
-            sc = rows[:, 64:66].copy().view('<f2').reshape(16).astype(np.float32)
-            self._v2_out_np[:] = (y.reshape(16, 128) * sc[:, None]) @ self._v2_Hn
-            self.ngram_emb.copy_(self.ngram_emb_t_t, non_blocking=True)
-        else:
-            self.ple_rows_flat.copy_(self.h_rows_t, non_blocking=True)
-        self.input_tok.copy_(self.h_tok_t, non_blocking=True)
+        tok = int(token_id)
+        h = self.hist
+        h.append(tok)
+        h0, h1, h2 = h[-3], h[-2], h[-1]
+        e0 = 0 if h0 == EOS else -1
+        e1 = 1 if h1 == EOS else -1
+        maxs = 1 - (e0 if e0 > e1 else e1)
+        s0 = h2 if maxs >= 0 else EOS
+        s1 = h1 if maxs >= 1 else EOS
+        s2 = h0 if maxs >= 2 else EOS
+        MASK = 0xFFFFFFFFFFFFFFFF
+        m = self._ple_mult
+        mix2 = (((s0 & MASK) * m[0]) & MASK) ^ (((s1 & MASK) * m[1]) & MASK)
+        mix3 = (mix2 ^ (((s2 & MASK) * m[2]) & MASK)) & MASK
+        sgn2 = mix2 - (1 << 64) if (mix2 >> 63) else mix2
+        sgn3 = mix3 - (1 << 64) if (mix3 >> 63) else mix3
+        v = self._ple_vocab; o = self._ple_offs
+        offs = self._engram_offs_np
+        for i in range(8):
+            offs[i] = sgn2 % v[i] + o[i]
+            offs[i + 8] = sgn3 % v[i + 8] + o[i + 8]
+        self.ext.gather_rows_host(self._engram_table_ptr, self._stage_rows_ptr, self._engram_offs_t)
+        self._tok_np[0] = tok
+        # One contiguous H2D copy ships the token id and both Engram row formats.
+        self._stage_dev.copy_(self._stage_t, non_blocking=True)
 
     # ---------------- forward kernels ----------------
     def _hc_prep(self, hc, out_mixed, out_inj):
         ext = self.ext; h = self.h; eps = self.eps
-        ext.hc_norm_inj(h, hc['norm'], self.empty_f32, self.hc_normed, out_inj, eps, self.empty_f32)
-        ext.hc_down_split(self.hc_normed, hc['down'], self.hc_w, out_inj, 256, 8192)
+        ext.hc_norm_down_fused(h, hc['norm'], hc['down'], self.hc_normed, self.hc_w, out_inj, 1, eps)
         ext.gemv_bf16(self.hc_w, hc['up'], self.hc_up, 8192, 256, 0, 0)
         ext.hc_mix_prewht(self.hc_normed, self.hc_up, self.signs[2048], out_mixed, self.xrot_mixed)
 
@@ -513,20 +625,22 @@ class Qwen4Engine:
 
     def _forward_ops(self):
         ext = self.ext; sg = self.signs; eps = self.eps
-        # embed repeat -> h
-        ext.embed(self.embed, self.input_tok, self.h, 2048)
-        # Engram decode -> ngram_emb (v2 rows already decoded in pre_step)
-        if not self.engram_v2:
-            ext.engram_decode(self.ple_rows, self.engram_levels, self.engram_H, self.ngram_emb)
+        # Fused embedding repeat (h) + Engram NF4/v2 decode (ngram_emb) in one launch
+        if self.engram_v2:
+            ext.embed_engram_v2(self.embed, self.input_tok, self.h, 2048, self.ple_rows,
+                                self._v2_pair0_t, self._v2_pair1_t, self._v2_H_t, self.ngram_emb)
+        else:
+            ext.embed_engram_v1(self.embed, self.input_tok, self.h, 2048, self.ple_rows,
+                                self.engram_levels, self.engram_H, self.ngram_emb)
         for lay in self.layers:
             if lay['has_ple']:
-                ext.gemv_bf16(self.ngram_emb, lay['ple_key'], self.ple_key_raw, 8192, 2048, 0, 0)
-                ext.gemv_bf16(self.ngram_emb, lay['ple_val'], self.ple_value, 2048, 2048, 0, 0)
-                ext.rmsnorm(self.ple_key_raw, lay['ple_norm_key'], self.ple_key_n, 2048, 4, 0, eps)
-                ext.rmsnorm(self.h, lay['ple_norm_query'], self.ple_query_n, 2048, 4, 0, eps)
-                ext.ple_gate(self.ple_key_n, self.ple_query_n, self.ple_value, self.ple_gated)
-                ext.rmsnorm(self.ple_gated, lay['ple_norm_conv'], self.ple_gated_n, 2048, 4, 0, eps)
-                ext.ple_short_conv(self.ple_gated, self.ple_gated_n, lay['ple_conv'], lay['ple_conv_state'], self.h, 8192)
+                ext.gemv_bf16_dual(self.ngram_emb, lay['ple_key'], self.ple_key_raw, 8192,
+                                   lay['ple_val'], self.ple_value, 2048, 2048)
+                ext.rmsnorm_dual(self.ple_key_raw, lay['ple_norm_key'], self.ple_key_n,
+                                 self.h, lay['ple_norm_query'], self.ple_query_n, 2048, 4, eps)
+                ext.ple_gate_norm_conv(self.ple_key_n, self.ple_query_n, self.ple_value,
+                                       lay['ple_norm_conv'], lay['ple_conv'], lay['ple_conv_state'],
+                                       self.h, 8192, eps)
             # attention HC
             self._hc_prep(lay['attn_hc'], self.mixed, self.inj)
             if lay['type'] == 'gdn':
@@ -534,12 +648,12 @@ class Qwen4Engine:
                                  self.qkv_proj, self.part_views['qkv'], 8192,
                                  lay['z']['packed'], lay['z']['su'], lay['z']['sv'], sg[4096],
                                  self.z_proj, self.part_views['z'], 4096, 2048, lay['qkv']['sk'], self.lut10, self.tb_mode)
-                ext.dense_epi2(self.part_views['qkv'], lay['qkv']['su'], sg[8192], self.qkv_proj, 8192, lay['qkv']['sk'],
-                               self.part_views['z'], lay['z']['su'], sg[4096], self.z_proj, 4096, lay['z']['sk'])
-                ext.gemv_bf16(self.mixed, lay['ba_w'], self.gdn_ba, 64, 2048, 1, 0)
-                ext.gdn_conv(self.qkv_proj, lay['conv_w'], lay['conv_state'], self.qkv_conv, 8192)
-                ext.gdn_recurrent(self.qkv_conv, self.z_proj, self.gdn_b_view, self.gdn_a_view, lay['A_log'], lay['dt_bias'],
-                                  lay['norm_w'], lay['ssm_state'], self.gdn_norm, eps)
+                ext.gdn_epi2_convba(self.part_views['qkv'], lay['qkv']['su'], sg[8192], self.qkv_proj, lay['qkv']['sk'],
+                                    self.part_views['z'], lay['z']['su'], sg[4096], self.z_proj, lay['z']['sk'],
+                                    lay['conv_w'], lay['conv_state'], self.qkv_conv,
+                                    self.mixed, lay['ba_w'], self.gdn_ba)
+                ext.gdn_recurrent2(self.qkv_conv, self.z_proj, self.gdn_b_view, self.gdn_a_view, lay['A_log'], lay['dt_bias'],
+                                   lay['norm_w'], lay['ssm_state'], self.gdn_norm, eps)
                 ext.prewht(self.gdn_norm, sg[4096], self.xrot_out, 4096, 2048)
                 self._dense_kernel(lay['oproj'], self.xrot_out, self.sub, self.part_views['sub'])
                 ext.dense_epi_addinj(self.part_views['sub'], lay['oproj']['su'], sg[2048], self.h, self.inj, 2048, lay['oproj']['sk'])
@@ -550,20 +664,19 @@ class Qwen4Engine:
                                  self.k_proj, self.part_views['k_proj'], 512,
                                  lay['v_proj']['packed'], lay['v_proj']['su'], lay['v_proj']['sv'], sg[512],
                                  self.v_proj, self.part_views['v_proj'], 512, 2048, 16, self.lut10, self.tb_mode)
-                ext.dense_epi3(self.part_views['q_proj'], lay['q_proj']['su'], sg[8192], self.q_proj, 8192, lay['q_proj']['sk'],
-                               self.part_views['k_proj'], lay['k_proj']['su'], sg[512], self.k_proj, 512, lay['k_proj']['sk'],
-                               self.part_views['v_proj'], lay['v_proj']['su'], sg[512], self.v_proj, 512, lay['v_proj']['sk'])
-                ext.qsa_q_norm_rope(self.q_proj, lay['q_norm_w'], self.cos_tab, self.sin_tab, self.pos,
-                                    self.qbuf, self.gatebuf, eps)
-                ext.qsa_kv_norm_rope_cache(self.k_proj, self.v_proj, lay['k_norm_w'], self.cos_tab, self.sin_tab,
-                                           self.pos, lay['kcache'], lay['vcache'], self.max_ctx, eps)
-                ext.gemv_int8(self.mixed, lay['idx_q'], lay['idx_scale'], self.qk_out, 640, 2048)
-                ext.qsa_indexer_q(self.qk_out, lay['idx_qln'], self.cos_tab, self.sin_tab, self.pos, self.qidx, eps)
-                ext.qsa_indexer_k_update(self.qk_out, lay['idx_kln'], self.cos_tab, self.sin_tab, self.pos,
-                                         lay['tail'], lay['group_keys'], eps)
-                ext.qsa_select(self.qidx, lay['group_keys'], self.qsa_scores, self.pos, self.qsa_sel, self.max_groups)
-                ext.qsa_attn_pass1(self.qbuf, lay['kcache'], lay['vcache'], self.qsa_sel, self.pos,
-                                   self.qsa_pacc, self.qsa_pm, self.qsa_pl)
+                ext.qsa_epi3_idx(self.part_views['q_proj'], lay['q_proj']['su'], sg[8192], self.q_proj,
+                                 lay['q_proj']['sk'], self.part_views['k_proj'], lay['k_proj']['su'],
+                                 sg[512], self.k_proj, lay['k_proj']['sk'], self.part_views['v_proj'],
+                                 lay['v_proj']['su'], sg[512], self.v_proj, lay['v_proj']['sk'],
+                                 self.mixed, lay['idx_q'], lay['idx_scale'], self.qk_out)
+                ext.qsa_post_fused(self.q_proj, lay['q_norm_w'], self.k_proj, self.v_proj, lay['k_norm_w'],
+                                   self.cos_tab, self.sin_tab, self.pos, lay['kcache'], lay['vcache'],
+                                   lay['kscale'], lay['vscale'], self.qbuf, self.gatebuf, self.qk_out,
+                                   lay['idx_qln'], lay['idx_kln'], self.qidx, lay['tail'], lay['group_keys'],
+                                   eps, self.kv_mode)
+                ext.qsa_select(self.qidx, lay['group_keys'], self.qsa_scores, self.pos, self.qsa_sel, self.max_groups, self.hc_bar_count, self.hc_bar_gen)
+                ext.qsa_attn_pass1(self.qbuf, lay['kcache'], lay['vcache'], lay['kscale'], lay['vscale'],
+                                   self.qsa_sel, self.pos, self.qsa_pacc, self.qsa_pm, self.qsa_pl, self.kv_mode)
                 ext.qsa_attn_pass2(self.qsa_pacc, self.qsa_pm, self.qsa_pl, self.attn_raw)
                 ext.gate_prewht4096(self.attn_raw, self.gatebuf, sg[4096], self.xrot_out)
                 self._dense_kernel(lay['o_proj'], self.xrot_out, self.sub, self.part_views['sub'])
@@ -571,31 +684,39 @@ class Qwen4Engine:
             # MLP HC
             self._hc_prep(lay['mlp_hc'], self.mixed, self.inj)
             ex = lay['experts']
-            ext.dense_multi2(lay['shared_gate']['packed'], lay['shared_gate']['su'], self.xrot_mixed, lay['shared_gate']['sv'], sg[512],
-                             self.shared_gate, self.part_views['shared_gate'], 512,
-                             lay['shared_up']['packed'], lay['shared_up']['su'], lay['shared_up']['sv'], sg[512],
-                             self.shared_up, self.part_views['shared_up'], 512, 2048, 16, self.lut10, self.tb_mode)
-            ext.dense_epi2(self.part_views['shared_gate'], lay['shared_gate']['su'], sg[512], self.shared_gate, 512, lay['shared_gate']['sk'],
-                           self.part_views['shared_up'], lay['shared_up']['su'], sg[512], self.shared_up, 512, lay['shared_up']['sk'])
-            ext.act_prewht512(self.shared_gate, self.shared_up, sg[512], self.xrot_act)
+            # shared expert gate/up dense GEMVs + router BF16 GEMV in one launch (router
+            # blocks run concurrently with the 64 dense split-K blocks)
+            ext.dense_multi2_shared_router(lay['shared_gate']['packed'], lay['shared_gate']['su'],
+                                           lay['shared_gate']['sv'], sg[512], self.part_views['shared_gate'],
+                                           lay['shared_up']['packed'], lay['shared_up']['su'],
+                                           lay['shared_up']['sv'], sg[512], self.part_views['shared_up'],
+                                           self.xrot_mixed, self.lut10, 2048,
+                                           self.mixed, lay['router_gate_w'], self.router_gate_out, self.tb_mode,
+                                           lay['shared_gate']['sk'])
+            # Fused single launch: shared-MLP epilogue/Had512 (block 64) + topk/split-N gateup (blocks 0..63)
+            ext.mlp_moe_gateup_split(self.part_views['shared_gate'], lay['shared_gate']['su'],
+                                     self.part_views['shared_up'], lay['shared_up']['su'],
+                                     sg[512], sg[512], self.xrot_act, lay['shared_gate']['sk'], lay['shared_up']['sk'],
+                                     ex['gu_packed'], ex['gu_off'], ex['gu_sv'], self.xrot_mixed,
+                                     self.router_logits, self.top8_ids, self.top8_w, ex['rate_of'],
+                                     self.y_gu_part, self.lut7, self.lut10, self.tb_mode)
             self._dense_kernel(lay['shared_down'], self.xrot_act, self.shared_down, self.part_views['shared_down'])
-            ext.gemv_bf16(self.mixed, lay['router_gate_w'], self.router_gate_out, 257, 2048, 1, 0)
-            ext.router_topk(self.router_logits, self.top8_ids, self.top8_w)
-            ext.moe_gateup_mixed(ex['gu_packed'], ex['gu_off'], ex['gu_su'], ex['gu_sv'], sg[1024],
-                                 self.xrot_mixed, self.top8_ids, ex['rate_of'], self.y_gu, self.lut7, self.lut10, self.tb_mode)
-            ext.moe_down_mixed(ex['dn_packed'], ex['dn_off'], ex['dn_su'], ex['dn_sv'], sg[2048],
-                               self.y_gu, sg[512], self.top8_ids, self.top8_w, ex['rate_of'], self.y_part,
-                               self.lut7, self.lut10, self.tb_mode)
+            ext.moe_gateup_epi_prep(self.y_gu_part, ex['gu_su'], ex['dn_sv'], sg[1024], sg[512],
+                                    self.top8_ids, self.y_gu, self.xr_down)
+            ext.moe_down_fast(ex['dn_packed'], ex['dn_off'], ex['dn_su'], sg[2048], self.xr_down,
+                              self.top8_ids, self.top8_w, ex['rate_of'], self.y_part,
+                              self.lut7, self.lut10, self.tb_mode)
             ext.moe_shared_epi_combine(self.part_views['shared_down'], lay['shared_down']['su'], sg[2048],
                                        self.y_part, self.shared_gate_logit, self.h, self.inj, 2048, lay['shared_down']['sk'])
-        # final mixer (no combine) + fused lm_head pre-rotation
-        ext.hc_norm_inj(self.h, self.fixed['norm'], self.empty_f32, self.hc_normed, self.empty_f32, eps, self.empty_f32)
-        ext.gemv_bf16(self.hc_normed, self.fixed['down'], self.hc_w, 256, 8192, 3, 1)
+        # final mixer (no combine) + lm_head pre-rotation
+        ext.hc_norm_down_fused(self.h, self.fixed['norm'], self.fixed['down'], self.hc_normed,
+                               self.hc_w, self.inj, 0, eps)
         ext.gemv_bf16(self.hc_w, self.fixed['up'], self.hc_up, 8192, 256, 0, 0)
         ext.hc_mix_prewht(self.hc_normed, self.hc_up, self.empty_f32, self.final_mixed, self.lm_xrot)
         # INT6 lm_head + argmax + position increment
-        ext.lmhead_int6_fast(self.lm_payload, self.lm_scales, self.lm_xrot, self.logits, self.V, 1024)
-        ext.argmax(self.logits, self.V, self.argmax_out, self.argmax_pv, self.argmax_pi)
+        ext.lmhead_int6_fast(self.lm_payload, self.lm_scales, self.lm_xrot, self.logits, self.V, 1024,
+                             self.argmax_pv, self.argmax_pi)
+        ext.argmax_warps_fin(self.argmax_pv, self.argmax_pi, 8192, self.argmax_out)
         ext.step_end(self.pos, self.kv_len)
 
     def capture_graph(self):
@@ -626,6 +747,10 @@ class Qwen4Engine:
         if sync:
             torch.cuda.synchronize()
         return self
+
+    def prefill_chunked(self, token_ids, chunk_size=128):
+        from welq.engine.qwen4_prefill import prefill_chunked as _pc
+        return _pc(self, token_ids, chunk_size=chunk_size)
 
     def get_argmax(self):
         return int(self.argmax_out.item())

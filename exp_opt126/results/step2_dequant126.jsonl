@@ -1,0 +1,1 @@
+{"M": 512, "N": 2048, "bf16_cos": 0.9999956488609314, "bf16_max_abs": 0.008953511714935303, "bf16_rel": 0.002955036237835884, "dequant_us": 6.75, "kind": "step2_dequant126", "matrix": "v125 layer00 mlp.shared_expert.gate_proj", "pass_cos": true, "pass_kernel_present": true, "pass_scratch": true, "scratchpad_fp16_elems": 33600000, "scratchpad_limit_mb": 128, "scratchpad_mb": 67.2}

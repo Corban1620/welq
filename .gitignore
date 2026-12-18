@@ -13,6 +13,8 @@ __pycache__/
 *.gpu
 *.hip
 !welq/kernels/*.hip
+welq/kernels/*_hip.hip
 !welq/models/
 !welq/models/registry.py
 hf_cache/
+.welq_build/

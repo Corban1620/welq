@@ -2,7 +2,7 @@
 
 Research code for **strictly-packed ~2.006 bpw weight quantization**, prototyped on
 Qwen3-8B and extended to **Qwen4-35B-A3B (MoE + Engram)** on a single AMD RX 9070 XT
-(gfx1201, 16 GB VRAM). Across 125 experiments:
+(gfx1201, 16 GB VRAM). Across 126 experiments:
 **Phase 1 (exp1–96)** built the pure-PyTorch quantization harness and Sphere8/Col256
 checkpoints (`v88`, `v89`, `v92`, locked `v95`); **Phase 2 (exp94–110)** moved to
 native gfx1201 HIP kernels, codebook bake-offs, and the `Par-v5` warp-coalesced decode
@@ -89,6 +89,8 @@ generalization, downstream zero-shot accuracy, and wall-clock throughput rather 
 overfitting to one benchmark or one model.
 
 **Phase 5C (exp125)** rebuilt the deleted 66 B/row WELQ-Engram-v2 file deterministically (10,560,236,544 B) and ran its free full Mia-11 eval on read-only v121: KL 0.084883 / Top-1 93.145% / PPL 2.1547 (vs v121 0.084708/93.119%, Mia 12GB 0.088267; 4/11 and 10/11 domain KL wins). It then locked the fast TB_circ matrix-wrap kernel (K_WRAP=32; the requested 16-step version failed the 0.015 dB tolerance on 3/4 G_test configs, while wrap32 passes 4/4 with ΔSQNR within ±0.013 dB, 0 bit_error, 0 decode maxdiff, closure 0 bad, wall 1.13–1.20x Z0; T=64 Engram preserves full wrap), locked L25 recipe `F2_P2` (`F2_A2_Mix_TB`, gamma `P2B16`) with J_proxy 0.070998 vs v123 0.071344 and Mia v2 0.070673 at 185.53 s/layer and max RMS 28.87%, and built the 40-layer `welq_qwen4_35b_16gb_v125` checkpoint with WELQ-Engram-v2: GPU text excl./incl. lm_head 12,909,342,720 / 13,291,258,880 B (<= 12,909,355,024 / 13,291,275,284), Engram 10,560,236,544 B, 40/40 bit_error 0.0, zero sidecars, zero cal_long leakage. Full 116,007-token v125: KL 0.057042 / Top-1 94.576% / PPL 2.1468 vs Mia v2-16GB 0.058186/94.466% and Mia v3-16GB 0.060386/94.278% (7/11 and 8/11 domain KL wins; quality gate HONEST FAIL). Native engine parity 128/128 greedy matches (cos >= 1.000002), graph-vs-eager max|diff| 0.0, live wall 101.60/97.47/97.05 tok/s @ctx128/2048/8192, peak VRAM 12.899 GiB, 0 priv/spills; overall release verdict HONEST FAIL.
+
+**Phase 6A (exp126)** completed the engine-only step (no checkpoint/quantization changes): Step 1 fused pure-native decode on v125/v121 (120.50/116.86/115.02 and 122.43/118.77/117.42 tok/s @ctx128/2048/8192, graph-vs-eager max abs diff 0.0, exact-FP32 128/128 greedy parity each, profile 1076→760 graph nodes, 133+298=431 compiled HIP functions all 0 priv/spills); Step 2 layer-major `prefill_chunked` with 67.2 MB scratchpad at 1,145–1,649 tok/s across 2K/8K × chunk128/256 × both ckpts (prefill-vs-decode cos >=1.0000015, rel <=0.000401, 32/32 greedy; peak VRAM <=13.567 GiB v125 / <=11.691 GiB v121); Step 3 `max_ctx=32768` + native per-(token,head) FP8 E4M3 KV cache (bf16-vs-fp8 ctx2048 prefill logits cos 1.0, first-step cos 0.999971, KV-cache cos 0.999661, 32/32 greedy; Mia-11 smoke KL 0.058719 bf16 → 0.058984 fp8, |ΔKL| 0.000265 <=0.001; v125 fp8 ctx16384/32768 live HIP-Graph 115.39/113.28 tok/s peak 13.963/14.735 GiB <=15.2) and clean `python -m welq.cli` smoke; full tables in `exp_opt126/README.md`.
 
 ## Headline results (paired 20×1024 windows, 20,460 scored tokens vs BF16 teacher)
 
@@ -341,12 +343,13 @@ plus `exp_opt2/fastcore/` shared infrastructure); single `main` branch.
   (107–111), the Phase-3B surgical patch audit + Split-KV/INT8-lm_head engine
   upgrade (112), and the Phase-3C KLD autopsy + full sequential H_q replay build of
   ALL-GREEN v113 (113).
-- `exp_opt114/` … `exp_opt125/` — Phase 4–5C Qwen4-35B-A3B production package (`welq/`),
+- `exp_opt114/` … `exp_opt126/` — Phase 4–6A Qwen4-35B-A3B production package (`welq/`),
   multi-BPW Col256/HIP kernels, cal_long sequential builds v118/v121/v123/v125, the native
-  Qwen4 decode engine, the exp124 Phase 5B codec/Engram/L25 pilot (no 40-layer build), and
-  the exp125 Phase 5C fast TB_circ L25 bake-off, 40-layer TB_circ v125 + WELQ-Engram-v2
-  build, full Mia-11 showdown, and parity/bench/audit (each README is generated from its
-  `results/*.jsonl`).
+  Qwen4 decode engine, the exp124 Phase 5B codec/Engram/L25 pilot (no 40-layer build), the
+  exp125 Phase 5C fast TB_circ L25 bake-off, 40-layer TB_circ v125 + WELQ-Engram-v2 build,
+  full Mia-11 showdown, and parity/bench/audit, and the exp126 Phase 6A engine-only step
+  (fused decode, chunked layer-major `prefill_chunked`, `max_ctx=32768` + FP8 E4M3 KV cache,
+  and `welq.cli`; each README is generated from its `results/*.jsonl`).
 - Per-experiment `results/*.jsonl` are the durable record; every README table is
   generated programmatically from them. Model weights, packed checkpoints (`*.pt`),
   gram caches and eval model copies (`work/`, `models/`) are gitignored — rebuild them
@@ -783,6 +786,23 @@ tables/verdict are in `exp_opt124/README.md` via `exp_opt124/scripts/make_tables
 
 **exp125 Phase 5C** completed the fast TB_circ L25 bake-off and, on the hard lock rule, built `v125`.
 Free Step 0: deterministic WELQ-Engram-v2 full table rebuild + cal_long v2 compact table; wrap G_test (honest 16-step tolerance failure documented in `exp_opt125/README.md`, kernel locked at wrap32); L25 5 recipes (1 pass) winner `F2_P2`. Step 1: 40/40 layers verified from disk, bit_error 0.0, repack equal, byte ceilings met, no sidecars, zero leakage, protected MD5s/snapshots unchanged; native `gemv_col256.hip` TB/fractional dense and fused Top-8 MoE parity passes (cos >=0.999999, rel_L2<=1e-5), resource audits 0 priv/spills across 51 viterbi + 257 gemv-l10 + 249 gemv-l7 functions. Step 2: full Mia-11 showdown and native engine parity/bench/audit: v125 Overall KL 0.057042 / Top-1 94.576% beats both Mia v2-16GB (0.058186 / 94.466%) and Mia v3-16GB (0.060386 / 94.278%) on Overall KL and Top-1, but domain KL wins are **7/11 vs Mia v2-16GB and 8/11 vs Mia v3-16GB**, missing the `>=9/11` domain-win requirement -> **release quality gate HONEST FAIL**; engine parity 128/128, step-0 cos >= 1.000002, graph-vs-eager max|diff| 0.0, live 101.60/97.47/97.05 tok/s at ctx128/2048/8192, peak VRAM 12.899 GiB, 67/67 engine decode functions 0 priv/spills -> **engine gate PASS**. All generated tables/verdict are in `exp_opt125/README.md` via `exp_opt125/scripts/make_tables125.py` from `exp_opt125/results/*.jsonl`.
+
+<!-- EXP126_BEGIN -->
+### Qwen4-35B-A3B Phase 6A engine/prefill (exp126: Step 1 fusion, Step 2 chunked prefill, Step 3 FP8/32K/CLI)
+
+**exp126 Phase 6A engine-only PASS** (no checkpoint/quantization changes): Step 1 fused pure-native decode, Step 2 chunked layer-major prefill, Step 3 `max_ctx=32768` + native FP8 E4M3 KV cache + clean `welq.cli`. All rows below are generated from `exp_opt126/results/*.jsonl` by `exp_opt126/make_tables126.py`; full tables, assertions and reproduction commands are in `exp_opt126/README.md`.
+
+| Area | Result |
+|---|---|
+| Step 1 decode graph wall tok/s (v125 / v121) | 120.50 / 122.43 @ctx128; 116.86 / 118.77 @ctx2048; 115.02 / 117.42 @ctx8192; graph-vs-eager max abs diff 0.0 all 6; exact-FP32 parity 128/128 greedy each |
+| Step 1 HIP kernel audit | 431 compiled functions (`qwen4_decode.hip` + `gemv_col256.hip`): 0 priv / 0 VGPR spills / 0 SGPR spills; profile nodes 1076 -> 760 |
+| Step 2 `prefill_chunked` 2K / 8K tok/s | v125 c128 1145.4/1278.6, c256 1554.8/1643.9; v121 c128 1155.2/1283.5, c256 1570.2/1649.1; parity cos >= 1.0000015, rel <= 0.000401, 32/32 greedy |
+| Step 2 peak VRAM (GiB alloc / reserved) | v125 max 13.567 / 13.590 (<=14.5); v121 max 11.691 / 11.713 (<=12.5) |
+| Step 3 FP8 E4M3 KV ctx 2048 | bf16-vs-fp8 prefill logits cos 1.000000, first-step cos 0.999971, KV-cache cos 0.999661, greedy 32/32 |
+| Step 3 Mia-11 smoke | bf16 KL 0.058719 vs fp8 KL 0.058984; abs dKL 0.000265 <= 0.001; Top-1 94.907% / 94.926% |
+| Step 3 v125 max_ctx 32768 fp8 | ctx16384: prefill 1351.6 tok/s, graph 115.39 tok/s, peak 13.963/13.998 GiB; ctx32768: prefill 1158.3 tok/s, graph 113.28 tok/s, peak 14.735/14.779 GiB (<=15.2) |
+| CLI smoke (v125 fp8) | response `William Shakespeare was the author of the play Romeo and Juliet. He was born in`; prefill 23.3 tok/s, decode 120.3 tok/s, peak VRAM 12.903/12.945 GiB |
+<!-- EXP126_END -->
 
 ## License
 
