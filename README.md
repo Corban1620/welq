@@ -54,15 +54,14 @@ engine parity 128/128, graph max|diff| 0.0, **ALL-GREEN PASS** (`exp_opt/exp_opt
 | Mia EXL3-v3-16GB | 16GB | 0.060386 | 94.278% | 2.1407 | baseline |
 | WELQ v125 | 16GB | 0.057042 | 94.576% | 2.1468 | Phase 5C; TB_circ + Engram-v2 |
 | WELQ v127 | 16GB | 0.047503 | 94.962% | 2.1311 | Phase 6B; fairness cal_bal |
-
 ### Qwen4-35B-A3B — live single-graph decode (unchanged exp126 exp128 engine, 128 generated tokens, heated)
 
-| checkpoint | kv dtype | ctx | graph tok/s | eager tok/s | peak VRAM GiB | max|diff| |
+| checkpoint | kv dtype | ctx | graph tok/s | eager tok/s | peak VRAM GiB | max\|diff\| |
 | --- | --- | --- | --- | --- | --- | --- |
-| **v128** | bf16 | 128 | **123.32** | 119.24 | 11.133 | 0.0 |
-| **v128** | bf16 | 2048 | **118.45** | 114.18 | 11.228 | 0.0 |
-| **v128** | bf16 | 8192 | **117.45** | 113.18 | 11.536 | 0.0 |
-| **v128** | fp8 | 32768 | **115.99** | 112.23 | 12.168 | 0.0 |
+| v128 | bf16 | 128 | 123.32 | 119.24 | 11.133 | 0.0 |
+| v128 | bf16 | 2048 | 118.45 | 114.18 | 11.228 | 0.0 |
+| v128 | bf16 | 8192 | 117.45 | 113.18 | 11.536 | 0.0 |
+| v128 | fp8 | 32768 | 115.99 | 112.23 | 12.168 | 0.0 |
 
 ### Qwen3-8B — paired 20×1024 windows (20,460 scored tokens vs BF16 teacher)
 
