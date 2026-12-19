@@ -24,6 +24,10 @@ CKPTS = {'v127': V127, 'v128': V128}
 def bench_prompt(sess, prompt, sampled, seed, n=NTARGET, warm=WARM):
     gen = None
     if sampled:
+        # Paired reproducible RNG stream per prompt/mode: the native sampler derives
+        # per-call seeds from (generator.initial_seed(), ctr), so reset ctr at prompt start.
+        if getattr(sess, 'sampler', None) is not None:
+            sess.sampler._ctr = 0
         gen = torch.Generator(device=sess.eng.device).manual_seed(int(seed))
         sess.prefill_cached(prompt, chunk_size=256, cache=None, sync=True,
                             sample=True, temperature=TEMP, top_p=TOP_P, top_k=TOP_K,
@@ -65,7 +69,7 @@ def bench_prompt(sess, prompt, sampled, seed, n=NTARGET, warm=WARM):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--ckpts', default='v127,v128')
-    ap.add_argument('--conf-thresh', type=float, default=0.6)
+    ap.add_argument('--conf-thresh', type=float, default=0.94)
     ap.add_argument('--n', type=int, default=NTARGET)
     args = ap.parse_args()
     if OUT.exists():
@@ -92,17 +96,21 @@ def main():
             for mode, cth, suf in modes:
                 sess.conf_thresh = cth; sess.suffix_draft = bool(suf); sess.kmax = 5
                 sess._fixed = (cth is None and not suf)
+                if sess._fixed:
+                    sess.K = 2; sess.M = 3; sess.ver = sess._get_ver(3)
+                else:
+                    sess.K = 2; sess.M = 3; sess.ver = sess._get_ver(3)
                 sess.suffix = SuffixDrafter(max_k=5) if suf else None
                 sess.stats = []
                 for pi, p in enumerate(p24):
-                    seed = 700000 + pi * 31 + (100 if sampled else 0) + (11 if mode == 'fixed_k2' else (23 if mode == 'conf_k1_5' else 37))
+                    seed = 700000 + pi * 31 + (100 if sampled else 0)
                     r = bench_prompt(sess, p['prompt'], sampled, seed, n=args.n)
                     append(OUT, dict(kind='bench135', ckpt=cname, temp=tag, mode=mode,
                                      prompt_set='mia11', idx=pi, domain=p['domain'],
                                      category=p['category'], prompt_tokens=p['prompt_tokens'],
                                      conf_thresh=(cth if cth is not None else None), **r))
                 for ci, cp in enumerate(code_prompts):
-                    seed = 800000 + ci * 41 + (100 if sampled else 0) + (11 if mode == 'fixed_k2' else (23 if mode == 'conf_k1_5' else 37))
+                    seed = 800000 + ci * 41 + (100 if sampled else 0)
                     r = bench_prompt(sess, cp['prompt'], sampled, seed, n=args.n)
                     append(OUT, dict(kind='bench135', ckpt=cname, temp=tag, mode=mode,
                                      prompt_set='code_edit', idx=ci, domain=cp['name'],

@@ -86,23 +86,34 @@ class Qwen4Verify:
         self.logits_m = torch.zeros((self.M, eng.V), dtype=torch.float32, device=dev)
         self.argmax_m = torch.zeros(self.M, dtype=torch.int32, device=dev)
         self.pv_m = f((self.M, 8192)); self.pi_m = torch.zeros((self.M, 8192), dtype=torch.int32, device=dev)
-        # rollback backups (1 slot <=65MB)
+        # rollback backups (1 slot <=65MB), shared across all verify-M objects attached
+        # to the same engine (exp135: rollback graphs capture stable shared pointers,
+        # avoiding 4 extra 63 MB backup copies for M=2..6).
         self.ssm_bak = {}; self.conv_bak = {}; self.ple_bak = {}; self.tail_bak = {}
+        bak_cache = getattr(eng, '_verify_bak_cache', None)
+        if bak_cache is None:
+            bak_cache = {}; eng._verify_bak_cache = bak_cache
+        def _shared(key, template):
+            t = bak_cache.get(key)
+            if t is None:
+                t = torch.empty_like(template); bak_cache[key] = t
+            return t
         backup_bytes = 0
         for L, lay in enumerate(eng.layers):
             if lay['type'] == 'gdn':
-                self.ssm_bak[L] = torch.empty_like(lay['ssm_state'])
+                self.ssm_bak[L] = _shared(('ssm', L), lay['ssm_state'])
                 backup_bytes += lay['ssm_state'].numel() * 4
-                self.conv_bak[L] = torch.empty_like(lay['conv_state'])
+                self.conv_bak[L] = _shared(('conv', L), lay['conv_state'])
                 backup_bytes += lay['conv_state'].numel() * 4
             if lay['has_ple']:
-                self.ple_bak[L] = torch.empty_like(lay['ple_conv_state'])
+                self.ple_bak[L] = _shared(('ple', L), lay['ple_conv_state'])
                 backup_bytes += lay['ple_conv_state'].numel() * 4
             if lay['type'] == 'qsa':
-                self.tail_bak[L] = torch.empty_like(lay['tail'])
+                self.tail_bak[L] = _shared(('tail', L), lay['tail'])
                 backup_bytes += lay['tail'].numel() * 4
-        self.pos_bak = torch.zeros(1, dtype=torch.int32, device=dev)
-        self.kvl_bak = torch.zeros(1, dtype=torch.int32, device=dev)
+        self.pos_bak = _shared(('pos',), torch.zeros(1, dtype=torch.int32, device=dev))
+        self.kvl_bak = _shared(('kvl',), torch.zeros(1, dtype=torch.int32, device=dev))
+        self.bonus_m = torch.zeros(1, dtype=torch.int32, device=dev)
         backup_bytes += 8
         self.backup_bytes = int(backup_bytes)
         # saved per-layer accepted-prefix inputs for fast exact rollback replay
@@ -111,8 +122,26 @@ class Qwen4Verify:
         self.save_qkv = torch.empty((len(self.gdn_layers), self.M, 8192), dtype=torch.float32, device=dev)
         self.save_ba = torch.empty((len(self.gdn_layers), self.M, 64), dtype=torch.float32, device=dev)
         self.save_qk_full = torch.empty((len(self.qsa_layers), self.M, 640), dtype=torch.float32, device=dev)
+        # exp135 batched rollback pointer tables + per-layer conv-output scratch
+        nl = len(self.gdn_layers)
+        self.rb_qkv = torch.zeros((max(1, nl), self.M, 8192), dtype=torch.float32, device=dev)
+        if nl > 0:
+            def ptrs(vals):
+                return torch.tensor(vals, dtype=torch.int64, device=dev)
+            self.rb_conv_x = ptrs([self.save_qkv[gi].data_ptr() for gi in range(nl)])
+            self.rb_conv_w = ptrs([lay['conv_w'].data_ptr() for _, lay in self.gdn_layers])
+            self.rb_conv_sin = ptrs([self.conv_bak[L].data_ptr() for L, _ in self.gdn_layers])
+            self.rb_conv_sout = ptrs([lay['conv_state'].data_ptr() for _, lay in self.gdn_layers])
+            self.rb_conv_out = ptrs([self.rb_qkv[gi].data_ptr() for gi in range(nl)])
+            self.rb_rec_qkv = self.rb_conv_out
+            self.rb_rec_ba = ptrs([self.save_ba[gi].data_ptr() for gi in range(nl)])
+            self.rb_rec_alog = ptrs([lay['A_log'].data_ptr() for _, lay in self.gdn_layers])
+            self.rb_rec_dtb = ptrs([lay['dt_bias'].data_ptr() for _, lay in self.gdn_layers])
+            self.rb_rec_sin = ptrs([self.ssm_bak[L].data_ptr() for L, _ in self.gdn_layers])
+            self.rb_rec_sout = ptrs([lay['ssm_state'].data_ptr() for _, lay in self.gdn_layers])
         self.gdn_conv_tmp = f(8192); self.gdn_norm_tmp = f(4096)
         self.dummy_z = torch.zeros(4096, dtype=torch.float32, device=dev)
+        self.dummy_z_m = torch.zeros((self.M, 4096), dtype=torch.float32, device=dev)
         self.ple_snaps = {}
         for L, lay in enumerate(eng.layers):
             if lay['has_ple']:
@@ -139,13 +168,15 @@ class Qwen4Verify:
         self.bk_total = int(sum(a.numel() * a.element_size() for a, b in bk_pairs))
         assert self.bk_total == self.backup_bytes
         self.graph = None
+        self.rollback_graphs = {}
         self.hist_before = None
         self.captured = False
 
     def release_backup_buffers(self):
-        self.ssm_bak = {}; self.conv_bak = {}; self.ple_bak = {}; self.tail_bak = {}
-        self._backups_allocated = False
-        torch.cuda.empty_cache()
+        # exp135 rollback graphs capture direct pointers to these backup tensors;
+        # keep them allocated so graph replay never touches freed storage.
+        self._backups_allocated = True
+        return
 
     def ensure_backup_buffers(self):
         if getattr(self, '_backups_allocated', True):
@@ -377,6 +408,48 @@ class Qwen4Verify:
                            self.argmax_m, self.pv_m, self.pi_m, eng.V, 1024, M)
         ext.vadvance_pos(eng.pos, eng.kv_len, M)
 
+    def _rollback_ops(self, c):
+        """Restore pre-verify backup state and replay the accepted prefix c (all GPU ops).
+        exp135: GDN rollback kernels consume the backup ssm/conv states directly and
+        update live state in one pass (no 63 MB vbackup restore copy)."""
+        eng = self.eng
+        eng.pos.copy_(self.pos_bak)
+        eng.kv_len.copy_(self.kvl_bak)
+        for L, snaps in self.ple_snaps.items():
+            eng.layers[L]['ple_conv_state'].copy_(snaps[c - 1])
+        for qi_, (L, lay) in enumerate(self.qsa_layers):
+            lay['tail'].copy_(self.tail_bak[L])
+            self.ext.qsa_tail_replay(self.save_qk_full[qi_], lay['tail'], lay['group_keys'],
+                                     lay['idx_kln'], eng.cos_tab, eng.sin_tab, eng.pos, c, self.eps)
+        if self.gdn_layers:
+            self.ext.gdn_conv_rollback(self.rb_conv_x, self.rb_conv_w, self.rb_conv_sin,
+                                       self.rb_conv_sout, self.rb_conv_out, 8192, c)
+            self.ext.gdn_recurrent_rollback(self.rb_rec_qkv, self.rb_rec_ba, self.rb_rec_alog,
+                                            self.rb_rec_dtb, self.rb_rec_sin, self.rb_rec_sout,
+                                            self.eps, c)
+        eng.h.copy_(self.h_m[c - 1])
+        eng.logits.copy_(self.logits_m[c - 1])
+        eng.argmax_out.copy_(self.bonus_m)
+        self.ext.vadvance_pos(eng.pos, eng.kv_len, c)
+
+    def _capture_rollback_graphs(self):
+        if self.rollback_graphs:
+            return
+        # Pre-zero saved prefix inputs so warmup/capture reads deterministic values.
+        self.save_qkv.zero_(); self.save_ba.zero_(); self.save_qk_full.zero_()
+        self.bonus_m.zero_()
+        for c in range(1, self.M):
+            s = torch.cuda.Stream(); s.wait_stream(torch.cuda.current_stream())
+            with torch.cuda.stream(s):
+                self._rollback_ops(c)
+            torch.cuda.current_stream().wait_stream(s)
+            g = torch.cuda.CUDAGraph()
+            with torch.cuda.graph(g):
+                self._rollback_ops(c)
+            self.rollback_graphs[c] = g
+        self.eng.reset_state()
+        self.bar_count.zero_(); self.bar_gen.zero_()
+
     def capture_graph(self):
         assert self.graph is None
         eng = self.eng
@@ -394,6 +467,7 @@ class Qwen4Verify:
             self._forward_ops_m()
         self.graph = g
         eng.reset_state(); self.bar_count.zero_(); self.bar_gen.zero_()
+        self._capture_rollback_graphs()
         self.captured = True
         return g
 
@@ -423,25 +497,14 @@ class Qwen4Verify:
         rb_us = 0.0
         if rolled:
             tr0 = time.perf_counter()
-            self._restore_state()
-            for L, snaps in self.ple_snaps.items():
-                eng.layers[L]['ple_conv_state'].copy_(snaps[c - 1])
-            for qi_, (L, lay) in enumerate(self.qsa_layers):
-                self.ext.qsa_tail_replay(self.save_qk_full[qi_], lay['tail'], lay['group_keys'],
-                                         lay['idx_kln'], eng.cos_tab, eng.sin_tab, eng.pos, c, self.eps)
-            for gi_, (L, lay) in enumerate(self.gdn_layers):
-                for t in range(c):
-                    self.ext.gdn_conv(self.save_qkv[gi_][t], lay['conv_w'], lay['conv_state'],
-                                      self.gdn_conv_tmp, 8192)
-                    ba_t = self.save_ba[gi_][t]
-                    self.ext.gdn_recurrent2(self.gdn_conv_tmp, self.dummy_z, ba_t[:32], ba_t[32:],
-                                            lay['A_log'], lay['dt_bias'], lay['norm_w'],
-                                            lay['ssm_state'], self.gdn_norm_tmp, self.eps)
-            eng.h.copy_(self.h_m[c - 1])
-            eng.logits.copy_(self.logits_m[c - 1])
-            eng.argmax_out.fill_(bonus)
-            eng.hist = list(self.hist_before) + [int(x) for x in tokens[:c]]
-            self.ext.vadvance_pos(eng.pos, eng.kv_len, c)
+            g = self.rollback_graphs.get(c)
+            if g is not None:
+                self.bonus_m.fill_(bonus)
+                g.replay()
+                eng.hist = list(self.hist_before) + [int(x) for x in tokens[:c]]
+            else:
+                self.bonus_m.fill_(bonus)
+                self._rollback_ops(c)
             if sync:
                 torch.cuda.synchronize()
             rb_us = (time.perf_counter() - tr0) * 1e6

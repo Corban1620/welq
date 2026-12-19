@@ -1548,6 +1548,94 @@ __global__ void __launch_bounds__(256) gdn_recurrent2_kernel(const float* __rest
   }
 }
 
+// exp135 fused batched GDN rollback across all GDN layers in two launches.
+__global__ void __launch_bounds__(256) gdn_conv_rollback_kernel(
+        const uint64_t* __restrict__ xp, const uint64_t* __restrict__ wp,
+        const uint64_t* __restrict__ sinp, const uint64_t* __restrict__ soutp,
+        const uint64_t* __restrict__ outp, int C, int c){
+  int layer=blockIdx.y;
+  int ch=blockIdx.x*256+threadIdx.x;
+  if(ch>=C) return;
+  const float* xall=(const float*)xp[layer];
+  const uint16_t* w=(const uint16_t*)wp[layer];
+  const float* state_in=(const float*)sinp[layer];
+  float* state_out=(float*)soutp[layer];
+  float* outall=(float*)outp[layer];
+  const uint16_t* wc=w+(size_t)ch*4;
+  float s0=state_in[0*C+ch], s1=state_in[1*C+ch], s2=state_in[2*C+ch];
+  float w0=b2f(wc[0]), w1=b2f(wc[1]), w2=b2f(wc[2]), w3=b2f(wc[3]);
+  for(int t=0;t<c;t++){
+    float x=xall[(size_t)t*C+ch];
+    float acc=w0*s0 + w1*s1 + w2*s2 + w3*x;
+    outall[(size_t)t*C+ch]=siluf(acc);
+    s0=s1; s1=s2; s2=x;
+  }
+  state_out[0*C+ch]=s0; state_out[1*C+ch]=s1; state_out[2*C+ch]=s2;
+}
+
+__global__ void __launch_bounds__(256) gdn_recurrent_rollback_kernel(
+        const uint64_t* __restrict__ qkvp, const uint64_t* __restrict__ bap,
+        const uint64_t* __restrict__ alogp, const uint64_t* __restrict__ dtbp,
+        const uint64_t* __restrict__ sinp, const uint64_t* __restrict__ soutp,
+        int c, float eps){
+  int h=blockIdx.x, layer=blockIdx.y, tid=threadIdx.x;
+  int i=tid&127, grp=tid>>7;
+  int lane=tid&31, warp=tid>>5;
+  int kh=h>>1;
+  const float* qkv_all=(const float*)qkvp[layer];
+  const float* ba_all=(const float*)bap[layer];
+  const uint16_t* A_log=(const uint16_t*)alogp[layer];
+  const uint16_t* dt_bias=(const uint16_t*)dtbp[layer];
+  const float* Sin=(const float*)sinp[layer]+(size_t)h*128*128;
+  float* Sout=(float*)soutp[layer]+(size_t)h*128*128;
+  __shared__ float redq[8], redk[8], sqs[128], sks[128], skv[256];
+  int k0=grp*64, k1=k0+64;
+  float Alog=b2f(A_log[h]); float dtb=b2f(dt_bias[h]);
+  for(int t=0;t<c;t++){
+    const float* qkv=qkv_all+(size_t)t*8192;
+    const float* ba=ba_all+(size_t)t*64;
+    const float* Sread=(t==0)?Sin:Sout;
+    float qraw=0.f, kraw=0.f;
+    if(grp==0){ qraw=qkv[kh*128+i]; kraw=qkv[2048+kh*128+i]; }
+    float sq=warp_sum_down(qraw*qraw);
+    float sk=warp_sum_down(kraw*kraw);
+    if(lane==0 && warp<4){ redq[warp]=sq; redk[warp]=sk; }
+    __syncthreads();
+    if(grp==0){
+      float sumq=redq[0]+redq[1]+redq[2]+redq[3];
+      float sumk=redk[0]+redk[1]+redk[2]+redk[3];
+      sqs[i]=qraw*rsqrtf(sumq+eps)*rsqrtf(128.0f);
+      sks[i]=kraw*rsqrtf(sumk+eps);
+    }
+    float vval=qkv[4096+h*128+i];
+    float beta=sigmoidf(ba[h]);
+    float g=-expf(Alog)*softplusf(ba[32+h]+dtb);
+    float decay=expf(g);
+    __syncthreads();
+    float kv0=0.f,kv1=0.f,kv2=0.f,kv3=0.f;
+    for(int kk=k0;kk<k1;kk+=4){
+      kv0+=Sread[(size_t)(kk+0)*128+i]*sks[kk+0];
+      kv1+=Sread[(size_t)(kk+1)*128+i]*sks[kk+1];
+      kv2+=Sread[(size_t)(kk+2)*128+i]*sks[kk+2];
+      kv3+=Sread[(size_t)(kk+3)*128+i]*sks[kk+3];
+    }
+    float kv=(kv0+kv1)+(kv2+kv3);
+    skv[tid]=kv;
+    __syncthreads();
+    float kv_tot=skv[i]+skv[128+i];
+    float delta=(vval-kv_tot*decay)*beta;
+    for(int kk=k0;kk<k1;kk+=4){
+      float ns0=Sread[(size_t)(kk+0)*128+i]*decay + sks[kk+0]*delta;
+      float ns1=Sread[(size_t)(kk+1)*128+i]*decay + sks[kk+1]*delta;
+      float ns2=Sread[(size_t)(kk+2)*128+i]*decay + sks[kk+2]*delta;
+      float ns3=Sread[(size_t)(kk+3)*128+i]*decay + sks[kk+3]*delta;
+      Sout[(size_t)(kk+0)*128+i]=ns0; Sout[(size_t)(kk+1)*128+i]=ns1;
+      Sout[(size_t)(kk+2)*128+i]=ns2; Sout[(size_t)(kk+3)*128+i]=ns3;
+    }
+    __syncthreads();
+  }
+}
+
 // ---------------- MoE combine / reduce ----------------
 __global__ void __launch_bounds__(256) moe_reduce8_kernel(const float* __restrict__ y_part,
         float* __restrict__ y_out, int M){
@@ -5074,6 +5162,26 @@ void launch_gdn_recurrent2(torch::Tensor qkv, torch::Tensor z, torch::Tensor b, 
     (const uint16_t*)A_log.data_ptr(),(const uint16_t*)dt_bias.data_ptr(),(const uint16_t*)nw.data_ptr(),
     state.data_ptr<float>(),out.data_ptr<float>(),(float)eps);
 }
+void launch_gdn_conv_rollback(torch::Tensor xp, torch::Tensor wp, torch::Tensor sinp,
+    torch::Tensor soutp, torch::Tensor outp, int64_t C, int64_t c){
+  int nl=(int)sinp.numel();
+  dim3 g((int)((C+255)/256), nl);
+  gdn_conv_rollback_kernel<<<g,256,0,cur_stream()>>>(
+    (const uint64_t*)xp.data_ptr<int64_t>(), (const uint64_t*)wp.data_ptr<int64_t>(),
+    (const uint64_t*)sinp.data_ptr<int64_t>(), (const uint64_t*)soutp.data_ptr<int64_t>(),
+    (const uint64_t*)outp.data_ptr<int64_t>(), (int)C, (int)c);
+}
+void launch_gdn_recurrent_rollback(torch::Tensor qkvp, torch::Tensor bap,
+    torch::Tensor alogp, torch::Tensor dtbp, torch::Tensor sinp,
+    torch::Tensor soutp, double eps, int64_t c){
+  int nl=(int)sinp.numel();
+  dim3 g(32, nl);
+  gdn_recurrent_rollback_kernel<<<g,256,0,cur_stream()>>>(
+    (const uint64_t*)qkvp.data_ptr<int64_t>(), (const uint64_t*)bap.data_ptr<int64_t>(),
+    (const uint64_t*)alogp.data_ptr<int64_t>(), (const uint64_t*)dtbp.data_ptr<int64_t>(),
+    (const uint64_t*)sinp.data_ptr<int64_t>(), (const uint64_t*)soutp.data_ptr<int64_t>(),
+    (int)c, (float)eps);
+}
 void launch_moe_reduce8(torch::Tensor yp, torch::Tensor yo, int64_t M){
   moe_reduce8_kernel<<<8,256,0,cur_stream()>>>(yp.data_ptr<float>(),yo.data_ptr<float>(),(int)M);
 }
@@ -5499,7 +5607,7 @@ void launch_filter_desc_rows(torch::Tensor logits, torch::Tensor s_bm, torch::Te
       out_cutoff.data_ptr<int32_t>(), out_status.data_ptr<int32_t>(),
       out_count.data_ptr<int32_t>(), out_supp_ids.data_ptr<int32_t>(),
       out_supp_w.data_ptr<float>(), out_count.data_ptr<int32_t>(),
-      0ull, 0, 1, 0, out_maxz.data_ptr<float>());
+      0ull, 0, 1, 0, nullptr);
 }
 void launch_spec_accept_bonus(torch::Tensor logits_m, torch::Tensor q_logits,
     torch::Tensor p_maxz, torch::Tensor p_mass, torch::Tensor p_cutoff,
@@ -7811,6 +7919,8 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m){
   m.def("gdn_conv",&launch_gdn_conv);
   m.def("gdn_recurrent",&launch_gdn_recurrent);
   m.def("gdn_recurrent2",&launch_gdn_recurrent2);
+  m.def("gdn_conv_rollback",&launch_gdn_conv_rollback);
+  m.def("gdn_recurrent_rollback",&launch_gdn_recurrent_rollback);
   m.def("moe_reduce8",&launch_moe_reduce8);
   m.def("moe_combine",&launch_moe_combine);
   m.def("moe_reduce_combine",&launch_moe_reduce_combine);

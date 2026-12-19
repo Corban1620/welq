@@ -626,46 +626,51 @@ class Qwen4MTP:
         self.ext.maxprob(self.logits, self._conf_t)
         return float(self._conf_t.item())
 
+    CONF_OFFSETS = (0.0, 0.0, 0.0, 0.0, 0.0)
+
+    @staticmethod
+    def adaptive_thresholds(conf_thresh, conf_schedule=None, sampled=False):
+        if conf_schedule is not None:
+            vals = [float(x) for x in conf_schedule]
+            assert len(vals) >= 4, conf_schedule
+            return vals
+        # Sampled filtered-draft confidences are systematically lower than greedy
+        # MTP maxprob (temperature/top-p flattening); use a +0.05 calibrated
+        # threshold shift for the sampled path (0.94 greedy -> 0.99 sampled).
+        base = float(conf_thresh) + (0.05 if sampled else 0.0)
+        return [min(1.001, max(0.0, base + o)) for o in Qwen4MTP.CONF_OFFSETS]
+
     @torch.no_grad()
     def draft_adaptive(self, Kmax, conf_thresh, sampled=False, temperature=1.0,
-                       top_p=1.0, top_k=0, generator=None, sampler=None, sync=True):
-        """Fast confidence-gated drafting: fixed K=2 chain prefix (one replay / no per-draft
-        sync), then extend sequentially to Kmax only while confidence stays above thresh."""
-        from .spec_sampling import sample_filtered_logits_tensor
+                       top_p=1.0, top_k=0, generator=None, sampler=None, sync=True,
+                       conf_schedule=None):
+        """Sequential confidence-gated MTP drafting from K=1..Kmax: draft 0 first,
+        then extend only while the confidence of the last drafted token clears the
+        position-specific threshold schedule (K=1..5, verify M=2..6)."""
         self.ensure_cache()
         assert self.graph is not None and self.front_graph is not None
         Kmax = int(max(1, min(5, int(Kmax))))
-        K0 = min(2, Kmax)
-        thr = float(conf_thresh)
-        drafts = []
+        thrs = self.adaptive_thresholds(conf_thresh, conf_schedule, sampled=sampled)
+        drafts = []; cf = []
         if not sampled:
-            self.chain_graphs[K0].replay()
-            torch.cuda.synchronize()
-            ids = [int(x) for x in self.draft_ids[:K0].tolist()]
-            cf = [float(x) for x in self.confs[:K0].tolist()]
-            last_step = 0
-            for j in range(K0):
-                drafts.append(ids[j]); self.last_conf = cf[j]; last_step = j
-                if cf[j] < thr or j == Kmax - 1:
-                    break
-            if len(drafts) == K0 and K0 < Kmax and cf[K0 - 1] >= thr:
-                self.tok_id.copy_(self.draft_ids[K0 - 1:K0])
-                for j in range(K0, Kmax):
-                    self.graph.replay()
-                    self.tail_snaps[j].copy_(self.tail)
-                    self.q_logits[j].copy_(self.logits)
-                    self.draft_ids[j:j + 1].copy_(self.argmax_out)
-                    conf = self._greedy_conf()
-                    tok = int(self.argmax_out.item())
-                    drafts.append(tok); self.last_conf = conf
-                    if conf < thr or j == Kmax - 1:
-                        break
-                    self.tok_id.copy_(self.argmax_out)
-            elif len(drafts) < K0:
-                # truncated chain: roll MTP pos back to drafted prefix (KV rows beyond ignored)
-                self.pos.fill_(int(self.pos.item()) - (K0 - len(drafts)))
-                self.kv_len.copy_(self.pos)
-            self.last_K = len(drafts)
+            self.graph.replay()
+            self.tail_snaps[0].copy_(self.tail)
+            self.ext.maxprob(self.logits, self._conf_t)
+            conf0 = float(self._conf_t.item())
+            drafts = [int(self.argmax_out.item())]
+            cf = [conf0]
+            self.last_conf = cf[0]
+            K = 1
+            while K < Kmax and cf[K - 1] >= thrs[K - 1]:
+                self.tok_id.fill_(int(drafts[K - 1]))
+                self.graph.replay()
+                self.tail_snaps[K].copy_(self.tail)
+                self.ext.maxprob(self.logits, self._conf_t)
+                conf = float(self._conf_t.item())
+                tok = int(self.argmax_out.item())
+                drafts.append(tok); cf.append(conf); self.last_conf = conf
+                K += 1
+            self.last_K = K
             if sync:
                 torch.cuda.synchronize()
             return drafts
@@ -674,58 +679,48 @@ class Qwen4MTP:
             self._draft_tail_bak.copy_(self.tail); self._draft_pos_bak.copy_(self.pos)
             self._draft_kvl_bak.copy_(self.kv_len)
             self.last_draft_native = False
-            K0 = min(2, Kmax)
-            for j in range(K0):
+            for j in range(Kmax):
                 self.graph.replay()
                 self.tail_snaps[j].copy_(self.tail)
                 self.q_logits[j].copy_(self.logits)
                 sampler.sample_row_into_conf(
                     self.logits, self.draft_ids[j:j + 1], desc_idx=j,
                     temperature=temperature, top_p=top_p, top_k=top_k, generator=generator)
-                if j < K0 - 1:
-                    self.tok_id.copy_(self.draft_ids[j:j + 1])
-            ids = [int(x) for x in self.draft_ids[:K0].tolist()]
-            cf = [float(x) for x in sampler.q_conf[:K0].tolist()]
-            for j in range(K0):
-                drafts.append(ids[j]); self.last_conf = cf[j]
-                if cf[j] <= 0.0 or cf[j] < thr or j == Kmax - 1:
-                    break
-            if len(drafts) == K0 and K0 < Kmax and cf[K0 - 1] >= thr and all(x >= 0 for x in ids):
-                self.tok_id.copy_(self.draft_ids[K0 - 1:K0])
-                for j in range(K0, Kmax):
-                    self.graph.replay()
-                    self.tail_snaps[j].copy_(self.tail)
-                    self.q_logits[j].copy_(self.logits)
-                    sampler.sample_row_into_conf(
-                        self.logits, self.draft_ids[j:j + 1], desc_idx=j,
-                        temperature=temperature, top_p=top_p, top_k=top_k, generator=generator)
-                    conf = float(sampler.q_conf[j].item())
-                    tok = int(self.draft_ids[j].item())
-                    drafts.append(tok); self.last_conf = conf
-                    if tok < 0 or conf <= 0.0 or conf < thr or j == Kmax - 1:
-                        break
-                    self.tok_id.copy_(self.draft_ids[j:j + 1])
-                if any(x < 0 for x in drafts):
+                conf = float(sampler.q_conf[j].item())
+                tok = int(self.draft_ids[j].item())
+                if tok < 0:
                     self.stack.copy_(self._draft_stack_bak); self.tok_id.copy_(self._draft_tok_bak)
                     self.tail.copy_(self._draft_tail_bak); self.pos.copy_(self._draft_pos_bak)
                     self.kv_len.copy_(self._draft_kvl_bak)
                     self.last_draft_native = False
                     return self._draft_torch_adaptive(Kmax, conf_thresh, temperature, top_p,
-                                                      top_k, generator, sync)
-            if len(drafts) < K0:
-                self.pos.fill_(int(self.pos.item()) - (K0 - len(drafts)))
-                self.kv_len.copy_(self.pos)
+                                                      top_k, generator, sync,
+                                                      conf_schedule=conf_schedule)
+                drafts.append(tok); cf.append(conf); self.last_conf = conf
+                if j + 1 >= Kmax or conf < thrs[j]:
+                    break
+                self.tok_id.copy_(self.draft_ids[j:j + 1])
+            if any(x < 0 for x in drafts):
+                self.stack.copy_(self._draft_stack_bak); self.tok_id.copy_(self._draft_tok_bak)
+                self.tail.copy_(self._draft_tail_bak); self.pos.copy_(self._draft_pos_bak)
+                self.kv_len.copy_(self._draft_kvl_bak)
+                self.last_draft_native = False
+                return self._draft_torch_adaptive(Kmax, conf_thresh, temperature, top_p,
+                                                  top_k, generator, sync,
+                                                  conf_schedule=conf_schedule)
             self.last_draft_native = True
             self.last_K = len(drafts)
             if sync:
                 torch.cuda.synchronize()
             return drafts
         return self._draft_torch_adaptive(Kmax, conf_thresh, temperature, top_p, top_k,
-                                          generator, sync)
+                                          generator, sync, conf_schedule=conf_schedule)
 
     def _draft_torch_adaptive(self, Kmax, conf_thresh, temperature, top_p, top_k,
-                              generator, sync):
+                              generator, sync, conf_schedule=None):
         from .spec_sampling import sample_filtered_logits_tensor, filter_probs_logits
+        Kmax = int(max(1, min(5, int(Kmax))))
+        thrs = self.adaptive_thresholds(conf_thresh, conf_schedule, sampled=True)
         drafts = []
         for j in range(Kmax):
             self.graph.replay()
@@ -739,7 +734,7 @@ class Qwen4MTP:
             probs = filter_probs_logits(self.logits, temperature, top_p, top_k)
             conf = float(probs[tid].item()) if tid >= 0 else 0.0
             drafts.append(tid); self.last_conf = conf
-            if conf < float(conf_thresh) or j == Kmax - 1:
+            if j + 1 >= Kmax or conf < thrs[j]:
                 break
             self.tok_id.copy_(tok)
         self.last_K = len(drafts)

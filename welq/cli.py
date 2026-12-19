@@ -84,8 +84,8 @@ def _add_engine_args(ap, include_prompt=True, include_bench=False):
     ap.add_argument('--draft-k', type=int, default=2, choices=[1, 2, 3, 4, 5],
                     help='Number of MTP draft tokens per verify step (default 2)')
     ap.add_argument('--mtp-kmax', type=int, default=5, choices=[1, 2, 3, 4, 5])
-    ap.add_argument('--mtp-conf-thresh', type=float, default=0.6,
-                    help='Confidence-gated early-stop threshold (default 0.6)')
+    ap.add_argument('--mtp-conf-thresh', type=float, default=0.94,
+                    help='Confidence-gated early-stop threshold (default 0.94)')
     ap.add_argument('--suffix-draft', action=argparse.BooleanOptionalAction, default=True,
                     help='Enable zero-VRAM suffix-lookup hybrid drafter')
     ap.add_argument('--image', action='append', default=None,

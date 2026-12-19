@@ -3,28 +3,27 @@
 Strictly-packed ~2.0 bpw weight quantization for LLMs on a single AMD RX 9070 XT
 (gfx1201, 16 GB VRAM): native gfx1201 HIP decode kernels, multi-BPW Col256 trellis
 codecs, and full Qwen3-8B (2.0 bpw) / Qwen4-35B-A3B (12GB and 16GB tiers) packed
-checkpoints with a live `B=1` decode engine. Across **134 experiments**, all under
-`exp_opt/` (`exp_opt/exp_opt1` … `exp_opt/exp_opt134`).
+checkpoints with a live `B=1` decode engine. Across **135 experiments**, all under
+`exp_opt/` (`exp_opt/exp_opt1` … `exp_opt/exp_opt135`).
 
-## Latest result — Phase 8C (exp134, concurrent multi-stream serving)
+## Latest result — Phase 8D (exp135, hybrid suffix + confidence-gated MTP decode)
 
-Engine/serving only; no quantization or checkpoint edits; protected v113/v95 MD5s and all
-checkpoint snapshots / `mtp_welq.pt` unchanged; disk free unchanged (~4.17 GiB).
-Tables generated from `exp_opt/exp_opt134/results/*.jsonl` with exact cell-parity assertions.
+Decode/MTP engine only; no quantization or checkpoint edits; `qwen4_prefill.py` untouched vs exp134;
+protected v113/v95 MD5s, six snapshots and `mtp_welq.pt` unchanged; disk free unchanged (~4.15 GiB).
+Tables generated from `exp_opt/exp_opt135/results/*.jsonl` with exact cell-parity assertions.
 
-- **Step 1 parity/audit:** B=1 vs concurrent B=2/B=4 **256/256 exact greedy tokens** on v127 & v128
-  (4 distinct prompts, staggered lengths), step-0 logit cos **1.000001 / 1.000001**;
-  **565 HIP functions, 0 private / 0 spills**; B=1 T=0.6 K=0/K=2 regression <=0.5%.
-- **Step 2 concurrent decode:** B=4 heated aggregate **321.4 / 308.0 tok/s** (v127) and
-  **321.6 / 311.2 tok/s** (v128) at ctx 128/2048 (int4 KV); peak VRAM
-  **13.46 GiB** (v127 <=14.8) / **11.59 GiB** (v128 <=13.0); speedup >=2.6x over B=1 K=0.
-- **Step 3 server:** `welq serve --max-batch 4 --mtp` continuous batching with isolated per-slot
-  KV/GDN/conv/PLE state; live 4-client distinct SSE **225.4 tok/s aggregate** over total wall (>=220),
-  1-of-4 mid-stream disconnect leaves other 3 exact control-match, dynamic join/leave PASS;
-  single-active B=1 MTP **191.8 tok/s**; `pytest` **24 passed, 0 failed**
-  (22 fast + 2 GPU); 0 forbidden runtime imports.
+- **Lossless:** greedy **384/384** exact on v127 & v128 for fixed K=1..5 + adaptive + hybrid; 4 code-edit
+  prompts **256/256** exact all 7 modes; MC N=2000 T=0.6 TV <= 0.0068 (<=0.03).
+- **Drop-in hybrid decode:** adaptive/hybrid beats fixed K=2 on both ckpts/temps; v127 T0/T0.6
+  **168.39 / 168.95** tok/s (>=168/>=164) and v128 T0/T0.6
+  **176.15 / 174.47** tok/s (>=176/>=172); code-edit hybrid
+  **211.0–240.3** tok/s (>=210).
+- **Gates/audit:** v127 32K FP8 peak reserved **15.0898 GiB** (<=15.2); B=4 ctx128
+  **318.5 / 321.4** tok/s (>=318, <=-1% regression);
+  **630 HIP functions, 0 private/0 spills**; pytest **28 pass, 0 fail**
+  (26 fast + 2 GPU); live SSE server flags PASS; 0 forbidden imports.
 
-Prior Phase 8B release (exp133) remains in `exp_opt/exp_opt133/README.md`.
+Prior Phase 8C release (exp134) remains in `exp_opt/exp_opt134/README.md`.
 
 ### Prior quality record — Phase 6C (exp128, 12GB tier)
 
@@ -91,12 +90,12 @@ engine parity 128/128, graph max|diff| 0.0, **ALL-GREEN PASS** (`exp_opt/exp_opt
 
 ## Repository layout
 
-- `exp_opt/exp_opt1` … `exp_opt/exp_opt134/` — all experiments (`scripts/`, `results/`,
+- `exp_opt/exp_opt1` … `exp_opt/exp_opt135/` — all experiments (`scripts/`, `results/`,
   generated `README.md`); `exp_opt/exp_opt2/fastcore/` shared speed infrastructure.
 - `welq/` — production package (`quant/`, `codebooks/`, `kernels/`, `models/`, `eval/`,
   `engine/`, `cli.py`, `server.py`).
 - `welq/engine/qwen4_engine.py`, `qwen4_batch.py`, `qwen4_prefill.py`, `qwen4_mtp.py`, `qwen4_verify.py`,
-  `qwen4_spec.py`, `welq/server.py` + `welq/kernels/qwen4_decode.hip` — native decode /
+  `qwen4_spec.py`, `suffix_draft.py`, `welq/server.py` + `welq/kernels/qwen4_decode.hip` — native decode /
   chunked prefill, shared MTP drafter, fused small-M verify + exact rollback, OpenAI server.
 - Each experiment's `results/*.jsonl` is the durable record; README tables are generated
   programmatically from them. Checkpoints (`*.pt`), model weights and external work dirs
@@ -133,14 +132,15 @@ engine parity 128/128, graph max|diff| 0.0, **ALL-GREEN PASS** (`exp_opt/exp_opt
 | Phase 8A | exp132 | 128K (v127) / 256K (v128) INT4 KV unlock, per-query sparse prefill, shared BF16 vision tower + multimodal mRoPE/QA, OpenAI `image_url` API/CLI. | `exp_opt/exp_opt132/README.md` |
 | Phase 8B | exp133 | Public release: zero-pickle `safetensors` format + `welq convert`/`pull`, dual-anchor prefix cache, SSE cancellation, JSON mode, `--vision-cpu-offload`, image TTFT warmup, fast `pytest`, HF model cards. | `exp_opt/exp_opt133/README.md` |
 | Phase 8C | exp134 | Concurrent multi-stream serving: isolated B=2..4 slots, small-M Col256/unique-expert union kernels, 256/256 parity, B=4 up to 321 tok/s, live 4-client SSE 225 tok/s + cancel isolation, pytest 24 pass, 0 spills. | `exp_opt/exp_opt134/README.md` |
+| Phase 8D | exp135 | Decode/MTP only: confidence-gated K=1..5 M=2..6 MTP + suffix hybrid, lossless 384/384 & code 256/256, hybrid 168.4/169.0/176.2/174.5 tok/s, code 211-240, 32K fp8 15.09 GiB, B=4 318.5/321.4, 630 HIP 0 spills, pytest 28 pass. | `exp_opt/exp_opt135/README.md` |
 
 ## Status and honest limitations
 
-- Latest results: exp134 Phase 8C **ALL-GREEN**: B=1 vs B=2/4 256/256 exact parity v127 & v128,
-  B=4 up to 321 tok/s (>=260 gate), live 4-client SSE 225 tok/s total-wall (>=220), cancel
-  isolation exact, pytest 24 pass, 0 spills/private. Prior exp128 v128 quality and exp129–133
-  release gates PASS (exp131 honest miss: INT4 ctx2048 vs-bf16 cosine <0.998; exp133 functional
-  disk-headroom note).
+- Latest results: exp135 Phase 8D **ALL-GREEN**: hybrid MTP decode beats fixed K=2 on both
+  checkpoints/temps and clears targets (thin T0 margins), lossless greedy/code-edit/MC parity,
+  32K fp8 15.09 GiB, B=4 318.5 tok/s, 630 HIP functions 0 spills, pytest 28 pass, protected assets
+  unchanged. Prior exp134, exp128 and exp129–133 release gates remain as documented (exp131
+  honest INT4-cos miss; exp133 disk-headroom note).
 - Mia v3-12GB full eval and live decode remain unmeasured by the explicit Step 0.1
   ≥40 GiB free-disk rule; its metadata ceilings equal Mia v2-12GB.
 - Calibration-domain balance is zero-sum (WT2 ↔ C4 ↔ LAMBADA); H_cal SQNR wins do not

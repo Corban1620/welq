@@ -1,0 +1,2 @@
+{"B": 4, "aggregate_tok_s": 318.467, "baseline134_tok_s": 321.404, "ckpt": "v127", "ctx": 128, "gen_tokens": 128, "kind": "b4reg135", "pass_all": true, "per_stream_tok_s": 79.617, "regression_pct": -0.914, "target_tok_s": 318.0, "warm": 16}
+{"B": 4, "aggregate_tok_s": 321.373, "baseline134_tok_s": 321.599, "ckpt": "v128", "ctx": 128, "gen_tokens": 128, "kind": "b4reg135", "pass_all": true, "per_stream_tok_s": 80.343, "regression_pct": -0.07, "target_tok_s": 318.0, "warm": 16}

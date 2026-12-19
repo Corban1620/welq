@@ -21,6 +21,7 @@ class Qwen4SpecSession:
         self.kmax = int(kmax) if kmax is not None else max(self.K, 1)
         assert 1 <= self.kmax <= 5
         self.conf_thresh = None if conf_thresh is None else float(conf_thresh)
+        self.conf_schedule = None
         self.suffix_draft = bool(suffix_draft)
         self.suffix = None
         self._seq = []
@@ -38,6 +39,8 @@ class Qwen4SpecSession:
         self.ver = v
         self.verify[self.M] = v
         self._graphs_ready = False
+        self._defer_tokens = []
+        self._defer_h = None
         try:
             from .native_sampling import NativeSampler
             self.sampler = NativeSampler(engine.ext, engine.device)
@@ -59,6 +62,49 @@ class Qwen4SpecSession:
             v.release_backup_buffers()
             self.verify[M] = v
         return v
+
+    @torch.no_grad()
+    def _clear_deferred_mtp(self):
+        self._defer_tokens = []
+
+    @torch.no_grad()
+    def _defer_mtp_front(self, committed_tokens, h_before, ver):
+        eng = self.eng
+        c = len(committed_tokens)
+        if c == 0:
+            return
+        total = len(self._defer_tokens) + c
+        # Bound deferred VRAM: flush in long verbatim-copy runs.
+        if total > 512:
+            self._flush_deferred_mtp_front()
+            total = c
+        if self._defer_h is None or self._defer_h.shape[0] < total:
+            cap = 512
+            old = self._defer_h
+            self._defer_h = torch.empty((cap, 8192), dtype=eng.h.dtype, device=eng.device)
+            if old is not None and len(self._defer_tokens) > 0:
+                self._defer_h[:len(self._defer_tokens)].copy_(old[:len(self._defer_tokens)])
+        base = len(self._defer_tokens)
+        self._defer_h[base].copy_(h_before.reshape(8192))
+        for j in range(1, c):
+            self._defer_h[base + j].copy_(ver.h_m[j - 1].reshape(8192))
+        self._defer_tokens.extend(int(x) for x in committed_tokens)
+
+    @torch.no_grad()
+    def _flush_deferred_mtp_front(self):
+        if not self._defer_tokens:
+            return
+        mtp = self.mtp
+        mtp.ensure_cache()
+        if mtp.front_graph is None:
+            mtp.capture_front_graph()
+        n = len(self._defer_tokens)
+        for j in range(n):
+            mtp.stack.copy_(self._defer_h[j])
+            mtp.tok_id.fill_(self._defer_tokens[j])
+            mtp.front_graph.replay()
+        mtp.stack.copy_(self.eng.h.reshape(8192))
+        self._defer_tokens = []
 
     @torch.no_grad()
     def _sync_mtp_front(self, committed_tokens, h_before, ver):
@@ -88,7 +134,7 @@ class Qwen4SpecSession:
         self._ensure_all_vers()
         self.ver.ensure_backup_buffers()
         self.mtp.ensure_cache()
-        self.mtp.prepare_graphs((self.K,))
+        self.mtp.prepare_graphs((1, 2, 3, 4, 5))
         self._graphs_ready = True
         self.eng.reset_state()
         self.mtp.reset_state()
@@ -99,7 +145,7 @@ class Qwen4SpecSession:
         # exp133: verify backup buffers are ensured in step()/prewarm only, so
         # prefill (and vision-offload staging) does not carry ~63 MB of dead backups.
         if not self._graphs_ready:
-            self.mtp.prepare_graphs((self.K,))
+            self.mtp.prepare_graphs((1, 2, 3, 4, 5))
             self._graphs_ready = True
         else:
             self.mtp.ensure_cache()
@@ -187,6 +233,7 @@ class Qwen4SpecSession:
         if not self._fixed:
             self._ensure_all_vers()
         self.prompt_ids = ids
+        self._clear_deferred_mtp()
         eng = self.eng
         mtp = self.mtp
         mm_on = mm is not None
@@ -381,8 +428,11 @@ class Qwen4SpecSession:
             if sd:
                 drafts = sd; suffix_used = True
         if drafts is None:
+            if self._defer_tokens:
+                self._flush_deferred_mtp_front()
             if self.conf_thresh is not None:
-                drafts = mtp.draft_adaptive(self.kmax, self.conf_thresh, sampled=False)
+                drafts = mtp.draft_adaptive(self.kmax, self.conf_thresh, sampled=False,
+                                            conf_schedule=getattr(self, 'conf_schedule', None))
             else:
                 drafts = mtp.draft_chain(self.K, sync=True)
         draft_ms = (time.perf_counter() - t0) * 1000.0
@@ -398,25 +448,24 @@ class Qwen4SpecSession:
         emitted = r['committed']; bonus = int(r['bonus'])
         t2 = time.perf_counter()
         if suffix_used:
-            self._sync_mtp_front(tokens[:len(emitted)], h_before, ver)
-            if len(emitted) <= 1:
-                # Roll back MTP without draft snapshots only on rejection of first suffix token;
-                # fall back to K=0-aligned state at the committed engine token.
-                pass
+            self._defer_mtp_front(tokens[:len(emitted)], h_before, ver)
         else:
             mtp.post_verify_update(r['accepted_drafts'], Kd, eng.h, bonus, tokens,
                                    verify_h_m=ver.h_m, sync=True)
         mtp_ms = (time.perf_counter() - t2) * 1000.0
         self.pending = bonus
+        if suffix_used and int(r['accepted_drafts']) * 2 < int(Kd) and self.suffix is not None:
+            self.suffix.penalize()
         if self.suffix is not None:
             self.suffix.append(emitted)
             self._seq.extend(emitted)
         rec = dict(accepted_drafts=int(r['accepted_drafts']), emitted=len(emitted),
                    bonus=bonus, rollback=bool(r['rollback']), draft_ms=round(draft_ms, 4),
                    verify_ms=round(verify_ms, 4), mtp_update_ms=round(mtp_ms, 4),
-                   pre_us=r['pre_us'], rollback_us=r['rollback_us'],
+                   pre_us=round(r['pre_us'], 3), rollback_us=round(r['rollback_us'], 1),
                    step_ms=round((time.perf_counter() - t0) * 1000.0, 4),
                    K_drafted=int(Kd), suffix_used=bool(suffix_used),
+                   suffix_info=(dict(self.suffix.last_info) if (suffix_used and self.suffix is not None and self.suffix.last_info) else None),
                    conf=round(float(getattr(mtp, 'last_conf', 1.0)), 4))
         self.stats.append(rec)
         return emitted, rec
@@ -430,20 +479,75 @@ class Qwen4SpecSession:
         t0 = time.perf_counter()
         mtp.stack.copy_(eng.h.reshape(8192))
         mtp.tok_id.fill_(int(self.pending))
-        suffix_used = False
-        if self.conf_thresh is not None:
-            drafts = mtp.draft_adaptive(self.kmax, self.conf_thresh, sampled=True,
-                                        temperature=temperature, top_p=top_p, top_k=top_k,
-                                        generator=generator, sampler=self.sampler, sync=True)
-        else:
-            drafts = mtp.draft_sampled_chain(self.K, temperature=temperature, top_p=top_p,
-                                             top_k=top_k, generator=generator, sync=True,
-                                             sampler=self.sampler)
+        suffix_used = False; drafts = None; h_before = None
+        if self.suffix is not None:
+            sd = self.suffix.lookup(list(self._seq) + [int(self.pending)], max_k=self.kmax)
+            if sd:
+                drafts = sd; suffix_used = True
+        if drafts is None:
+            if self._defer_tokens:
+                self._flush_deferred_mtp_front()
+            if self.conf_thresh is not None:
+                drafts = mtp.draft_adaptive(self.kmax, self.conf_thresh, sampled=True,
+                                            temperature=temperature, top_p=top_p, top_k=top_k,
+                                            generator=generator, sampler=self.sampler, sync=True,
+                                            conf_schedule=getattr(self, 'conf_schedule', None))
+            else:
+                drafts = mtp.draft_sampled_chain(self.K, temperature=temperature, top_p=top_p,
+                                                 top_k=top_k, generator=generator, sync=True,
+                                                 sampler=self.sampler)
         draft_ms = (time.perf_counter() - t0) * 1000.0
         Kd = len(drafts)
         tokens = [int(self.pending)] + [int(x) for x in drafts]
         ver = self._get_ver(Kd + 1)
         ver.ensure_backup_buffers()
+        if suffix_used:
+            # Deterministic guess proposal: lossless because every emitted token is a direct
+            # draw from the target filtered distribution; guesses only decide how many verify
+            # rows are sampled/emitted in one round.
+            h_before = eng.h.detach().clone()
+            t1 = time.perf_counter()
+            pre_us = ver.replay(tokens, sync=False)
+            M = Kd + 1
+            vals = [-1] * M
+            if self.sampler is not None:
+                buf = self.sampler.tok_buf[:M]
+                for j in range(M):
+                    self.sampler.sample_row_into_conf(
+                        ver.logits_m[j], buf[j:j + 1], desc_idx=j,
+                        temperature=temperature, top_p=top_p, top_k=top_k,
+                        generator=generator)
+                vals = [int(x) for x in buf.tolist()]
+            if any(x < 0 for x in vals):
+                from .spec_sampling import sample_filtered_logits_tensor
+                vals = [int(sample_filtered_logits_tensor(
+                    ver.logits_m[j], temperature=temperature, top_p=top_p, top_k=top_k,
+                    generator=generator).item()) for j in range(M)]
+            r = 0
+            while r < Kd and int(vals[r]) == int(drafts[r]):
+                r += 1
+            bonus = int(vals[r]) if r < Kd else int(vals[Kd])
+            commit_res = ver.commit(tokens, r, bonus, sync=False)
+            verify_ms = (time.perf_counter() - t1) * 1000.0
+            emitted = commit_res['committed']
+            t2 = time.perf_counter()
+            self._defer_mtp_front(tokens[:len(emitted)], h_before, ver)
+            mtp_ms = (time.perf_counter() - t2) * 1000.0
+            self.pending = bonus
+            if r * 2 < Kd:
+                self.suffix.penalize()
+            self.suffix.append(emitted); self._seq.extend(emitted)
+            rec = dict(accepted_drafts=int(r), emitted=len(emitted), bonus=bonus,
+                       rollback=bool(commit_res['rollback']), sampled=True,
+                       draft_ms=round(draft_ms, 4), verify_ms=round(verify_ms, 4),
+                       mtp_update_ms=round(mtp_ms, 4), pre_us=round(pre_us, 3),
+                       rollback_us=commit_res['rollback_us'],
+                       step_ms=round((time.perf_counter() - t0) * 1000.0, 4),
+                       K_drafted=int(Kd), suffix_used=True,
+                       suffix_info=(dict(self.suffix.last_info) if (self.suffix is not None and self.suffix.last_info) else None),
+                       conf=round(float(getattr(mtp, 'last_conf', 1.0)), 4))
+            self.stats.append(rec)
+            return emitted, rec
         t1 = time.perf_counter()
         pre_us = ver.replay(tokens, sync=False)
         r = None; bonus = None
@@ -475,7 +579,7 @@ class Qwen4SpecSession:
                    mtp_update_ms=round(mtp_ms, 4), pre_us=round(pre_us, 3),
                    rollback_us=commit_res['rollback_us'],
                    step_ms=round((time.perf_counter() - t0) * 1000.0, 4),
-                   K_drafted=int(Kd), suffix_used=bool(suffix_used),
+                   K_drafted=int(Kd), suffix_used=False,
                    conf=round(float(getattr(mtp, 'last_conf', 1.0)), 4))
         self.stats.append(rec)
         return emitted, rec

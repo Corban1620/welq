@@ -53,21 +53,11 @@ def load_24_prompts():
 
 
 CODE_EDIT_PROMPTS = [
-    ("code_edit_python", "Reproduce the following Python function exactly, preserving every line and comment:\n"
-     "def merge_sorted(a, b):\n    out = []\n    i = j = 0\n    while i < len(a) and j < len(b):\n"
-     "        if a[i] <= b[j]:\n            out.append(a[i])\n            i += 1\n        else:\n"
-     "            out.append(b[j])\n            j += 1\n    out.extend(a[i:])\n    out.extend(b[j:])\n"
-     "    return out\n"),
-    ("code_edit_js", "Apply the same style to this JavaScript function and reproduce the result verbatim:\n"
-     "function debounce(fn, ms) {\n  let timer = null;\n  return function (...args) {\n"
-     "    clearTimeout(timer);\n    timer = setTimeout(() => fn.apply(this, args), ms);\n  };\n}\n"),
-    ("code_edit_rust", "Rewrite the same diff for this Rust function and keep every line identical to the original:\n"
-     "fn factorial(n: u64) -> u64 {\n    let mut acc = 1u64;\n    for i in 2..=n {\n        acc *= i;\n    }\n    acc\n}\n"),
-    ("code_edit_diff", "Produce a unified-style diff that repeats the exact replacement block and full context:\n"
-     "--- a/config.py\n+++ b/config.py\n@@ -1,4 +1,4 @@\n-    retries = 3\n+    retries = 5\n"
-     "     timeout = 30\n     backoff = 2\n     verbose = False\n"),
+    ('code_edit_python', "Edit the file below by changing ONLY the retries line from 3 to 5. Output the complete edited file verbatim with no commentary and no markdown fences.\n\ndef load_config(path):\n    cfg = {}\n    with open(path) as f:\n        for line in f:\n            if '=' in line:\n                k, v = line.split('=', 1)\n                cfg[k.strip()] = v.strip()\n    return cfg\n\ndef save_config(path, cfg):\n    with open(path, 'w') as f:\n        for k in sorted(cfg):\n            f.write(f'{k}={cfg[k]}\\n')\n\nDEFAULTS = {\n    'retries': 3,\n    'timeout': 30,\n    'backoff': 2,\n    'verbose': False,\n}\n\ndef merge(a, b):\n    out = dict(a)\n    out.update(b)\n    return out\n"),
+    ('code_edit_js', 'Edit the file below by changing ONLY the debounce delay from ms to ms * 2. Output the complete edited file verbatim with no commentary and no markdown fences.\n\nfunction debounce(fn, ms) {\n  let timer = null;\n  return function (...args) {\n    clearTimeout(timer);\n    timer = setTimeout(() => fn.apply(this, args), ms);\n  };\n}\n\nfunction throttle(fn, ms) {\n  let last = 0;\n  return function (...args) {\n    const now = Date.now();\n    if (now - last >= ms) {\n      last = now;\n      return fn.apply(this, args);\n    }\n  };\n}\n'),
+    ('code_edit_rust', 'Edit the file below by adding a new function named square(n: u64) -> u64 { n * n } at the end. Output the complete edited file verbatim with no commentary and no markdown fences.\n\nfn factorial(n: u64) -> u64 {\n    let mut acc = 1u64;\n    for i in 2..=n {\n        acc *= i;\n    }\n    acc\n}\n\nfn fibonacci(n: u64) -> u64 {\n    let mut a = 0u64;\n    let mut b = 1u64;\n    for _ in 0..n {\n        let next = a + b;\n        a = b;\n        b = next;\n    }\n    a\n}\n'),
+    ('code_edit_diff', "Edit the diff below by changing ONLY the added retries value from 5 to 7. Output the complete edited diff verbatim with no commentary and no markdown fences.\n\n--- a/config.py\n+++ b/config.py\n@@ -1,8 +1,8 @@\nDEFAULTS = {\n-    'retries': 3,\n+    'retries': 5,\n     'timeout': 30,\n     'backoff': 2,\n     'verbose': False,\n     'max_workers': 4,\n     'queue_size': 32,\n}\n"),
 ]
-
 
 def disk_free_gib():
     st = os.statvfs(str(ROOT))
