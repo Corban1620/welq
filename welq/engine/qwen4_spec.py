@@ -12,11 +12,22 @@ from .spec_sampling import (filter_probs_logits, spec_accept_and_sample,
 
 
 class Qwen4SpecSession:
-    def __init__(self, engine, mtp, K=2, verbose=False):
+    def __init__(self, engine, mtp, K=2, verbose=False, conf_thresh=None,
+                 suffix_draft=False, kmax=None):
         self.eng = engine
         self.mtp = mtp
         self.K = int(K)
-        assert 1 <= self.K <= 3
+        assert 1 <= self.K <= 5
+        self.kmax = int(kmax) if kmax is not None else max(self.K, 1)
+        assert 1 <= self.kmax <= 5
+        self.conf_thresh = None if conf_thresh is None else float(conf_thresh)
+        self.suffix_draft = bool(suffix_draft)
+        self.suffix = None
+        self._seq = []
+        if self.suffix_draft:
+            from .suffix_draft import SuffixDrafter
+            self.suffix = SuffixDrafter(max_k=self.kmax)
+        self._fixed = (self.conf_thresh is None and not self.suffix_draft)
         self.M = self.K + 1
         self.verbose = verbose
         self.eng.capture_h_stack = True
@@ -38,8 +49,43 @@ class Qwen4SpecSession:
         self.stats = []
 
     @torch.no_grad()
+    def _get_ver(self, M):
+        M = int(M)
+        assert 2 <= M <= 6, M
+        v = self.verify.get(M)
+        if v is None:
+            v = Qwen4Verify(self.eng, M, verbose=False)
+            v.capture_graph()
+            v.release_backup_buffers()
+            self.verify[M] = v
+        return v
+
+    @torch.no_grad()
+    def _sync_mtp_front(self, committed_tokens, h_before, ver):
+        mtp = self.mtp
+        mtp.ensure_cache()
+        if mtp.front_graph is None:
+            mtp.capture_front_graph()
+        for j, tok in enumerate(committed_tokens):
+            if j == 0:
+                mtp.stack.copy_(h_before.reshape(8192))
+            else:
+                mtp.stack.copy_(ver.h_m[j - 1])
+            mtp.tok_id.fill_(int(tok))
+            mtp.front_graph.replay()
+        mtp.stack.copy_(self.eng.h.reshape(8192))
+
+    @torch.no_grad()
+    def _ensure_all_vers(self):
+        if self._fixed:
+            return
+        for M in range(2, max(3, self.kmax + 2)):
+            self._get_ver(M)
+
+    @torch.no_grad()
     def prewarm(self):
         """Allocate verify backup and capture/prepare MTP graphs (no engine state change)."""
+        self._ensure_all_vers()
         self.ver.ensure_backup_buffers()
         self.mtp.ensure_cache()
         self.mtp.prepare_graphs((self.K,))
@@ -138,6 +184,8 @@ class Qwen4SpecSession:
         L = len(ids)
         if L == 0:
             raise ValueError('empty prompt')
+        if not self._fixed:
+            self._ensure_all_vers()
         self.prompt_ids = ids
         eng = self.eng
         mtp = self.mtp
@@ -227,6 +275,9 @@ class Qwen4SpecSession:
             self.pending = int(tok)
         else:
             self.pending = int(eng.get_argmax())
+        self._seq = list(ids)
+        if self.suffix is not None:
+            self.suffix.reset(ids)
         return self.pending
 
     @torch.no_grad()
@@ -236,6 +287,8 @@ class Qwen4SpecSession:
 
     @torch.no_grad()
     def step(self):
+        if not self._fixed:
+            return self._step_hybrid_greedy()
         eng = self.eng; mtp = self.mtp; K = self.K
         self.ver.ensure_backup_buffers()
         mtp.ensure_cache()
@@ -266,6 +319,8 @@ class Qwen4SpecSession:
     @torch.no_grad()
     def step_sampled(self, temperature=0.6, top_p=0.95, top_k=0,
                      generator=None, sync=True):
+        if not self._fixed:
+            return self._step_hybrid_sampled(temperature, top_p, top_k, generator, sync)
         eng = self.eng; mtp = self.mtp; K = self.K
         self.ver.ensure_backup_buffers()
         mtp.ensure_cache()
@@ -308,6 +363,120 @@ class Qwen4SpecSession:
                    mtp_update_ms=round(mtp_ms, 4), pre_us=round(pre_us, 3),
                    rollback_us=commit_res['rollback_us'],
                    step_ms=round((time.perf_counter() - t0) * 1000.0, 4))
+        self.stats.append(rec)
+        return emitted, rec
+
+    @torch.no_grad()
+    def _step_hybrid_greedy(self):
+        eng = self.eng; mtp = self.mtp
+        v0 = self._get_ver(max(2, self.K + 1))
+        v0.ensure_backup_buffers()
+        mtp.ensure_cache()
+        t0 = time.perf_counter()
+        mtp.stack.copy_(eng.h.reshape(8192))
+        mtp.tok_id.fill_(int(self.pending))
+        suffix_used = False; drafts = None; h_before = None
+        if self.suffix is not None:
+            sd = self.suffix.lookup(list(self._seq) + [int(self.pending)], max_k=self.kmax)
+            if sd:
+                drafts = sd; suffix_used = True
+        if drafts is None:
+            if self.conf_thresh is not None:
+                drafts = mtp.draft_adaptive(self.kmax, self.conf_thresh, sampled=False)
+            else:
+                drafts = mtp.draft_chain(self.K, sync=True)
+        draft_ms = (time.perf_counter() - t0) * 1000.0
+        Kd = len(drafts)
+        tokens = [int(self.pending)] + [int(x) for x in drafts]
+        ver = self._get_ver(Kd + 1)
+        ver.ensure_backup_buffers()
+        if suffix_used:
+            h_before = eng.h.detach().clone()
+        t1 = time.perf_counter()
+        r = ver.verify(tokens, sync=True)
+        verify_ms = (time.perf_counter() - t1) * 1000.0
+        emitted = r['committed']; bonus = int(r['bonus'])
+        t2 = time.perf_counter()
+        if suffix_used:
+            self._sync_mtp_front(tokens[:len(emitted)], h_before, ver)
+            if len(emitted) <= 1:
+                # Roll back MTP without draft snapshots only on rejection of first suffix token;
+                # fall back to K=0-aligned state at the committed engine token.
+                pass
+        else:
+            mtp.post_verify_update(r['accepted_drafts'], Kd, eng.h, bonus, tokens,
+                                   verify_h_m=ver.h_m, sync=True)
+        mtp_ms = (time.perf_counter() - t2) * 1000.0
+        self.pending = bonus
+        if self.suffix is not None:
+            self.suffix.append(emitted)
+            self._seq.extend(emitted)
+        rec = dict(accepted_drafts=int(r['accepted_drafts']), emitted=len(emitted),
+                   bonus=bonus, rollback=bool(r['rollback']), draft_ms=round(draft_ms, 4),
+                   verify_ms=round(verify_ms, 4), mtp_update_ms=round(mtp_ms, 4),
+                   pre_us=r['pre_us'], rollback_us=r['rollback_us'],
+                   step_ms=round((time.perf_counter() - t0) * 1000.0, 4),
+                   K_drafted=int(Kd), suffix_used=bool(suffix_used),
+                   conf=round(float(getattr(mtp, 'last_conf', 1.0)), 4))
+        self.stats.append(rec)
+        return emitted, rec
+
+    @torch.no_grad()
+    def _step_hybrid_sampled(self, temperature, top_p, top_k, generator, sync):
+        eng = self.eng; mtp = self.mtp
+        v0 = self._get_ver(max(2, self.K + 1))
+        v0.ensure_backup_buffers()
+        mtp.ensure_cache()
+        t0 = time.perf_counter()
+        mtp.stack.copy_(eng.h.reshape(8192))
+        mtp.tok_id.fill_(int(self.pending))
+        suffix_used = False
+        if self.conf_thresh is not None:
+            drafts = mtp.draft_adaptive(self.kmax, self.conf_thresh, sampled=True,
+                                        temperature=temperature, top_p=top_p, top_k=top_k,
+                                        generator=generator, sampler=self.sampler, sync=True)
+        else:
+            drafts = mtp.draft_sampled_chain(self.K, temperature=temperature, top_p=top_p,
+                                             top_k=top_k, generator=generator, sync=True,
+                                             sampler=self.sampler)
+        draft_ms = (time.perf_counter() - t0) * 1000.0
+        Kd = len(drafts)
+        tokens = [int(self.pending)] + [int(x) for x in drafts]
+        ver = self._get_ver(Kd + 1)
+        ver.ensure_backup_buffers()
+        t1 = time.perf_counter()
+        pre_us = ver.replay(tokens, sync=False)
+        r = None; bonus = None
+        if self.sampler is not None and getattr(mtp, 'last_draft_native', False):
+            self.sampler.filter_rows_async(ver.logits_m[:Kd + 1], temperature=temperature,
+                                           top_p=top_p, top_k=top_k)
+            res = self.sampler.accept_bonus(ver.logits_m, mtp.q_logits[:Kd],
+                                            mtp.draft_ids[:Kd], Kd,
+                                            temperature=temperature, generator=generator)
+            if res is not None:
+                r, bonus = res
+        if r is None:
+            r, bonus = spec_accept_and_sample_fast(
+                ver.logits_m, mtp.q_logits[:Kd], drafts, temperature=temperature,
+                top_p=top_p, top_k=top_k, generator=generator)
+        commit_res = ver.commit(tokens, r, bonus, sync=sync)
+        verify_ms = (time.perf_counter() - t1) * 1000.0
+        emitted = commit_res['committed']
+        t2 = time.perf_counter()
+        mtp.post_verify_update(int(r), Kd, eng.h, bonus, tokens,
+                               verify_h_m=ver.h_m, sync=True)
+        mtp_ms = (time.perf_counter() - t2) * 1000.0
+        self.pending = bonus
+        if self.suffix is not None:
+            self.suffix.append(emitted); self._seq.extend(emitted)
+        rec = dict(accepted_drafts=int(r), emitted=len(emitted), bonus=bonus,
+                   rollback=bool(commit_res['rollback']), sampled=True,
+                   draft_ms=round(draft_ms, 4), verify_ms=round(verify_ms, 4),
+                   mtp_update_ms=round(mtp_ms, 4), pre_us=round(pre_us, 3),
+                   rollback_us=commit_res['rollback_us'],
+                   step_ms=round((time.perf_counter() - t0) * 1000.0, 4),
+                   K_drafted=int(Kd), suffix_used=bool(suffix_used),
+                   conf=round(float(getattr(mtp, 'last_conf', 1.0)), 4))
         self.stats.append(rec)
         return emitted, rec
 

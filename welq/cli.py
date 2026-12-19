@@ -81,8 +81,13 @@ def _add_engine_args(ap, include_prompt=True, include_bench=False):
     ap.add_argument('--mtp', action='store_true', help='Enable native MTP speculative decoding')
     ap.add_argument('--mtp-path', default=None,
                     help='Packed MTP draft checkpoint (default: $WELQ_MTP_PATH or ./mtp_welq.pt)')
-    ap.add_argument('--draft-k', type=int, default=2, choices=[1, 2, 3],
+    ap.add_argument('--draft-k', type=int, default=2, choices=[1, 2, 3, 4, 5],
                     help='Number of MTP draft tokens per verify step (default 2)')
+    ap.add_argument('--mtp-kmax', type=int, default=5, choices=[1, 2, 3, 4, 5])
+    ap.add_argument('--mtp-conf-thresh', type=float, default=0.6,
+                    help='Confidence-gated early-stop threshold (default 0.6)')
+    ap.add_argument('--suffix-draft', action=argparse.BooleanOptionalAction, default=True,
+                    help='Enable zero-VRAM suffix-lookup hybrid drafter')
     ap.add_argument('--image', action='append', default=None,
                     help='Local image path for multimodal prompt (repeatable)')
     ap.add_argument('--vision', action='store_true', help='Enable shared Qwen4 vision tower for --image')
@@ -187,7 +192,9 @@ def _run_cmd(args):
             raise SystemExit(f'MTP checkpoint not found: {mp} (pass --mtp-path or set WELQ_MTP_PATH)')
         mtp_kv = 3 if args.kv_dtype == 'int4' else 1
         mtp = Qwen4MTP(eng, mp, max_ctx=args.max_ctx, kv_mode=mtp_kv, verbose=False)
-        spec = Qwen4SpecSession(eng, mtp, K=args.draft_k, verbose=False)
+        spec = Qwen4SpecSession(eng, mtp, K=min(args.draft_k, 5), verbose=False,
+                                conf_thresh=args.mtp_conf_thresh,
+                                suffix_draft=args.suffix_draft, kmax=args.mtp_kmax)
     load_s = time.perf_counter() - t_load
     gen, prefill_s, decode_s = _build_and_run(args, tok, eng, spec, ids, mm=mm)
     response = tok.decode(gen, skip_special_tokens=True)

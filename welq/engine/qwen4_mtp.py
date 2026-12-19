@@ -182,10 +182,14 @@ class Qwen4MTP:
         self.front_graph = None
         self.chain_graphs = {}
         self.last_ms = None
-        self.draft_ids = torch.zeros(4, dtype=torch.int32, device=dev)
-        self.tail_snaps = torch.zeros((4, 4, 128), dtype=torch.float32, device=dev)
-        self.q_probs = torch.empty((4, self.V), dtype=torch.float32, device=dev)
-        self.q_logits = torch.empty((4, self.V), dtype=torch.float32, device=dev)
+        self.draft_ids = torch.zeros(6, dtype=torch.int32, device=dev)
+        self.tail_snaps = torch.zeros((6, 4, 128), dtype=torch.float32, device=dev)
+        self.q_probs = torch.empty((6, self.V), dtype=torch.float32, device=dev)
+        self.q_logits = torch.empty((6, self.V), dtype=torch.float32, device=dev)
+        self._conf_t = torch.zeros(1, dtype=torch.float32, device=dev)
+        self.confs = torch.zeros(6, dtype=torch.float32, device=dev)
+        self.last_conf = 1.0
+        self._draft_kvl_bak = torch.empty_like(self.kv_len)
         self._draft_stack_bak = torch.empty_like(self.stack)
         self._draft_tok_bak = torch.empty_like(self.tok_id)
         self.last_draft_native = False
@@ -403,6 +407,7 @@ class Qwen4MTP:
             for j in range(K):
                 self._step_ops()
                 self.draft_ids[j].copy_(self.argmax_out[0])
+                self.ext.maxprob(self.logits, self.confs[j:j+1])
                 if j < K - 1:
                     self.tok_id[0].copy_(self.argmax_out[0])
                 self.tail_snaps[j].copy_(self.tail)
@@ -412,6 +417,7 @@ class Qwen4MTP:
             for j in range(K):
                 self._step_ops()
                 self.draft_ids[j].copy_(self.argmax_out[0])
+                self.ext.maxprob(self.logits, self.confs[j:j+1])
                 if j < K - 1:
                     self.tok_id[0].copy_(self.argmax_out[0])
                 self.tail_snaps[j].copy_(self.tail)
@@ -544,7 +550,7 @@ class Qwen4MTP:
         return self
 
     @torch.no_grad()
-    def prepare_graphs(self, Ks=(1, 2, 3)):
+    def prepare_graphs(self, Ks=(1, 2, 3, 4, 5)):
         self.ensure_cache()
         if self.front_graph is None:
             self.capture_front_graph()
@@ -557,7 +563,7 @@ class Qwen4MTP:
         return self
 
     @torch.no_grad()
-    def rebuild_graphs(self, Ks=(1, 2, 3)):
+    def rebuild_graphs(self, Ks=(1, 2, 3, 4, 5)):
         """Recapture MTP graphs after weight offload/reload changed device pointers.
         Only call when MTP prefix state is disposable (before prompt-context prefill)."""
         self.front_graph = None
@@ -585,7 +591,7 @@ class Qwen4MTP:
                 self.graph.replay()
                 self.tail_snaps[j].copy_(self.tail)
                 self.q_logits[j].copy_(self.logits)
-                sampler.sample_row_into(
+                sampler.sample_row_into_conf(
                     self.logits, self.draft_ids[j:j + 1], desc_idx=j,
                     temperature=temperature, top_p=top_p, top_k=top_k, generator=generator)
                 if j < K - 1:
@@ -615,6 +621,131 @@ class Qwen4MTP:
         if sync:
             torch.cuda.synchronize()
         return [int(x) for x in self.draft_ids[:K].detach().cpu().tolist()]
+
+    def _greedy_conf(self):
+        self.ext.maxprob(self.logits, self._conf_t)
+        return float(self._conf_t.item())
+
+    @torch.no_grad()
+    def draft_adaptive(self, Kmax, conf_thresh, sampled=False, temperature=1.0,
+                       top_p=1.0, top_k=0, generator=None, sampler=None, sync=True):
+        """Fast confidence-gated drafting: fixed K=2 chain prefix (one replay / no per-draft
+        sync), then extend sequentially to Kmax only while confidence stays above thresh."""
+        from .spec_sampling import sample_filtered_logits_tensor
+        self.ensure_cache()
+        assert self.graph is not None and self.front_graph is not None
+        Kmax = int(max(1, min(5, int(Kmax))))
+        K0 = min(2, Kmax)
+        thr = float(conf_thresh)
+        drafts = []
+        if not sampled:
+            self.chain_graphs[K0].replay()
+            torch.cuda.synchronize()
+            ids = [int(x) for x in self.draft_ids[:K0].tolist()]
+            cf = [float(x) for x in self.confs[:K0].tolist()]
+            last_step = 0
+            for j in range(K0):
+                drafts.append(ids[j]); self.last_conf = cf[j]; last_step = j
+                if cf[j] < thr or j == Kmax - 1:
+                    break
+            if len(drafts) == K0 and K0 < Kmax and cf[K0 - 1] >= thr:
+                self.tok_id.copy_(self.draft_ids[K0 - 1:K0])
+                for j in range(K0, Kmax):
+                    self.graph.replay()
+                    self.tail_snaps[j].copy_(self.tail)
+                    self.q_logits[j].copy_(self.logits)
+                    self.draft_ids[j:j + 1].copy_(self.argmax_out)
+                    conf = self._greedy_conf()
+                    tok = int(self.argmax_out.item())
+                    drafts.append(tok); self.last_conf = conf
+                    if conf < thr or j == Kmax - 1:
+                        break
+                    self.tok_id.copy_(self.argmax_out)
+            elif len(drafts) < K0:
+                # truncated chain: roll MTP pos back to drafted prefix (KV rows beyond ignored)
+                self.pos.fill_(int(self.pos.item()) - (K0 - len(drafts)))
+                self.kv_len.copy_(self.pos)
+            self.last_K = len(drafts)
+            if sync:
+                torch.cuda.synchronize()
+            return drafts
+        if sampler is not None:
+            self._draft_stack_bak.copy_(self.stack); self._draft_tok_bak.copy_(self.tok_id)
+            self._draft_tail_bak.copy_(self.tail); self._draft_pos_bak.copy_(self.pos)
+            self._draft_kvl_bak.copy_(self.kv_len)
+            self.last_draft_native = False
+            K0 = min(2, Kmax)
+            for j in range(K0):
+                self.graph.replay()
+                self.tail_snaps[j].copy_(self.tail)
+                self.q_logits[j].copy_(self.logits)
+                sampler.sample_row_into_conf(
+                    self.logits, self.draft_ids[j:j + 1], desc_idx=j,
+                    temperature=temperature, top_p=top_p, top_k=top_k, generator=generator)
+                if j < K0 - 1:
+                    self.tok_id.copy_(self.draft_ids[j:j + 1])
+            ids = [int(x) for x in self.draft_ids[:K0].tolist()]
+            cf = [float(x) for x in sampler.q_conf[:K0].tolist()]
+            for j in range(K0):
+                drafts.append(ids[j]); self.last_conf = cf[j]
+                if cf[j] <= 0.0 or cf[j] < thr or j == Kmax - 1:
+                    break
+            if len(drafts) == K0 and K0 < Kmax and cf[K0 - 1] >= thr and all(x >= 0 for x in ids):
+                self.tok_id.copy_(self.draft_ids[K0 - 1:K0])
+                for j in range(K0, Kmax):
+                    self.graph.replay()
+                    self.tail_snaps[j].copy_(self.tail)
+                    self.q_logits[j].copy_(self.logits)
+                    sampler.sample_row_into_conf(
+                        self.logits, self.draft_ids[j:j + 1], desc_idx=j,
+                        temperature=temperature, top_p=top_p, top_k=top_k, generator=generator)
+                    conf = float(sampler.q_conf[j].item())
+                    tok = int(self.draft_ids[j].item())
+                    drafts.append(tok); self.last_conf = conf
+                    if tok < 0 or conf <= 0.0 or conf < thr or j == Kmax - 1:
+                        break
+                    self.tok_id.copy_(self.draft_ids[j:j + 1])
+                if any(x < 0 for x in drafts):
+                    self.stack.copy_(self._draft_stack_bak); self.tok_id.copy_(self._draft_tok_bak)
+                    self.tail.copy_(self._draft_tail_bak); self.pos.copy_(self._draft_pos_bak)
+                    self.kv_len.copy_(self._draft_kvl_bak)
+                    self.last_draft_native = False
+                    return self._draft_torch_adaptive(Kmax, conf_thresh, temperature, top_p,
+                                                      top_k, generator, sync)
+            if len(drafts) < K0:
+                self.pos.fill_(int(self.pos.item()) - (K0 - len(drafts)))
+                self.kv_len.copy_(self.pos)
+            self.last_draft_native = True
+            self.last_K = len(drafts)
+            if sync:
+                torch.cuda.synchronize()
+            return drafts
+        return self._draft_torch_adaptive(Kmax, conf_thresh, temperature, top_p, top_k,
+                                          generator, sync)
+
+    def _draft_torch_adaptive(self, Kmax, conf_thresh, temperature, top_p, top_k,
+                              generator, sync):
+        from .spec_sampling import sample_filtered_logits_tensor, filter_probs_logits
+        drafts = []
+        for j in range(Kmax):
+            self.graph.replay()
+            self.tail_snaps[j].copy_(self.tail)
+            self.q_logits[j].copy_(self.logits)
+            tok = sample_filtered_logits_tensor(
+                self.logits, temperature=temperature, top_p=top_p, top_k=top_k,
+                generator=generator).to(torch.int32).reshape(1)
+            self.draft_ids[j:j + 1].copy_(tok)
+            tid = int(tok.item())
+            probs = filter_probs_logits(self.logits, temperature, top_p, top_k)
+            conf = float(probs[tid].item()) if tid >= 0 else 0.0
+            drafts.append(tid); self.last_conf = conf
+            if conf < float(conf_thresh) or j == Kmax - 1:
+                break
+            self.tok_id.copy_(tok)
+        self.last_K = len(drafts)
+        if sync:
+            torch.cuda.synchronize()
+        return drafts
 
     @torch.no_grad()
     def draft_chain(self, K, sync=True):

@@ -835,7 +835,10 @@ class WELQServer:
                     raise FileNotFoundError(f'MTP checkpoint not found: {mp} (pass --mtp-path or set WELQ_MTP_PATH)')
                 mtp_kv = 3 if self.eng.kv_dtype == 'int4' else 1
                 self.mtp = Qwen4MTP(self.eng, mp, max_ctx=args.max_ctx, kv_mode=mtp_kv, verbose=False)
-                self.session = Qwen4SpecSession(self.eng, self.mtp, K=args.draft_k, verbose=False)
+                self.session = Qwen4SpecSession(self.eng, self.mtp, K=min(args.draft_k, 5), verbose=False,
+                                               conf_thresh=getattr(args, 'mtp_conf_thresh', None),
+                                               suffix_draft=getattr(args, 'suffix_draft', False),
+                                               kmax=getattr(args, 'mtp_kmax', 5))
                 self.session.prewarm()
                 if self.vision_cpu_offload:
                     # free ~63 MB verify backup buffers while idle; step() re-ensures them
@@ -1570,7 +1573,13 @@ def main(argv=None):
     ap.add_argument('--mtp', action='store_true', help='Enable native MTP speculative decoding')
     ap.add_argument('--mtp-path', default=None,
                     help='Packed MTP checkpoint (default: $WELQ_MTP_PATH or ./mtp_welq.pt)')
-    ap.add_argument('--draft-k', type=int, default=2, choices=[1, 2, 3])
+    ap.add_argument('--draft-k', type=int, default=2, choices=[1, 2, 3, 4, 5])
+    ap.add_argument('--mtp-kmax', type=int, default=5, choices=[1, 2, 3, 4, 5],
+                    help='Confidence-gated maximum MTP drafts per step (default 5)')
+    ap.add_argument('--mtp-conf-thresh', type=float, default=0.6,
+                    help='Stop MTP drafting early when p_draft(x_i) below threshold (default 0.6)')
+    ap.add_argument('--suffix-draft', action=argparse.BooleanOptionalAction, default=True,
+                    help='Enable zero-VRAM prompt/history suffix-lookup hybrid drafter')
     ap.add_argument('--default-max-tokens', type=int, default=512)
     ap.add_argument('--max-tokens', type=int, default=4096)
     ap.add_argument('--enable-thinking', action=argparse.BooleanOptionalAction, default=True,

@@ -20,7 +20,7 @@ class Qwen4Verify:
         self.ext = engine.ext
         self.dev = engine.device
         self.M = int(M)
-        assert self.M in (2, 3, 4), self.M
+        assert self.M in (2, 3, 4, 5, 6), self.M
         self.K = self.M - 1
         self.eps = engine.eps
         self.verbose = verbose
@@ -73,13 +73,14 @@ class Qwen4Verify:
         self.router_out_m = f((self.M, 257))
         self.top8_ids_m = torch.zeros((self.M, 8), dtype=torch.int32, device=dev)
         self.top8_w_m = f((self.M, 8))
-        self.uq_ids = torch.zeros(32, dtype=torch.int32, device=dev)
-        self.uq_mask = torch.zeros(32, dtype=torch.uint8, device=dev)
-        self.uq_w = f((32, 4))
-        self.uq_slot = torch.zeros((32, 4), dtype=torch.int32, device=dev)
+        nq = self.M * 8
+        self.uq_ids = torch.zeros(nq, dtype=torch.int32, device=dev)
+        self.uq_mask = torch.zeros(nq, dtype=torch.uint8, device=dev)
+        self.uq_w = f((nq, 8))
+        self.uq_slot = torch.zeros((nq, 8), dtype=torch.int32, device=dev)
         self.uq_count = torch.zeros(1, dtype=torch.int32, device=dev)
-        self.y_gu_u = f((32, self.M, 1024))
-        self.xr_u = f((32, self.M, 512))
+        self.y_gu_u = f((nq, self.M, 1024))
+        self.xr_u = f((nq, self.M, 512))
         self.y_part_m = f((self.M, 8, 2048))
         self.y_shared_m = f((self.M, 2048))
         self.logits_m = torch.zeros((self.M, eng.V), dtype=torch.float32, device=dev)

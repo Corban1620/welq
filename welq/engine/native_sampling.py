@@ -11,7 +11,7 @@ import torch
 NB = 128
 L = 8
 NCAND = NB * L
-MAX_ROWS = 4
+MAX_ROWS = 6
 MAX_TOP = 64
 
 
@@ -23,7 +23,7 @@ class NativeSampler:
         self.ext = ext
         self.device = torch.device(device)
         self.max_rows = int(max_rows)
-        assert self.max_rows >= 4
+        assert self.max_rows >= 6
         dev = self.device
         self.s_bm = torch.empty((self.max_rows, NB), dtype=torch.float32, device=dev)
         self.s_bs = torch.empty((self.max_rows, NB), dtype=torch.float32, device=dev)
@@ -44,6 +44,7 @@ class NativeSampler:
         self.q_status = torch.zeros(self.max_rows, dtype=torch.int32, device=dev)
         self.q_count = torch.empty(self.max_rows, dtype=torch.int32, device=dev)
         self.tok_buf = torch.zeros(self.max_rows, dtype=torch.int32, device=dev)
+        self.q_conf = torch.zeros(self.max_rows, dtype=torch.float32, device=dev)
         self.accept_out = torch.zeros(3, dtype=torch.int32, device=dev)
         self._ctr = 0
         self.fallbacks = 0
@@ -70,6 +71,26 @@ class NativeSampler:
             out_tok_slice, self.q_maxz, self.q_mass, self.q_cutoff, self.q_status,
             self.q_count, self.p_supp_ids, self.p_supp_w,
             float(temperature), int(top_k), float(top_p), int(sd), int(desc_idx))
+        return sd
+
+    @torch.no_grad()
+    def sample_row_into_conf(self, logits, out_tok_slice, desc_idx=0, temperature=1.0,
+                             top_p=1.0, top_k=0, generator=None, seed=None):
+        sd = self.next_seed(generator, seed)
+        self.native_calls += 1
+        if hasattr(self.ext, 'sample_row_conf'):
+            self.ext.sample_row_conf(
+                logits.contiguous(), self.s_bm, self.s_bs, self.s_cv, self.s_ci,
+                out_tok_slice, self.q_maxz, self.q_mass, self.q_cutoff, self.q_status,
+                self.q_count, self.p_supp_ids, self.p_supp_w, self.q_conf,
+                float(temperature), int(top_k), float(top_p), int(sd), int(desc_idx))
+        else:
+            self.ext.sample_row(
+                logits.contiguous(), self.s_bm, self.s_bs, self.s_cv, self.s_ci,
+                out_tok_slice, self.q_maxz, self.q_mass, self.q_cutoff, self.q_status,
+                self.q_count, self.p_supp_ids, self.p_supp_w,
+                float(temperature), int(top_k), float(top_p), int(sd), int(desc_idx))
+            self.q_conf[desc_idx] = 1.0
         return sd
 
     @torch.no_grad()

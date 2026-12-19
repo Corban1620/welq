@@ -4608,7 +4608,8 @@ __global__ void __launch_bounds__(256) q4_samp_stage2_kernel(
         int32_t* __restrict__ out_cutoff, int32_t* __restrict__ out_status,
         int32_t* __restrict__ out_count, int32_t* __restrict__ out_supp_ids,
         float* __restrict__ out_supp_w, int32_t* __restrict__ out_tok,
-        uint64_t seed, int desc_base, int write_support, int do_sample){
+        uint64_t seed, int desc_base, int write_support, int do_sample,
+        float* __restrict__ out_conf){
   int row=blockIdx.x; if(row>=R) return;
   int tid=threadIdx.x;
   __shared__ float swm[8], s_M, s_Z, s_Zk;
@@ -4718,16 +4719,20 @@ __global__ void __launch_bounds__(256) q4_samp_stage2_kernel(
     if(do_sample && row==0){
       if(status==0 && keepcnt>0 && mass>0.f){
         float u=wq_uniform(seed,1ull)*mass;
-        float c=0.f; int pick=sel_i[0];
+        float c=0.f; int pick=sel_i[0]; int pj=0;
         for(int j=0;j<keepcnt;j++){
           c += sel_w[j];
-          if(u<=c){ pick=sel_i[j]; break; }
+          if(u<=c){ pick=sel_i[j]; pj=j; break; }
         }
         out_tok[0]=pick;
+        if(out_conf) out_conf[desc_base+row]=sel_w[pj]/mass;
       } else {
         out_tok[0]=-1; // sentinel: caller must use exact PyTorch fallback
+        if(out_conf) out_conf[desc_base+row]=0.f;
       }
-    }
+    } else if(out_conf && status==0 && keepcnt>0 && mass>0.f){
+      out_conf[desc_base+row]=sel_w[0]/mass;
+    } else if(out_conf){ out_conf[desc_base+row]=0.f; }
   }
 }
 
@@ -4805,6 +4810,37 @@ __global__ void __launch_bounds__(32) q4_spec_accept_bonus_kernel(
     } else {
       out_r[0]=0; out_bonus[0]=0; out_status[0]=1;
     }
+  }
+}
+
+__global__ void __launch_bounds__(1024) logit_maxprob_kernel(const float* __restrict__ logits,
+        int V, float* __restrict__ out){
+  __shared__ float sm[32], ss[32];
+  int tid=threadIdx.x, warp=tid>>5, lane=tid&31;
+  float lm=-3.0e38f, ls=0.f;
+  for(int i=tid;i<V;i+=1024){
+    float z=logits[i];
+    if(z>lm){ ls=ls*expf(lm-z)+1.f; lm=z; }
+    else ls+=expf(z-lm);
+  }
+  for(int off=16;off>0;off>>=1){
+    float om=__shfl_xor(lm,off), os=__shfl_xor(ls,off);
+    float nm=fmaxf(lm,om);
+    float ns=ls*expf(lm-nm)+os*expf(om-nm);
+    lm=nm; ls=ns;
+  }
+  if(lane==0){ sm[warp]=lm; ss[warp]=ls; }
+  __syncthreads();
+  if(warp==0){
+    float m=(lane<32)?sm[lane]:-3.0e38f;
+    float s=(lane<32)?ss[lane]:0.f;
+    for(int off=16;off>0;off>>=1){
+      float om=__shfl_xor(m,off), os=__shfl_xor(s,off);
+      float nm=fmaxf(m,om);
+      float ns=s*expf(m-nm)+os*expf(om-nm);
+      m=nm; s=ns;
+    }
+    if(lane==0) out[0]=1.0f/s;
   }
 }
 
@@ -5192,8 +5228,14 @@ void launch_qsa_select_m(torch::Tensor qidx, torch::Tensor gk, torch::Tensor sco
     qsa_scores_m_kernel<2><<<nsw,256,0,st>>>(qidx.data_ptr<float>(),gk.data_ptr<float>(),pos.data_ptr<int32_t>(),scores.data_ptr<float>(),(int)maxg);
   } else if(mm==3){
     qsa_scores_m_kernel<3><<<nsw,256,0,st>>>(qidx.data_ptr<float>(),gk.data_ptr<float>(),pos.data_ptr<int32_t>(),scores.data_ptr<float>(),(int)maxg);
-  } else {
+  } else if(mm==4){
     qsa_scores_m_kernel<4><<<nsw,256,0,st>>>(qidx.data_ptr<float>(),gk.data_ptr<float>(),pos.data_ptr<int32_t>(),scores.data_ptr<float>(),(int)maxg);
+  } else if(mm==5){
+    qsa_scores_m_kernel<5><<<nsw,256,0,st>>>(qidx.data_ptr<float>(),gk.data_ptr<float>(),pos.data_ptr<int32_t>(),scores.data_ptr<float>(),(int)maxg);
+  } else if(mm==6){
+    qsa_scores_m_kernel<6><<<nsw,256,0,st>>>(qidx.data_ptr<float>(),gk.data_ptr<float>(),pos.data_ptr<int32_t>(),scores.data_ptr<float>(),(int)maxg);
+  } else {
+    TORCH_CHECK(false,"bad M");
   }
   qsa_select_sort_kernel<<<mm,1024,0,st>>>(scores.data_ptr<float>(),pos.data_ptr<int32_t>(),sel.data_ptr<int32_t>(),(int)maxg,(int)maxg);
 }
@@ -5415,7 +5457,28 @@ void launch_sample_row(torch::Tensor logits, torch::Tensor s_bm, torch::Tensor s
       out_cutoff.data_ptr<int32_t>(), out_status.data_ptr<int32_t>(),
       out_count.data_ptr<int32_t>(), out_supp_ids.data_ptr<int32_t>(),
       out_supp_w.data_ptr<float>(), out_tok.data_ptr<int32_t>(),
-      (uint64_t)seed, (int)desc_idx, 0, 1);
+      (uint64_t)seed, (int)desc_idx, 0, 1, nullptr);
+}
+void launch_sample_row_conf(torch::Tensor logits, torch::Tensor s_bm, torch::Tensor s_bs,
+    torch::Tensor s_cv, torch::Tensor s_ci, torch::Tensor out_tok,
+    torch::Tensor out_maxz, torch::Tensor out_mass, torch::Tensor out_cutoff,
+    torch::Tensor out_status, torch::Tensor out_count,
+    torch::Tensor out_supp_ids, torch::Tensor out_supp_w, torch::Tensor out_conf,
+    double temp, int64_t top_k, double top_p, int64_t seed, int64_t desc_idx){
+  int V=(int)logits.numel();
+  q4_samp_stage1_kernel<<<dim3(WQ_SAMP_NB,1),WQ_SAMP_BLOCK,0,cur_stream()>>>(
+      logits.data_ptr<float>(), 1, V, (float)temp,
+      s_bm.data_ptr<float>(), s_bs.data_ptr<float>(),
+      s_cv.data_ptr<float>(), s_ci.data_ptr<int32_t>());
+  q4_samp_stage2_kernel<<<1,WQ_SAMP_BLOCK,0,cur_stream()>>>(
+      s_cv.data_ptr<float>(), s_ci.data_ptr<int32_t>(),
+      s_bm.data_ptr<float>(), s_bs.data_ptr<float>(),
+      1, V, (float)temp, (int)top_k, (float)top_p,
+      out_maxz.data_ptr<float>(), out_mass.data_ptr<float>(),
+      out_cutoff.data_ptr<int32_t>(), out_status.data_ptr<int32_t>(),
+      out_count.data_ptr<int32_t>(), out_supp_ids.data_ptr<int32_t>(),
+      out_supp_w.data_ptr<float>(), out_tok.data_ptr<int32_t>(),
+      (uint64_t)seed, (int)desc_idx, 0, 1, out_conf.data_ptr<float>());
 }
 void launch_filter_desc_rows(torch::Tensor logits, torch::Tensor s_bm, torch::Tensor s_bs,
     torch::Tensor s_cv, torch::Tensor s_ci, torch::Tensor out_maxz,
@@ -5436,7 +5499,7 @@ void launch_filter_desc_rows(torch::Tensor logits, torch::Tensor s_bm, torch::Te
       out_cutoff.data_ptr<int32_t>(), out_status.data_ptr<int32_t>(),
       out_count.data_ptr<int32_t>(), out_supp_ids.data_ptr<int32_t>(),
       out_supp_w.data_ptr<float>(), out_count.data_ptr<int32_t>(),
-      0ull, 0, 1, 0);
+      0ull, 0, 1, 0, out_maxz.data_ptr<float>());
 }
 void launch_spec_accept_bonus(torch::Tensor logits_m, torch::Tensor q_logits,
     torch::Tensor p_maxz, torch::Tensor p_mass, torch::Tensor p_cutoff,
@@ -5913,7 +5976,7 @@ __global__ void __launch_bounds__(32) vadvance_pos_kernel(int32_t* __restrict__ 
   if(threadIdx.x==0){ pos[0]+=M; kv_len[0]+=M; }
 }
 
-__global__ void __launch_bounds__(32) moe_dedup_mr_kernel(
+__global__ void __launch_bounds__(64) moe_dedup_mr_kernel(
         const int32_t* __restrict__ ids, const float* __restrict__ wts, int MR,
         int32_t* __restrict__ uq_ids, uint8_t* __restrict__ uq_mask,
         float* __restrict__ uq_w, int32_t* __restrict__ uq_slot,
@@ -5921,8 +5984,8 @@ __global__ void __launch_bounds__(32) moe_dedup_mr_kernel(
   int lane=threadIdx.x;
   int nslots=MR*8;
   if(lane==0) uq_count[0]=0;
-  __syncwarp();
-  if(lane<nslots){
+  __syncthreads();
+  for(int lane=threadIdx.x; lane<nslots; lane+=blockDim.x){
     int e=ids[lane];
     bool first=true;
     for(int j=0;j<lane;j++){ if(ids[j]==e){ first=false; break; } }
@@ -5934,8 +5997,8 @@ __global__ void __launch_bounds__(32) moe_dedup_mr_kernel(
         if(ids[j]==e){
           int t=j>>3, s=j&7;
           mask |= (1u<<t);
-          uq_w[u*4+t]=wts[j];
-          uq_slot[u*4+t]=s;
+          uq_w[u*8+t]=wts[j];
+          uq_slot[u*8+t]=s;
         }
       }
       uq_mask[u]=(uint8_t)mask;
@@ -5944,7 +6007,7 @@ __global__ void __launch_bounds__(32) moe_dedup_mr_kernel(
 }
 
 template<int MR>
-__global__ void __launch_bounds__(128) router_topk_mr_kernel(
+__global__ void __launch_bounds__(256) router_topk_mr_kernel(
         const float* __restrict__ logits, int32_t* __restrict__ out_ids,
         float* __restrict__ out_wts){
   __shared__ float s_topv[MR][8]; __shared__ int s_topi[MR][8];
@@ -6062,7 +6125,7 @@ __global__ void __launch_bounds__(512) moe_gateup_mr_mixed_kernel(
   if(u>=uq_count[0]) return;
   uint32_t mask=(uint32_t)uq_mask[u];
   if(!mask) return;
-  int sel[4]; int nsel=0;
+  int sel[MR]; int nsel=0;
   #pragma unroll
   for(int t=0;t<MR;t++) if(mask&(1u<<t)) sel[nsel++]=t;
   int e=uq_ids[u]; int r=rate_of[e];
@@ -6070,7 +6133,7 @@ __global__ void __launch_bounds__(512) moe_gateup_mr_mixed_kernel(
     if(r==0) moe_gateup_mr_body<MR,NP_,4,10,7,16>(packed,off,su,sv,dout,xrot,e,sel,y_gu_u,u,lut7,s_acc); \
     else if(r==1) moe_gateup_mr_body<MR,NP_,5,9,10,16>(packed,off,su,sv,dout,xrot,e,sel,y_gu_u,u,lut10,s_acc); \
     else moe_gateup_mr_body<MR,NP_,6,8,10,16>(packed,off,su,sv,dout,xrot,e,sel,y_gu_u,u,lut10,s_acc); return; }
-  GU_DISP(1) GU_DISP(2) GU_DISP(3) GU_DISP(4)
+  GU_DISP(1) GU_DISP(2) GU_DISP(3) GU_DISP(4) GU_DISP(5) GU_DISP(6)
   #undef GU_DISP
 }
 
@@ -6180,8 +6243,8 @@ DEV void moe_down_mr_body(const uint32_t* __restrict__ packed, const uint32_t* _
         }
       }
       float sc=0.08838834764831845f;
-      float we=uq_w[u*4+t];
-      int slot=uq_slot[u*4+t];
+      float we=uq_w[u*8+t];
+      int slot=uq_slot[u*8+t];
       float* out=y_part+((size_t)t*8+slot)*2048;
       #pragma unroll
       for(int i=0;i<8;i++) out[row0+i]=we*a[i]*sc*dout[row0+i];
@@ -7352,14 +7415,14 @@ void launch_hc_prep_multi(torch::Tensor h, torch::Tensor nw, torch::Tensor down_
     hc_mix_multi_kernel<MR_><<<MR_,1024,0,cur_stream()>>>(h.data_ptr<float>(), \
       (const uint16_t*)nw.data_ptr(),hc_up.data_ptr<float>(),npart.data_ptr<float>(),dp, \
       mixed.data_ptr<float>(),xrot.data_ptr<float>()); return; }
-  if(m==2){ HC_NEW(2) } else if(m==3){ HC_NEW(3) } else if(m==4){ HC_NEW(4) } else TORCH_CHECK(false,"bad MR");
+  if(m==2){ HC_NEW(2) } else if(m==3){ HC_NEW(3) } else if(m==4){ HC_NEW(4) } else if(m==5){ HC_NEW(5) } else if(m==6){ HC_NEW(6) } else TORCH_CHECK(false,"bad MR");
   #undef HC_NEW
 }
 
 void launch_prewht_mr(torch::Tensor x, torch::Tensor din, torch::Tensor out, int64_t mr_){
   int mr=(int)mr_; dim3 g(2,mr);
   #define PW_MR(MR_) prewht_mr_kernel<MR_><<<g,1024,0,cur_stream()>>>(x.data_ptr<float>(),din.data_ptr<float>(),out.data_ptr<float>());
-  if(mr==2){ PW_MR(2) } else if(mr==3){ PW_MR(3) } else if(mr==4){ PW_MR(4) } else TORCH_CHECK(false,"bad MR");
+  if(mr==2){ PW_MR(2) } else if(mr==3){ PW_MR(3) } else if(mr==4){ PW_MR(4) } else if(mr==5){ PW_MR(5) } else if(mr==6){ PW_MR(6) } else TORCH_CHECK(false,"bad MR");
   #undef PW_MR
 }
 void launch_gdn_conv_ba_mr(torch::Tensor xall, torch::Tensor w, torch::Tensor state,
@@ -7369,7 +7432,7 @@ void launch_gdn_conv_ba_mr(torch::Tensor xall, torch::Tensor w, torch::Tensor st
   #define GCB_MR(MR_) gdn_conv_ba_mr_kernel<MR_><<<32,256,0,cur_stream()>>>(xall.data_ptr<float>(), \
       (const uint16_t*)w.data_ptr(),state.data_ptr<float>(),outall.data_ptr<float>(), \
       mixedall.data_ptr<float>(),(const uint16_t*)ba_w.data_ptr(),ba_all.data_ptr<float>(),(int)C);
-  if(mr==2){ GCB_MR(2) } else if(mr==3){ GCB_MR(3) } else if(mr==4){ GCB_MR(4) } else TORCH_CHECK(false,"bad MR");
+  if(mr==2){ GCB_MR(2) } else if(mr==3){ GCB_MR(3) } else if(mr==4){ GCB_MR(4) } else if(mr==5){ GCB_MR(5) } else if(mr==6){ GCB_MR(6) } else TORCH_CHECK(false,"bad MR");
   #undef GCB_MR
 }
 void launch_gdn_conv_ba_batch(torch::Tensor xall, torch::Tensor w, torch::Tensor state,
@@ -7379,7 +7442,7 @@ void launch_gdn_conv_ba_batch(torch::Tensor xall, torch::Tensor w, torch::Tensor
   #define GCB_B(MR_) gdn_conv_ba_batch_kernel<MR_><<<32*MR_,256,0,cur_stream()>>>(xall.data_ptr<float>(), \
       (const uint16_t*)w.data_ptr(),state.data_ptr<float>(),outall.data_ptr<float>(), \
       mixedall.data_ptr<float>(),(const uint16_t*)ba_w.data_ptr(),ba_all.data_ptr<float>(),(int)C);
-  if(mr==2){ GCB_B(2) } else if(mr==3){ GCB_B(3) } else if(mr==4){ GCB_B(4) } else TORCH_CHECK(false,"bad MR");
+  if(mr==2){ GCB_B(2) } else if(mr==3){ GCB_B(3) } else if(mr==4){ GCB_B(4) } else if(mr==5){ GCB_B(5) } else if(mr==6){ GCB_B(6) } else TORCH_CHECK(false,"bad MR");
   #undef GCB_B
 }
 void launch_gdn_recurrent2_batch(torch::Tensor qkv_all, torch::Tensor zall, torch::Tensor ba_all,
@@ -7390,7 +7453,7 @@ void launch_gdn_recurrent2_batch(torch::Tensor qkv_all, torch::Tensor zall, torc
       zall.data_ptr<float>(),ba_all.data_ptr<float>(),(const uint16_t*)A_log.data_ptr(), \
       (const uint16_t*)dt_bias.data_ptr(),(const uint16_t*)nw.data_ptr(),state.data_ptr<float>(), \
       outall.data_ptr<float>(),(float)eps);
-  if(mr==2){ GR_B(2) } else if(mr==3){ GR_B(3) } else if(mr==4){ GR_B(4) } else TORCH_CHECK(false,"bad MR");
+  if(mr==2){ GR_B(2) } else if(mr==3){ GR_B(3) } else if(mr==4){ GR_B(4) } else if(mr==5){ GR_B(5) } else if(mr==6){ GR_B(6) } else TORCH_CHECK(false,"bad MR");
   #undef GR_B
 }
 void launch_gdn_recurrent2_mr(torch::Tensor qkv_all, torch::Tensor zall, torch::Tensor ba_all,
@@ -7401,7 +7464,7 @@ void launch_gdn_recurrent2_mr(torch::Tensor qkv_all, torch::Tensor zall, torch::
       zall.data_ptr<float>(),ba_all.data_ptr<float>(),(const uint16_t*)A_log.data_ptr(), \
       (const uint16_t*)dt_bias.data_ptr(),(const uint16_t*)nw.data_ptr(),state.data_ptr<float>(), \
       outall.data_ptr<float>(),(float)eps);
-  if(mr==2){ GR_MR(2) } else if(mr==3){ GR_MR(3) } else if(mr==4){ GR_MR(4) } else TORCH_CHECK(false,"bad MR");
+  if(mr==2){ GR_MR(2) } else if(mr==3){ GR_MR(3) } else if(mr==4){ GR_MR(4) } else if(mr==5){ GR_MR(5) } else if(mr==6){ GR_MR(6) } else TORCH_CHECK(false,"bad MR");
   #undef GR_MR
 }
 void launch_dense_multi2_mr(torch::Tensor pk0, torch::Tensor su0, torch::Tensor sv0,
@@ -7416,7 +7479,7 @@ void launch_dense_multi2_mr(torch::Tensor pk0, torch::Tensor su0, torch::Tensor 
       p0.data_ptr<float>(),M0,(const uint32_t*)pk1.data_ptr(),su1.data_ptr<float>(),sv1.data_ptr<float>(), \
       p1.data_ptr<float>(),M1,N,lp);
   #define DM2MR_MR(MR_) if(s==4){ DM2MR(MR_,4) } else if(s==8){ DM2MR(MR_,8) } else if(s==16){ DM2MR(MR_,16) } else TORCH_CHECK(false,"bad sk");
-  if(mr==2){ DM2MR_MR(2) } else if(mr==3){ DM2MR_MR(3) } else if(mr==4){ DM2MR_MR(4) } else TORCH_CHECK(false,"bad MR");
+  if(mr==2){ DM2MR_MR(2) } else if(mr==3){ DM2MR_MR(3) } else if(mr==4){ DM2MR_MR(4) } else if(mr==5){ DM2MR_MR(5) } else if(mr==6){ DM2MR_MR(6) } else TORCH_CHECK(false,"bad MR");
   #undef DM2MR_MR
   #undef DM2MR
 }
@@ -7434,7 +7497,7 @@ void launch_dense_multi3_mr(torch::Tensor pk0, torch::Tensor su0, torch::Tensor 
       (const uint32_t*)pk2.data_ptr(),su2.data_ptr<float>(),sv2.data_ptr<float>(),p2.data_ptr<float>(),M2, \
       xrot.data_ptr<float>(),N,lp);
   #define DM3MR_MR(MR_) if(s==4){ DM3MR(MR_,4) } else if(s==8){ DM3MR(MR_,8) } else if(s==16){ DM3MR(MR_,16) } else TORCH_CHECK(false,"bad sk");
-  if(mr==2){ DM3MR_MR(2) } else if(mr==3){ DM3MR_MR(3) } else if(mr==4){ DM3MR_MR(4) } else TORCH_CHECK(false,"bad MR");
+  if(mr==2){ DM3MR_MR(2) } else if(mr==3){ DM3MR_MR(3) } else if(mr==4){ DM3MR_MR(4) } else if(mr==5){ DM3MR_MR(5) } else if(mr==6){ DM3MR_MR(6) } else TORCH_CHECK(false,"bad MR");
   #undef DM3MR_MR
   #undef DM3MR
 }
@@ -7445,7 +7508,7 @@ void launch_dense_epilogue2_mr(torch::Tensor p0, torch::Tensor s0, torch::Tensor
   #define DE2_MR(MR_) dense_epilogue2_mr_kernel<MR_><<<g,128,0,cur_stream()>>>( \
       p0.data_ptr<float>(),s0.data_ptr<float>(),d0.data_ptr<float>(),y0.data_ptr<float>(),M0,(int)sk0, \
       p1.data_ptr<float>(),s1.data_ptr<float>(),d1.data_ptr<float>(),y1.data_ptr<float>(),M1,(int)sk1);
-  if(mr==2){ DE2_MR(2) } else if(mr==3){ DE2_MR(3) } else if(mr==4){ DE2_MR(4) } else TORCH_CHECK(false,"bad MR");
+  if(mr==2){ DE2_MR(2) } else if(mr==3){ DE2_MR(3) } else if(mr==4){ DE2_MR(4) } else if(mr==5){ DE2_MR(5) } else if(mr==6){ DE2_MR(6) } else TORCH_CHECK(false,"bad MR");
   #undef DE2_MR
 }
 void launch_dense_epilogue3_mr(torch::Tensor p0, torch::Tensor s0, torch::Tensor d0,
@@ -7457,7 +7520,7 @@ void launch_dense_epilogue3_mr(torch::Tensor p0, torch::Tensor s0, torch::Tensor
       p0.data_ptr<float>(),s0.data_ptr<float>(),d0.data_ptr<float>(),y0.data_ptr<float>(),M0,(int)sk0, \
       p1.data_ptr<float>(),s1.data_ptr<float>(),d1.data_ptr<float>(),y1.data_ptr<float>(),M1,(int)sk1, \
       p2.data_ptr<float>(),s2.data_ptr<float>(),d2.data_ptr<float>(),y2.data_ptr<float>(),M2,(int)sk2);
-  if(mr==2){ DE3_MR(2) } else if(mr==3){ DE3_MR(3) } else if(mr==4){ DE3_MR(4) } else TORCH_CHECK(false,"bad MR");
+  if(mr==2){ DE3_MR(2) } else if(mr==3){ DE3_MR(3) } else if(mr==4){ DE3_MR(4) } else if(mr==5){ DE3_MR(5) } else if(mr==6){ DE3_MR(6) } else TORCH_CHECK(false,"bad MR");
   #undef DE3_MR
 }
 void launch_gemv_int8_mr(torch::Tensor x, torch::Tensor q, torch::Tensor scales, torch::Tensor y,
@@ -7465,7 +7528,7 @@ void launch_gemv_int8_mr(torch::Tensor x, torch::Tensor q, torch::Tensor scales,
   int M=(int)M_, N=(int)N_, mr=(int)mr_; int gr=(M+7)/8;
   #define GI_MR(MR_) gemv_int8_mr_kernel<MR_><<<gr,256,0,cur_stream()>>>(x.data_ptr<float>(), \
       q.data_ptr<int8_t>(),(const uint16_t*)scales.data_ptr(),y.data_ptr<float>(),M,N);
-  if(mr==2){ GI_MR(2) } else if(mr==3){ GI_MR(3) } else if(mr==4){ GI_MR(4) } else TORCH_CHECK(false,"bad MR");
+  if(mr==2){ GI_MR(2) } else if(mr==3){ GI_MR(3) } else if(mr==4){ GI_MR(4) } else if(mr==5){ GI_MR(5) } else if(mr==6){ GI_MR(6) } else TORCH_CHECK(false,"bad MR");
   #undef GI_MR
 }
 
@@ -7485,7 +7548,7 @@ void launch_dense_mr(torch::Tensor packed, torch::Tensor su, torch::Tensor xrot,
       (const uint32_t*)packed.data_ptr(),su.data_ptr<float>(),xrot.data_ptr<float>(),svec.data_ptr<float>(), \
       part.data_ptr<float>(),M,N,lp); return; } \
     else TORCH_CHECK(false,"bad sk");
-  if(mr==2){ DM_SK(2) } else if(mr==3){ DM_SK(3) } else if(mr==4){ DM_SK(4) } else TORCH_CHECK(false,"bad MR");
+  if(mr==2){ DM_SK(2) } else if(mr==3){ DM_SK(3) } else if(mr==4){ DM_SK(4) } else if(mr==5){ DM_SK(5) } else if(mr==6){ DM_SK(6) } else TORCH_CHECK(false,"bad MR");
   #undef DM_SK
 }
 
@@ -7495,7 +7558,7 @@ void launch_dense_epilogue_mr(torch::Tensor part, torch::Tensor su, torch::Tenso
   dim3 g((int)(M/128),mr);
   #define DEP_MR(MR_) dense_epilogue_mr_kernel<MR_><<<g,128,0,cur_stream()>>>(part.data_ptr<float>(), \
       su.data_ptr<float>(),dout.data_ptr<float>(),y.data_ptr<float>(),M,s);
-  if(mr==2){ DEP_MR(2) } else if(mr==3){ DEP_MR(3) } else if(mr==4){ DEP_MR(4) } else TORCH_CHECK(false,"bad MR");
+  if(mr==2){ DEP_MR(2) } else if(mr==3){ DEP_MR(3) } else if(mr==4){ DEP_MR(4) } else if(mr==5){ DEP_MR(5) } else if(mr==6){ DEP_MR(6) } else TORCH_CHECK(false,"bad MR");
   #undef DEP_MR
 }
 
@@ -7505,7 +7568,7 @@ void launch_dense_epi_addinj_mr(torch::Tensor part, torch::Tensor su, torch::Ten
   dim3 g((int)(M/128),mr);
   #define DEA_MR(MR_) dense_epi_addinj_mr_kernel<MR_><<<g,128,0,cur_stream()>>>(part.data_ptr<float>(), \
       su.data_ptr<float>(),dout.data_ptr<float>(),h.data_ptr<float>(),inj.data_ptr<float>(),M,s);
-  if(mr==2){ DEA_MR(2) } else if(mr==3){ DEA_MR(3) } else if(mr==4){ DEA_MR(4) } else TORCH_CHECK(false,"bad MR");
+  if(mr==2){ DEA_MR(2) } else if(mr==3){ DEA_MR(3) } else if(mr==4){ DEA_MR(4) } else if(mr==5){ DEA_MR(5) } else if(mr==6){ DEA_MR(6) } else TORCH_CHECK(false,"bad MR");
   #undef DEA_MR
 }
 
@@ -7515,7 +7578,7 @@ void launch_gemv_bf16_mr(torch::Tensor x, torch::Tensor W, torch::Tensor y,
   dim3 g((int)((M+7)/8));
   #define GV_MR(MR_) gemv_bf16_mr_kernel<MR_><<<g,256,0,cur_stream()>>>(x.data_ptr<float>(), \
       (const uint16_t*)W.data_ptr(),y.data_ptr<float>(),M,N);
-  if(mr==2){ GV_MR(2) } else if(mr==3){ GV_MR(3) } else if(mr==4){ GV_MR(4) } else TORCH_CHECK(false,"bad MR");
+  if(mr==2){ GV_MR(2) } else if(mr==3){ GV_MR(3) } else if(mr==4){ GV_MR(4) } else if(mr==5){ GV_MR(5) } else if(mr==6){ GV_MR(6) } else TORCH_CHECK(false,"bad MR");
   #undef GV_MR
 }
 
@@ -7557,7 +7620,7 @@ void launch_batch_step_end(torch::Tensor pos, torch::Tensor kv_len, int64_t M){
 void launch_moe_dedup_mr(torch::Tensor ids, torch::Tensor wts, int64_t M,
     torch::Tensor uq_ids, torch::Tensor uq_mask, torch::Tensor uq_w, torch::Tensor uq_slot,
     torch::Tensor uq_count){
-  moe_dedup_mr_kernel<<<1,32,0,cur_stream()>>>(ids.data_ptr<int32_t>(),wts.data_ptr<float>(),(int)M,
+  moe_dedup_mr_kernel<<<1,64,0,cur_stream()>>>(ids.data_ptr<int32_t>(),wts.data_ptr<float>(),(int)M,
       uq_ids.data_ptr<int32_t>(),uq_mask.data_ptr<uint8_t>(),uq_w.data_ptr<float>(),
       uq_slot.data_ptr<int32_t>(),uq_count.data_ptr<int32_t>());
 }
@@ -7571,17 +7634,17 @@ void launch_moe_gateup_mr(torch::Tensor packed, torch::Tensor off, torch::Tensor
       (const uint32_t*)off.data_ptr(),su.data_ptr<float>(),sv.data_ptr<float>(),dout.data_ptr<float>(), \
       xrot.data_ptr<float>(),uq_ids.data_ptr<int32_t>(),uq_mask.data_ptr<uint8_t>(), \
       uq_count.data_ptr<int32_t>(),rate_of.data_ptr<int8_t>(),y_gu_u.data_ptr<float>(),l7,l10);
-  if(mr==2){ MG_MR(2) } else if(mr==3){ MG_MR(3) } else if(mr==4){ MG_MR(4) } else TORCH_CHECK(false,"bad MR");
+  if(mr==2){ MG_MR(2) } else if(mr==3){ MG_MR(3) } else if(mr==4){ MG_MR(4) } else if(mr==5){ MG_MR(5) } else if(mr==6){ MG_MR(6) } else TORCH_CHECK(false,"bad MR");
   #undef MG_MR
 }
 void launch_moe_prep_mr(torch::Tensor y_gu_u, torch::Tensor dn_sv, torch::Tensor din512,
     torch::Tensor uq_ids, torch::Tensor uq_mask, torch::Tensor uq_count, torch::Tensor xr_u,
     int64_t M){
-  int mr=(int)M; dim3 g(32,mr);
+  int mr=(int)M; dim3 g((int)(mr*8),mr);
   #define MP_MR(MR_) moe_prep_mr_kernel<MR_><<<g,512,0,cur_stream()>>>(y_gu_u.data_ptr<float>(), \
       dn_sv.data_ptr<float>(),din512.data_ptr<float>(),uq_ids.data_ptr<int32_t>(), \
       uq_mask.data_ptr<uint8_t>(),uq_count.data_ptr<int32_t>(),xr_u.data_ptr<float>());
-  if(mr==2){ MP_MR(2) } else if(mr==3){ MP_MR(3) } else if(mr==4){ MP_MR(4) } else TORCH_CHECK(false,"bad MR");
+  if(mr==2){ MP_MR(2) } else if(mr==3){ MP_MR(3) } else if(mr==4){ MP_MR(4) } else if(mr==5){ MP_MR(5) } else if(mr==6){ MP_MR(6) } else TORCH_CHECK(false,"bad MR");
   #undef MP_MR
 }
 void launch_moe_down_mr(torch::Tensor packed, torch::Tensor off, torch::Tensor su,
@@ -7595,7 +7658,7 @@ void launch_moe_down_mr(torch::Tensor packed, torch::Tensor off, torch::Tensor s
       uq_ids.data_ptr<int32_t>(),uq_mask.data_ptr<uint8_t>(),uq_w.data_ptr<float>(), \
       uq_slot.data_ptr<int32_t>(),uq_count.data_ptr<int32_t>(),rate_of.data_ptr<int8_t>(), \
       y_part.data_ptr<float>(),l7,l10);
-  if(mr==2){ MD_MR(2) } else if(mr==3){ MD_MR(3) } else if(mr==4){ MD_MR(4) } else TORCH_CHECK(false,"bad MR");
+  if(mr==2){ MD_MR(2) } else if(mr==3){ MD_MR(3) } else if(mr==4){ MD_MR(4) } else if(mr==5){ MD_MR(5) } else if(mr==6){ MD_MR(6) } else TORCH_CHECK(false,"bad MR");
   #undef MD_MR
 }
 void launch_moe_combine_mr(torch::Tensor y_part, torch::Tensor y_shared, torch::Tensor router_out,
@@ -7603,7 +7666,7 @@ void launch_moe_combine_mr(torch::Tensor y_part, torch::Tensor y_shared, torch::
   int mr=(int)M; dim3 g(16,mr);
   #define MC_MR(MR_) moe_combine_mr_kernel<MR_><<<g,128,0,cur_stream()>>>(y_part.data_ptr<float>(), \
       y_shared.data_ptr<float>(),router_out.data_ptr<float>(),h.data_ptr<float>(),inj.data_ptr<float>());
-  if(mr==2){ MC_MR(2) } else if(mr==3){ MC_MR(3) } else if(mr==4){ MC_MR(4) } else TORCH_CHECK(false,"bad MR");
+  if(mr==2){ MC_MR(2) } else if(mr==3){ MC_MR(3) } else if(mr==4){ MC_MR(4) } else if(mr==5){ MC_MR(5) } else if(mr==6){ MC_MR(6) } else TORCH_CHECK(false,"bad MR");
   #undef MC_MR
 }
 void launch_shared_epi_act_mr(torch::Tensor p0, torch::Tensor s0, torch::Tensor p1,
@@ -7613,7 +7676,7 @@ void launch_shared_epi_act_mr(torch::Tensor p0, torch::Tensor s0, torch::Tensor 
   #define SEA_MR(MR_) shared_epi_act_mr_kernel<MR_><<<MR_,512,0,cur_stream()>>>(p0.data_ptr<float>(), \
       s0.data_ptr<float>(),p1.data_ptr<float>(),s1.data_ptr<float>(),dout512.data_ptr<float>(), \
       din512.data_ptr<float>(),xrot.data_ptr<float>(),(int)sk0,(int)sk1);
-  if(mr==2){ SEA_MR(2) } else if(mr==3){ SEA_MR(3) } else if(mr==4){ SEA_MR(4) } else TORCH_CHECK(false,"bad MR");
+  if(mr==2){ SEA_MR(2) } else if(mr==3){ SEA_MR(3) } else if(mr==4){ SEA_MR(4) } else if(mr==5){ SEA_MR(5) } else if(mr==6){ SEA_MR(6) } else TORCH_CHECK(false,"bad MR");
   #undef SEA_MR
 }
 void launch_moe_shared_epi_combine_mr(torch::Tensor part, torch::Tensor su, torch::Tensor dout,
@@ -7623,14 +7686,14 @@ void launch_moe_shared_epi_combine_mr(torch::Tensor part, torch::Tensor su, torc
   #define MSC_MR(MR_) moe_shared_epi_combine_mr_kernel<MR_><<<g,128,0,cur_stream()>>>(part.data_ptr<float>(), \
       su.data_ptr<float>(),dout.data_ptr<float>(),y_part.data_ptr<float>(),router_out.data_ptr<float>(), \
       h.data_ptr<float>(),inj.data_ptr<float>(),(int)sk);
-  if(mr==2){ MSC_MR(2) } else if(mr==3){ MSC_MR(3) } else if(mr==4){ MSC_MR(4) } else TORCH_CHECK(false,"bad MR");
+  if(mr==2){ MSC_MR(2) } else if(mr==3){ MSC_MR(3) } else if(mr==4){ MSC_MR(4) } else if(mr==5){ MSC_MR(5) } else if(mr==6){ MSC_MR(6) } else TORCH_CHECK(false,"bad MR");
   #undef MSC_MR
 }
 void launch_router_topk_mr(torch::Tensor logits, torch::Tensor ids, torch::Tensor wts, int64_t M){
   int mr=(int)M;
   #define RT_MR(MR_) router_topk_mr_kernel<MR_><<<1,32*MR_,0,cur_stream()>>>(logits.data_ptr<float>(), \
       ids.data_ptr<int32_t>(),wts.data_ptr<float>());
-  if(mr==2){ RT_MR(2) } else if(mr==3){ RT_MR(3) } else if(mr==4){ RT_MR(4) } else TORCH_CHECK(false,"bad MR");
+  if(mr==2){ RT_MR(2) } else if(mr==3){ RT_MR(3) } else if(mr==4){ RT_MR(4) } else if(mr==5){ RT_MR(5) } else if(mr==6){ RT_MR(6) } else TORCH_CHECK(false,"bad MR");
   #undef RT_MR
 }
 void launch_lmhead_int6_mr(torch::Tensor payload, torch::Tensor scales, torch::Tensor xrot,
@@ -7641,7 +7704,7 @@ void launch_lmhead_int6_mr(torch::Tensor payload, torch::Tensor scales, torch::T
   #define LH_MR(MR_) lmhead_int6_fast_mr_kernel<MR_><<<gr2,512,0,cur_stream()>>>(payload.data_ptr<uint8_t>(), \
       (const uint16_t*)scales.data_ptr(),xrot.data_ptr<float>(),logits.data_ptr<float>(),V, \
       pv.data_ptr<float>(),pi.data_ptr<int32_t>());
-  if(mr==2){ LH_MR(2) } else if(mr==3){ LH_MR(3) } else if(mr==4){ LH_MR(4) } else TORCH_CHECK(false,"bad MR");
+  if(mr==2){ LH_MR(2) } else if(mr==3){ LH_MR(3) } else if(mr==4){ LH_MR(4) } else if(mr==5){ LH_MR(5) } else if(mr==6){ LH_MR(6) } else TORCH_CHECK(false,"bad MR");
   #undef LH_MR
   for(int t=0;t<mr;t++){
     argmax_warps_fin_kernel<<<1,1024,0,cur_stream()>>>(pv.data_ptr<float>()+(size_t)t*8192,
@@ -7710,6 +7773,9 @@ void launch_qsa_select_slots(torch::Tensor qidx_all, torch::Tensor gk_all,
       pos_all.data_ptr<int32_t>(),scores_all.data_ptr<float>(),maxg,gk_stride);
   qsa_select_sort_kernel<<<mm,1024,0,st>>>(scores_all.data_ptr<float>(),pos_all.data_ptr<int32_t>(),
       sel_all.data_ptr<int32_t>(),maxg,maxg);
+}
+void launch_maxprob(torch::Tensor logits, torch::Tensor out){
+  logit_maxprob_kernel<<<1,1024,0,cur_stream()>>>(logits.data_ptr<float>(),(int)logits.numel(),out.data_ptr<float>());
 }
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m){
   m.def("embed",&launch_embed);
@@ -7796,6 +7862,8 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m){
   m.def("argmax",&launch_argmax_native);
   m.def("step_end",&launch_step_end);
   m.def("sample_row",&launch_sample_row);
+  m.def("sample_row_conf",&launch_sample_row_conf);
+  m.def("maxprob",&launch_maxprob);
   m.def("filter_desc_rows",&launch_filter_desc_rows);
   m.def("spec_accept_bonus",&launch_spec_accept_bonus);
   m.def("hc_prep_multi",&launch_hc_prep_multi);
