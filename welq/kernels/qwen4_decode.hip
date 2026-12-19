@@ -5318,6 +5318,7 @@ void launch_qsa_indexer_norm(torch::Tensor qk_out, torch::Tensor qln, torch::Ten
 void launch_qsa_attn_pass2(torch::Tensor pacc, torch::Tensor pm, torch::Tensor pl, torch::Tensor out){
   qsa_attn_pass2_kernel<<<32,128,0,cur_stream()>>>(pacc.data_ptr<float>(),pm.data_ptr<float>(),pl.data_ptr<float>(),out.data_ptr<float>());
 }
+
 void launch_lmhead_int6_fast(torch::Tensor payload, torch::Tensor scales, torch::Tensor xrot,
     torch::Tensor logits, int64_t V, int64_t grid, torch::Tensor pv, torch::Tensor pi){
   lmhead_int6_fast_kernel<<<(int)grid,256,0,cur_stream()>>>(payload.data_ptr<uint8_t>(),(const uint16_t*)scales.data_ptr(),
@@ -6376,6 +6377,483 @@ __global__ void __launch_bounds__(256) gdn_recurrent2_mr_kernel(
   }
 }
 
+
+// ==================== exp134 independent-slot batched decode ====================
+// Same arithmetic as the exp129 MR kernels; each row mr owns isolated GDN
+// conv / recurrent state slabs ([MR,3,C] and [MR,32,128,128]).  Slots are
+// parallelized across grid blocks (one block per (slot, head/chunk)) so latency
+// does not scale linearly with B.
+template<int MR>
+__global__ void __launch_bounds__(256) gdn_conv_ba_batch_kernel(
+        const float* __restrict__ xall, const uint16_t* __restrict__ w,
+        float* __restrict__ state_all, float* __restrict__ outall,
+        const float* __restrict__ mixedall, const uint16_t* __restrict__ ba_w,
+        float* __restrict__ ba_all, int C){
+  __shared__ float red[2][8];
+  int mrb=blockIdx.x, b=mrb&31;
+  int mr=mrb>>5;
+  if(mr>=MR) return;
+  int tid=threadIdx.x, warp=tid>>5, lane=tid&31;
+  int c=b*256+tid;
+  int r0=b*2, r1=r0+1;
+  int j=tid*8;
+  float* state=state_all+(size_t)mr*3*C;
+  const uint16_t* wr0=ba_w+(size_t)r0*2048+j;
+  const uint16_t* wr1=ba_w+(size_t)r1*2048+j;
+  uint4 w0=*reinterpret_cast<const uint4*>(wr0);
+  uint4 w1=*reinterpret_cast<const uint4*>(wr1);
+  uint32_t u0=w0.x,u1=w0.y,u2=w0.z,u3=w0.w;
+  uint32_t t0=w1.x,t1=w1.y,t2=w1.z,t3=w1.w;
+  float wa0=b2f((uint16_t)(u0&0xFFFFu)),wa1=b2f((uint16_t)(u0>>16));
+  float wa2=b2f((uint16_t)(u1&0xFFFFu)),wa3=b2f((uint16_t)(u1>>16));
+  float wa4=b2f((uint16_t)(u2&0xFFFFu)),wa5=b2f((uint16_t)(u2>>16));
+  float wa6=b2f((uint16_t)(u3&0xFFFFu)),wa7=b2f((uint16_t)(u3>>16));
+  float wb0=b2f((uint16_t)(t0&0xFFFFu)),wb1=b2f((uint16_t)(t0>>16));
+  float wb2=b2f((uint16_t)(t1&0xFFFFu)),wb3=b2f((uint16_t)(t1>>16));
+  float wb4=b2f((uint16_t)(t2&0xFFFFu)),wb5=b2f((uint16_t)(t2>>16));
+  float wb6=b2f((uint16_t)(t3&0xFFFFu)),wb7=b2f((uint16_t)(t3>>16));
+  const float* x=xall+(size_t)mr*C;
+  if(c<C){
+    const uint16_t* wc=w+(size_t)c*4;
+    float s0=state[0*C+c], s1=state[1*C+c], s2=state[2*C+c];
+    float acc=b2f(wc[0])*s0 + b2f(wc[1])*s1 + b2f(wc[2])*s2 + b2f(wc[3])*x[c];
+    outall[(size_t)mr*C+c]=siluf(acc);
+    state[0*C+c]=s1; state[1*C+c]=s2; state[2*C+c]=x[c];
+  }
+  const float* mixed=mixedall+(size_t)mr*2048+j;
+  float x0=mixed[0],x1=mixed[1],x2=mixed[2],x3=mixed[3];
+  float x4=mixed[4],x5=mixed[5],x6=mixed[6],x7=mixed[7];
+  float a0=((x0*wa0+x1*wa1)+(x2*wa2+x3*wa3))+((x4*wa4+x5*wa5)+(x6*wa6+x7*wa7));
+  float a1=((x0*wb0+x1*wb1)+(x2*wb2+x3*wb3))+((x4*wb4+x5*wb5)+(x6*wb6+x7*wb7));
+  a0=warp_sum_down(a0); a1=warp_sum_down(a1);
+  if(lane==0){ red[0][warp]=a0; red[1][warp]=a1; }
+  __syncthreads();
+  if(tid==0){
+    float s0=0.f,s1=0.f;
+    #pragma unroll
+    for(int k=0;k<8;k++){ s0+=red[0][k]; s1+=red[1][k]; }
+    ba_all[(size_t)mr*64+r0]=s0; ba_all[(size_t)mr*64+r1]=s1;
+  }
+}
+
+template<int MR>
+__global__ void __launch_bounds__(256) gdn_recurrent2_batch_kernel(
+        const float* __restrict__ qkv_all, const float* __restrict__ zall,
+        const float* __restrict__ ba_all,
+        const uint16_t* __restrict__ A_log, const uint16_t* __restrict__ dt_bias,
+        const uint16_t* __restrict__ norm_w, float* __restrict__ state_all,
+        float* __restrict__ outall, float eps){
+  int mh=blockIdx.x;
+  int mr=mh>>5, h=mh&31;
+  if(mr>=MR) return;
+  int tid=threadIdx.x;
+  int i=tid&127, grp=tid>>7;
+  int lane=tid&31, warp=tid>>5;
+  int kh=h>>1;
+  __shared__ float redq[8], redk[8], redo[8];
+  __shared__ float sqs[128], sks[128], skv[256];
+  int k0=grp*64, k1=k0+64;
+  float Alog=b2f(A_log[h]); float dtb=b2f(dt_bias[h]);
+  float* S=state_all+(((size_t)mr*32+h)*128*128);
+  const float* qkv=qkv_all+(size_t)mr*8192;
+  const float* zz=zall+(size_t)mr*4096;
+  const float* ba=ba_all+(size_t)mr*64;
+  float qraw=0.f, kraw=0.f;
+  if(grp==0){ qraw=qkv[kh*128+i]; kraw=qkv[2048+kh*128+i]; }
+  float sq=warp_sum_down(qraw*qraw);
+  float sk=warp_sum_down(kraw*kraw);
+  if(lane==0 && warp<4){ redq[warp]=sq; redk[warp]=sk; }
+  __syncthreads();
+  if(grp==0){
+    float sumq=redq[0]+redq[1]+redq[2]+redq[3];
+    float sumk=redk[0]+redk[1]+redk[2]+redk[3];
+    sqs[i]=qraw*rsqrtf(sumq+eps)*rsqrtf(128.0f);
+    sks[i]=kraw*rsqrtf(sumk+eps);
+  }
+  float vval=qkv[4096+h*128+i];
+  float beta=sigmoidf(ba[h]);
+  float g=-expf(Alog)*softplusf(ba[32+h]+dtb);
+  float decay=expf(g);
+  __syncthreads();
+  float kv0=0.f,kv1=0.f,kv2=0.f,kv3=0.f;
+  for(int kk=k0;kk<k1;kk+=4){
+    kv0+=S[(size_t)(kk+0)*128+i]*sks[kk+0];
+    kv1+=S[(size_t)(kk+1)*128+i]*sks[kk+1];
+    kv2+=S[(size_t)(kk+2)*128+i]*sks[kk+2];
+    kv3+=S[(size_t)(kk+3)*128+i]*sks[kk+3];
+  }
+  float kv=(kv0+kv1)+(kv2+kv3);
+  skv[tid]=kv;
+  __syncthreads();
+  float kv_tot=skv[i]+skv[128+i];
+  float delta=(vval-kv_tot*decay)*beta;
+  float o0=0.f,o1=0.f,o2=0.f,o3=0.f;
+  for(int kk=k0;kk<k1;kk+=4){
+    float ns0=S[(size_t)(kk+0)*128+i]*decay + sks[kk+0]*delta;
+    float ns1=S[(size_t)(kk+1)*128+i]*decay + sks[kk+1]*delta;
+    float ns2=S[(size_t)(kk+2)*128+i]*decay + sks[kk+2]*delta;
+    float ns3=S[(size_t)(kk+3)*128+i]*decay + sks[kk+3]*delta;
+    S[(size_t)(kk+0)*128+i]=ns0; S[(size_t)(kk+1)*128+i]=ns1;
+    S[(size_t)(kk+2)*128+i]=ns2; S[(size_t)(kk+3)*128+i]=ns3;
+    o0+=ns0*sqs[kk+0]; o1+=ns1*sqs[kk+1];
+    o2+=ns2*sqs[kk+2]; o3+=ns3*sqs[kk+3];
+  }
+  float o=(o0+o1)+(o2+o3);
+  skv[tid]=o;
+  __syncthreads();
+  float o_tot=skv[i]+skv[128+i];
+  if(grp==0){
+    float so=warp_sum_down(o_tot*o_tot);
+    if(lane==0 && warp<4) redo[warp]=so;
+  }
+  __syncthreads();
+  if(grp==0){
+    float sumo=redo[0]+redo[1]+redo[2]+redo[3];
+    float rstd=rsqrtf(sumo/128.0f+eps);
+    float wv=b2f(norm_w[i]);
+    outall[(size_t)mr*4096+h*128+i]=(o_tot*rstd)*wv*sigmoidf(zz[h*128+i]);
+  }
+}
+
+
+// ---- exp134 multi-slot QSA kernels: blockIdx.y indexes the independent slot ----
+template<int KVMODE>
+__global__ void __launch_bounds__(256) qsa_post_fused_slots_kernel(
+        const float* __restrict__ qproj_all, const uint16_t* __restrict__ qnorm_w,
+        const float* __restrict__ kproj_all, const float* __restrict__ vproj_all,
+        const uint16_t* __restrict__ knorm_w, const float* __restrict__ cos_tab,
+        const float* __restrict__ sin_tab, const int32_t* __restrict__ pos_all,
+        void* __restrict__ kcache_all, void* __restrict__ vcache_all,
+        uint16_t* __restrict__ kscale_all, uint16_t* __restrict__ vscale_all,
+        float* __restrict__ qbuf_all, float* __restrict__ gatebuf_all,
+        const float* __restrict__ qk_all, const uint16_t* __restrict__ qln_w,
+        const uint16_t* __restrict__ kln_w, float* __restrict__ qidx_all,
+        float* __restrict__ tail_all, float* __restrict__ gk_all, float eps,
+        int64_t kc_stride, int64_t vc_stride, int64_t ks_stride, int64_t vs_stride,
+        int64_t gk_stride){
+  __shared__ float red[8];
+  __shared__ float qs[256];
+  __shared__ float mred[2][8];
+  __shared__ float sscale[2];
+  int slot=blockIdx.y, b=blockIdx.x, tid=threadIdx.x, lane=tid&31;
+  int pos=pos_all[slot];
+  const float* qproj=qproj_all+(size_t)slot*8192;
+  const float* kproj=kproj_all+(size_t)slot*512;
+  const float* vproj=vproj_all+(size_t)slot*512;
+  const float* qk_out=qk_all+(size_t)slot*640;
+  float* qbuf=qbuf_all+(size_t)slot*4096;
+  float* gatebuf=gatebuf_all+(size_t)slot*4096;
+  float* qidx=qidx_all+(size_t)slot*512;
+  void* kcache=(void*)((uint8_t*)kcache_all+(size_t)slot*kc_stride);
+  void* vcache=(void*)((uint8_t*)vcache_all+(size_t)slot*vc_stride);
+  uint16_t* kscale=(uint16_t*)((uint8_t*)kscale_all+(size_t)slot*ks_stride);
+  uint16_t* vscale=(uint16_t*)((uint8_t*)vscale_all+(size_t)slot*vs_stride);
+  float* tail=tail_all+(size_t)slot*512;
+  float* group_keys=gk_all+(size_t)slot*gk_stride;
+  if(b<16){
+    int h=b;
+    float qv=qproj[h*512+tid];
+    gatebuf[h*256+tid]=qproj[h*512+256+tid];
+    float sq=warp_sum_down(qv*qv);
+    if(lane==0) red[tid>>5]=sq;
+    __syncthreads();
+    if(tid==0){ float s=0.f; for(int k=0;k<8;k++) s+=red[k]; red[0]=rsqrtf(s/256.0f+eps); }
+    __syncthreads();
+    float qn=qv*red[0]*(1.0f+b2f(qnorm_w[tid]));
+    qs[tid]=qn;
+    __syncthreads();
+    float out=qn;
+    if(tid<64){
+      float c=cos_tab[(size_t)pos*64+tid];
+      float s=sin_tab[(size_t)pos*64+tid];
+      if(tid<32) out=qn*c - qs[tid+32]*s;
+      else out=qn*c + qs[tid-32]*s;
+    }
+    qbuf[h*256+tid]=out;
+    return;
+  }
+  if(b<18){
+    int kh=b-16;
+    float kv=kproj[kh*256+tid];
+    float vv=vproj[kh*256+tid];
+    float sq=warp_sum_down(kv*kv);
+    if(lane==0) red[tid>>5]=sq;
+    __syncthreads();
+    if(tid==0){ float s=0.f; for(int k=0;k<8;k++) s+=red[k]; red[0]=rsqrtf(s/256.0f+eps); }
+    __syncthreads();
+    float kn=kv*red[0]*(1.0f+b2f(knorm_w[tid]));
+    qs[tid]=kn;
+    __syncthreads();
+    float out=kn;
+    if(tid<64){
+      float c=cos_tab[(size_t)pos*64+tid];
+      float s=sin_tab[(size_t)pos*64+tid];
+      if(tid<32) out=kn*c - qs[tid+32]*s;
+      else out=kn*c + qs[tid-32]*s;
+    }
+    if constexpr(KVMODE==0){
+      size_t off=((size_t)pos*2+kh)*256+tid;
+      ((float*)kcache)[off]=out; ((float*)vcache)[off]=vv;
+    } else if constexpr(KVMODE==1){
+      size_t off=((size_t)pos*2+kh)*256+tid;
+      ((uint16_t*)kcache)[off]=f2b(out); ((uint16_t*)vcache)[off]=f2b(vv);
+    } else if constexpr(KVMODE==2){
+      size_t off=((size_t)pos*2+kh)*256+tid;
+      float ak=fabsf(out), av=fabsf(vv);
+      float wk=warp_all_max(ak), wv=warp_all_max(av);
+      if(lane==0){ mred[0][tid>>5]=wk; mred[1][tid>>5]=wv; }
+      __syncthreads();
+      if(tid==0){
+        float mk=0.f,mv=0.f;
+        for(int k=0;k<8;k++){ mk=fmaxf(mk,mred[0][k]); mv=fmaxf(mv,mred[1][k]); }
+        sscale[0]=(mk>0.f)?(mk/448.0f):1.0f; sscale[1]=(mv>0.f)?(mv/448.0f):1.0f;
+        kscale[(size_t)pos*2+kh]=f2h(sscale[0]); vscale[(size_t)pos*2+kh]=f2h(sscale[1]);
+      }
+      __syncthreads();
+      ((uint8_t*)kcache)[off]=f32_to_e4m3(out/sscale[0]);
+      ((uint8_t*)vcache)[off]=f32_to_e4m3(vv/sscale[1]);
+    } else {
+      int grp=tid>>5;
+      float wk=warp_all_max(fabsf(out)), wv=warp_all_max(fabsf(vv));
+      float sk=(wk>0.f)?(wk/7.0f):1.0f; float sv=(wv>0.f)?(wv/7.0f):1.0f;
+      if(lane==0){ kscale[((size_t)pos*2+kh)*8+grp]=f2h(sk); vscale[((size_t)pos*2+kh)*8+grp]=f2h(sv); }
+      int qk=(int)lrintf(out/sk); if(qk<-7) qk=-7; if(qk>7) qk=7;
+      int qv=(int)lrintf(vv/sv); if(qv<-7) qv=-7; if(qv>7) qv=7;
+      int qk_n=__shfl_xor(qk,1), qv_n=__shfl_xor(qv,1);
+      if((tid&1)==0){
+        size_t bidx=(((size_t)pos*2+kh)*128)+(tid>>1);
+        ((uint8_t*)kcache)[bidx]=(uint8_t)((qk&0xF)|((qk_n&0xF)<<4));
+        ((uint8_t*)vcache)[bidx]=(uint8_t)((qv&0xF)|((qv_n&0xF)<<4));
+      }
+    }
+    return;
+  }
+  if(b<22){
+    int h=b-18;
+    float qv=0.f;
+    if(tid<128) qv=qk_out[h*128+tid];
+    float sq=warp_sum_down(qv*qv);
+    if(lane==0) red[tid>>5]=sq;
+    __syncthreads();
+    if(tid<128){
+      float tot=red[0]+red[1]+red[2]+red[3];
+      qs[tid]=qv*rsqrtf(tot/128.0f+eps)*(1.0f+b2f(qln_w[tid]));
+    }
+    __syncthreads();
+    if(tid<128){
+      float qn=qs[tid]; float out=qn;
+      if(tid<64){
+        float c=cos_tab[(size_t)pos*64+tid];
+        float s=sin_tab[(size_t)pos*64+tid];
+        if(tid<32) out=qn*c - qs[tid+32]*s;
+        else out=qn*c + qs[tid-32]*s;
+      }
+      qidx[h*128+tid]=out;
+    }
+    return;
+  }
+  int tslot=pos&3;
+  if(tslot<3){
+    if(tid<128) tail[tslot*128+tid]=qk_out[512+tid];
+    return;
+  }
+  float mean=0.f;
+  if(tid<128){
+    float raw=qk_out[512+tid];
+    float m0=tail[0*128+tid], m1=tail[1*128+tid], m2=tail[2*128+tid];
+    tail[3*128+tid]=raw;
+    mean=(m0+m1+m2+raw)*0.25f;
+  }
+  float sq=warp_sum_down(mean*mean);
+  if(lane==0) red[tid>>5]=sq;
+  __syncthreads();
+  if(tid<128){
+    float tot=red[0]+red[1]+red[2]+red[3];
+    qs[tid]=mean*rsqrtf(tot/128.0f+eps)*(1.0f+b2f(kln_w[tid]));
+  }
+  __syncthreads();
+  if(tid<128){
+    int gp=pos-3;
+    float kn=qs[tid]; float out=kn;
+    if(tid<64){
+      float c=cos_tab[(size_t)gp*64+tid];
+      float s=sin_tab[(size_t)gp*64+tid];
+      if(tid<32) out=kn*c - qs[tid+32]*s;
+      else out=kn*c + qs[tid+32-64]*s;
+    }
+    int g=pos>>2;
+    group_keys[(size_t)g*128+tid]=out;
+  }
+}
+
+template<int KVMODE>
+__global__ void __launch_bounds__(256) qsa_attn_pass1_slots_kernel(
+        const float* __restrict__ qbuf_all, const void* __restrict__ kcache_all,
+        const void* __restrict__ vcache_all, const uint16_t* __restrict__ kscale_all,
+        const uint16_t* __restrict__ vscale_all, const int32_t* __restrict__ sel_all,
+        const int32_t* __restrict__ pos_all, float* __restrict__ pacc_all,
+        float* __restrict__ pm_all, float* __restrict__ pl_all,
+        int64_t kc_stride, int64_t vc_stride, int64_t ks_stride, int64_t vs_stride){
+  int slot=blockIdx.y, b=blockIdx.x;
+  int tid=threadIdx.x, warp=tid>>5, lane=tid&31;
+  int kh=b>>5, split=b&31;
+  int qh=kh*8+warp;
+  const float* qbuf=qbuf_all+(size_t)slot*4096;
+  const void* kcache=(const void*)((const uint8_t*)kcache_all+(size_t)slot*kc_stride);
+  const void* vcache=(const void*)((const uint8_t*)vcache_all+(size_t)slot*vc_stride);
+  const uint16_t* kscale=(const uint16_t*)((const uint8_t*)kscale_all+(size_t)slot*ks_stride);
+  const uint16_t* vscale=(const uint16_t*)((const uint8_t*)vscale_all+(size_t)slot*vs_stride);
+  const int32_t* sel_idx=sel_all+(size_t)slot*2051;
+  int pos=pos_all[slot];
+  int G=(pos+1)>>2;
+  bool dense=(G<=512);
+  int nsel=dense? (pos+1) : (2048+((pos+1)&3));
+  int start=(split*nsel)/32;
+  int end=((split+1)*nsel)/32;
+  __shared__ float sk[256];
+  __shared__ float sv[256];
+  float q[8];
+  #pragma unroll
+  for(int i=0;i<8;i++) q[i]=qbuf[qh*256+lane*8+i];
+  float m=-1e30f, l=0.f;
+  float acc[8]={0,0,0,0,0,0,0,0};
+  for(int t=start;t<end;t++){
+    int tok=dense? t : sel_idx[t];
+    size_t idx=((size_t)tok*2+kh)*256+tid;
+    if constexpr(KVMODE==0){
+      sk[tid]=((const float*)kcache)[idx]; sv[tid]=((const float*)vcache)[idx];
+    } else if constexpr(KVMODE==1){
+      sk[tid]=b2f(((const uint16_t*)kcache)[idx]); sv[tid]=b2f(((const uint16_t*)vcache)[idx]);
+    } else if constexpr(KVMODE==2){
+      float ks=h2f(kscale[(size_t)tok*2+kh]); float vs=h2f(vscale[(size_t)tok*2+kh]);
+      sk[tid]=ks*e4m3_to_f32(((const uint8_t*)kcache)[idx]);
+      sv[tid]=vs*e4m3_to_f32(((const uint8_t*)vcache)[idx]);
+    } else {
+      size_t bidx=(((size_t)tok*2+kh)*128)+(tid>>1);
+      uint8_t kb=((const uint8_t*)kcache)[bidx];
+      uint8_t vb=((const uint8_t*)vcache)[bidx];
+      int nk=(tid&1)?((kb>>4)&15):(kb&15); if(nk>=8) nk-=16;
+      int nv=(tid&1)?((vb>>4)&15):(vb&15); if(nv>=8) nv-=16;
+      float ks=h2f(kscale[((size_t)tok*2+kh)*8+(tid>>5)]);
+      float vs=h2f(vscale[((size_t)tok*2+kh)*8+(tid>>5)]);
+      sk[tid]=(float)nk*ks; sv[tid]=(float)nv*vs;
+    }
+    __syncthreads();
+    float dot=0.f;
+    #pragma unroll
+    for(int i=0;i<8;i++) dot += q[i]*sk[lane*8+i];
+    dot=warp_all_sum(dot);
+    float sc=dot*0.0625f;
+    if(sc>m){
+      float corr=(l==0.f)?0.f:expf(m-sc);
+      l*=corr;
+      #pragma unroll
+      for(int i=0;i<8;i++) acc[i]*=corr;
+      m=sc;
+    }
+    float p=expf(sc-m);
+    l+=p;
+    #pragma unroll
+    for(int i=0;i<8;i++) acc[i]+=p*sv[lane*8+i];
+    __syncthreads();
+  }
+  size_t g=(size_t)slot*512+(size_t)qh*32+split;
+  float* dst=pacc_all+g*256+lane*8;
+  #pragma unroll
+  for(int i=0;i<8;i++) dst[i]=acc[i];
+  if(lane==0){ pm_all[g]=m; pl_all[g]=l; }
+}
+
+template<int MR>
+__global__ void __launch_bounds__(128) qsa_attn_pass2_slots_kernel(
+        const float* __restrict__ pacc, const float* __restrict__ pm,
+        const float* __restrict__ pl, float* __restrict__ out_all){
+  int slot=blockIdx.y;
+  int qh=blockIdx.x>>1;
+  int dim=(blockIdx.x&1)*128+threadIdx.x;
+  int tid=threadIdx.x;
+  __shared__ float sw[32];
+  if(tid<32){
+    int s=tid;
+    size_t g=(size_t)slot*512+(size_t)qh*32+s;
+    float m=pm[g], l=pl[g];
+    float vmax=(l>0.f)?m:-1e30f;
+    #pragma unroll
+    for(int off=16;off>0;off>>=1) vmax=fmaxf(vmax,__shfl_xor(vmax,off));
+    float w=(l>0.f)?expf(m-vmax):0.f;
+    float wsum=w*l;
+    for(int off=16;off>0;off>>=1) wsum+=__shfl_xor(wsum,off);
+    sw[s]=w*((wsum>0.f)?(1.0f/wsum):0.f);
+  }
+  __syncthreads();
+  float num=0.f;
+  #pragma unroll
+  for(int s=0;s<32;s++){
+    size_t g=(size_t)slot*512+(size_t)qh*32+s;
+    num += sw[s]*pacc[g*256+dim];
+  }
+  out_all[(size_t)slot*4096+qh*256+dim]=num;
+}
+
+template<int MR>
+__global__ void __launch_bounds__(1024) gate_prewht4096_slots_kernel(
+        const float* __restrict__ attn_all, const float* __restrict__ gate_all,
+        const float* __restrict__ din4096, float* __restrict__ out_all){
+  __shared__ float bufA[2048];
+  __shared__ float bufB[2048];
+  int slot=blockIdx.y, b=blockIdx.x, tid=threadIdx.x;
+  int base=b*2048;
+  const float* attn=attn_all+(size_t)slot*4096;
+  const float* gate=gate_all+(size_t)slot*4096;
+  float* out=out_all+(size_t)slot*4096;
+  float x0=attn[base+tid]*sigmoidf(gate[base+tid])*din4096[base+tid];
+  float x1=attn[base+1024+tid]*sigmoidf(gate[base+1024+tid])*din4096[base+1024+tid];
+  fwht2048_2x1024(x0,x1,bufA,bufB,tid);
+  float sc=rsqrtf(2048.0f);
+  out[base+tid]=x0*sc; out[base+1024+tid]=x1*sc;
+}
+
+
+__global__ void __launch_bounds__(256) qsa_scores_slots_kernel(
+        const float* __restrict__ qidx_all, const float* __restrict__ gk_all,
+        const int32_t* __restrict__ pos_all, float* __restrict__ scores_all,
+        int max_groups, int64_t gk_stride){
+  int tid=threadIdx.x;
+  int slot=blockIdx.y;
+  int pos=pos_all[slot];
+  int G=(pos+1)>>2;
+  if(G<=512) return;
+  if(G>max_groups) G=max_groups;
+  int warp=tid>>5, lane=tid&31;
+  const float* qidx=qidx_all+(size_t)slot*512;
+  const float* group_keys=gk_all+(size_t)slot*gk_stride;
+  float* scores=scores_all+(size_t)slot*max_groups;
+  const float4* q0=(const float4*)(qidx+0*128);
+  const float4* q1=(const float4*)(qidx+1*128);
+  const float4* q2=(const float4*)(qidx+2*128);
+  const float4* q3=(const float4*)(qidx+3*128);
+  float4 a0=q0[lane], a1=q1[lane], a2=q2[lane], a3=q3[lane];
+  int stride=gridDim.x*8;
+  for(int g=blockIdx.x*8+warp; g<G; g+=stride){
+    const float4* kp=(const float4*)(group_keys+(size_t)g*128+lane*4);
+    float4 k=*kp;
+    float d0=a0.x*k.x+a0.y*k.y+a0.z*k.z+a0.w*k.w;
+    float d1=a1.x*k.x+a1.y*k.y+a1.z*k.z+a1.w*k.w;
+    float d2=a2.x*k.x+a2.y*k.y+a2.z*k.z+a2.w*k.w;
+    float d3=a3.x*k.x+a3.y*k.y+a3.z*k.z+a3.w*k.w;
+    d0=warp_all_sum(d0); d1=warp_all_sum(d1); d2=warp_all_sum(d2); d3=warp_all_sum(d3);
+    if(lane==0){
+      float sc=(d0>0.f?d0:0.f)+(d1>0.f?d1:0.f)+(d2>0.f?d2:0.f)+(d3>0.f?d3:0.f);
+      scores[g]=sc*0.08838834764831845f;
+    }
+  }
+}
+
+__global__ void __launch_bounds__(32) batch_step_end_kernel(int32_t* pos, int32_t* kv_len, int M){
+  int t=threadIdx.x;
+  if(t<M){ pos[t]+=1; kv_len[t]+=1; }
+}
+
 template<int MR,int SPLITK>
 DEV void dense_mr_body(const uint32_t* __restrict__ packed, const float* __restrict__ su,
         const float* __restrict__ xrot, const float* __restrict__ svec,
@@ -6894,6 +7372,27 @@ void launch_gdn_conv_ba_mr(torch::Tensor xall, torch::Tensor w, torch::Tensor st
   if(mr==2){ GCB_MR(2) } else if(mr==3){ GCB_MR(3) } else if(mr==4){ GCB_MR(4) } else TORCH_CHECK(false,"bad MR");
   #undef GCB_MR
 }
+void launch_gdn_conv_ba_batch(torch::Tensor xall, torch::Tensor w, torch::Tensor state,
+    torch::Tensor outall, torch::Tensor mixedall, torch::Tensor ba_w, torch::Tensor ba_all,
+    int64_t C, int64_t mr_){
+  int mr=(int)mr_;
+  #define GCB_B(MR_) gdn_conv_ba_batch_kernel<MR_><<<32*MR_,256,0,cur_stream()>>>(xall.data_ptr<float>(), \
+      (const uint16_t*)w.data_ptr(),state.data_ptr<float>(),outall.data_ptr<float>(), \
+      mixedall.data_ptr<float>(),(const uint16_t*)ba_w.data_ptr(),ba_all.data_ptr<float>(),(int)C);
+  if(mr==2){ GCB_B(2) } else if(mr==3){ GCB_B(3) } else if(mr==4){ GCB_B(4) } else TORCH_CHECK(false,"bad MR");
+  #undef GCB_B
+}
+void launch_gdn_recurrent2_batch(torch::Tensor qkv_all, torch::Tensor zall, torch::Tensor ba_all,
+    torch::Tensor A_log, torch::Tensor dt_bias, torch::Tensor nw, torch::Tensor state,
+    torch::Tensor outall, double eps, int64_t mr_){
+  int mr=(int)mr_;
+  #define GR_B(MR_) gdn_recurrent2_batch_kernel<MR_><<<32*MR_,256,0,cur_stream()>>>(qkv_all.data_ptr<float>(), \
+      zall.data_ptr<float>(),ba_all.data_ptr<float>(),(const uint16_t*)A_log.data_ptr(), \
+      (const uint16_t*)dt_bias.data_ptr(),(const uint16_t*)nw.data_ptr(),state.data_ptr<float>(), \
+      outall.data_ptr<float>(),(float)eps);
+  if(mr==2){ GR_B(2) } else if(mr==3){ GR_B(3) } else if(mr==4){ GR_B(4) } else TORCH_CHECK(false,"bad MR");
+  #undef GR_B
+}
 void launch_gdn_recurrent2_mr(torch::Tensor qkv_all, torch::Tensor zall, torch::Tensor ba_all,
     torch::Tensor A_log, torch::Tensor dt_bias, torch::Tensor nw, torch::Tensor state,
     torch::Tensor outall, double eps, int64_t mr_){
@@ -7052,6 +7551,9 @@ void launch_vfill_positions(torch::Tensor pos_base, torch::Tensor pos_arr, int64
 void launch_vadvance_pos(torch::Tensor pos, torch::Tensor kv_len, int64_t M){
   vadvance_pos_kernel<<<1,32,0,cur_stream()>>>(pos.data_ptr<int32_t>(),kv_len.data_ptr<int32_t>(),(int)M);
 }
+void launch_batch_step_end(torch::Tensor pos, torch::Tensor kv_len, int64_t M){
+  batch_step_end_kernel<<<1,32,0,cur_stream()>>>(pos.data_ptr<int32_t>(),kv_len.data_ptr<int32_t>(),(int)M);
+}
 void launch_moe_dedup_mr(torch::Tensor ids, torch::Tensor wts, int64_t M,
     torch::Tensor uq_ids, torch::Tensor uq_mask, torch::Tensor uq_w, torch::Tensor uq_slot,
     torch::Tensor uq_count){
@@ -7148,6 +7650,67 @@ void launch_lmhead_int6_mr(torch::Tensor payload, torch::Tensor scales, torch::T
 }
 
 
+
+void launch_qsa_post_fused_slots(torch::Tensor qproj, torch::Tensor qw, torch::Tensor kproj,
+    torch::Tensor vproj, torch::Tensor kw, torch::Tensor cos, torch::Tensor sin,
+    torch::Tensor pos_all, torch::Tensor kc, torch::Tensor vc, torch::Tensor ks, torch::Tensor vs,
+    torch::Tensor qbuf, torch::Tensor gatebuf, torch::Tensor qk_all, torch::Tensor qln,
+    torch::Tensor kln, torch::Tensor qidx_all, torch::Tensor tail_all, torch::Tensor gk_all,
+    double eps, int64_t kv_mode, int64_t M, int64_t kc_s, int64_t vc_s, int64_t ks_s,
+    int64_t vs_s, int64_t gk_s){
+  dim3 g(23,(int)M); hipStream_t st=cur_stream();
+  #define QP_S(KV_) qsa_post_fused_slots_kernel<KV_><<<g,256,0,st>>>(qproj.data_ptr<float>(), \
+    (const uint16_t*)qw.data_ptr(),kproj.data_ptr<float>(),vproj.data_ptr<float>(), \
+    (const uint16_t*)kw.data_ptr(),cos.data_ptr<float>(),sin.data_ptr<float>(),pos_all.data_ptr<int32_t>(), \
+    (void*)kc.data_ptr(),(void*)vc.data_ptr(),(uint16_t*)ks.data_ptr(),(uint16_t*)vs.data_ptr(), \
+    qbuf.data_ptr<float>(),gatebuf.data_ptr<float>(),qk_all.data_ptr<float>(), \
+    (const uint16_t*)qln.data_ptr(),(const uint16_t*)kln.data_ptr(),qidx_all.data_ptr<float>(), \
+    tail_all.data_ptr<float>(),gk_all.data_ptr<float>(),(float)eps,kc_s,vc_s,ks_s,vs_s,gk_s);
+  if(kv_mode==0){ QP_S(0) } else if(kv_mode==1){ QP_S(1) } else if(kv_mode==2){ QP_S(2) } else { QP_S(3) }
+  #undef QP_S
+}
+void launch_qsa_attn_pass1_slots(torch::Tensor qbuf, torch::Tensor kc, torch::Tensor vc,
+    torch::Tensor ks, torch::Tensor vs, torch::Tensor sel, torch::Tensor pos_all,
+    torch::Tensor pacc, torch::Tensor pm, torch::Tensor pl, int64_t kv_mode, int64_t M,
+    int64_t kc_s, int64_t vc_s, int64_t ks_s, int64_t vs_s){
+  dim3 g(64,(int)M); hipStream_t st=cur_stream();
+  #define QA1_S(KV_) qsa_attn_pass1_slots_kernel<KV_><<<g,256,0,st>>>(qbuf.data_ptr<float>(), \
+    (const void*)kc.data_ptr(),(const void*)vc.data_ptr(),(const uint16_t*)ks.data_ptr(), \
+    (const uint16_t*)vs.data_ptr(),sel.data_ptr<int32_t>(),pos_all.data_ptr<int32_t>(), \
+    pacc.data_ptr<float>(),pm.data_ptr<float>(),pl.data_ptr<float>(),kc_s,vc_s,ks_s,vs_s);
+  if(kv_mode==0){ QA1_S(0) } else if(kv_mode==1){ QA1_S(1) } else if(kv_mode==2){ QA1_S(2) } else { QA1_S(3) }
+  #undef QA1_S
+}
+void launch_qsa_attn_pass2_slots(torch::Tensor pacc, torch::Tensor pm, torch::Tensor pl,
+    torch::Tensor out, int64_t M){
+  dim3 g(32,(int)M);
+  if(M==2){ qsa_attn_pass2_slots_kernel<2><<<g,128,0,cur_stream()>>>(pacc.data_ptr<float>(),pm.data_ptr<float>(),pl.data_ptr<float>(),out.data_ptr<float>()); }
+  else if(M==3){ qsa_attn_pass2_slots_kernel<3><<<g,128,0,cur_stream()>>>(pacc.data_ptr<float>(),pm.data_ptr<float>(),pl.data_ptr<float>(),out.data_ptr<float>()); }
+  else if(M==4){ qsa_attn_pass2_slots_kernel<4><<<g,128,0,cur_stream()>>>(pacc.data_ptr<float>(),pm.data_ptr<float>(),pl.data_ptr<float>(),out.data_ptr<float>()); }
+  else TORCH_CHECK(false,"bad MR");
+}
+void launch_gate_prewht4096_slots(torch::Tensor attn, torch::Tensor gate, torch::Tensor din,
+    torch::Tensor out, int64_t M){
+  dim3 g(2,(int)M);
+  if(M==2){ gate_prewht4096_slots_kernel<2><<<g,1024,0,cur_stream()>>>(attn.data_ptr<float>(),gate.data_ptr<float>(),din.data_ptr<float>(),out.data_ptr<float>()); }
+  else if(M==3){ gate_prewht4096_slots_kernel<3><<<g,1024,0,cur_stream()>>>(attn.data_ptr<float>(),gate.data_ptr<float>(),din.data_ptr<float>(),out.data_ptr<float>()); }
+  else if(M==4){ gate_prewht4096_slots_kernel<4><<<g,1024,0,cur_stream()>>>(attn.data_ptr<float>(),gate.data_ptr<float>(),din.data_ptr<float>(),out.data_ptr<float>()); }
+  else TORCH_CHECK(false,"bad MR");
+}
+
+
+void launch_qsa_select_slots(torch::Tensor qidx_all, torch::Tensor gk_all,
+    torch::Tensor scores_all, torch::Tensor pos_all, torch::Tensor sel_all,
+    int64_t maxg_, int64_t M_, int64_t gk_stride){
+  int maxg=(int)maxg_, mm=(int)M_;
+  int nsw=(int)((maxg+7)/8); if(nsw<1) nsw=1; if(nsw>2048) nsw=2048;
+  dim3 gs(nsw,mm);
+  hipStream_t st=cur_stream();
+  qsa_scores_slots_kernel<<<gs,256,0,st>>>(qidx_all.data_ptr<float>(),gk_all.data_ptr<float>(),
+      pos_all.data_ptr<int32_t>(),scores_all.data_ptr<float>(),maxg,gk_stride);
+  qsa_select_sort_kernel<<<mm,1024,0,st>>>(scores_all.data_ptr<float>(),pos_all.data_ptr<int32_t>(),
+      sel_all.data_ptr<int32_t>(),maxg,maxg);
+}
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m){
   m.def("embed",&launch_embed);
   m.def("add_streams_broadcast",&launch_add_streams_broadcast);
@@ -7218,6 +7781,11 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m){
   m.def("qsa_indexer_norm",&launch_qsa_indexer_norm);
   m.def("qsa_attn_pass1",&launch_qsa_attn_pass1);
   m.def("qsa_attn_pass2",&launch_qsa_attn_pass2);
+  m.def("qsa_post_fused_slots",&launch_qsa_post_fused_slots);
+  m.def("qsa_attn_pass1_slots",&launch_qsa_attn_pass1_slots);
+  m.def("qsa_attn_pass2_slots",&launch_qsa_attn_pass2_slots);
+  m.def("gate_prewht4096_slots",&launch_gate_prewht4096_slots);
+  m.def("qsa_select_slots",&launch_qsa_select_slots);
   m.def("lmhead_int6_fast",&launch_lmhead_int6_fast);
   m.def("lmhead_int6_fast2",&launch_lmhead_int6_fast2);
   m.def("lmhead_int6_fast3",&launch_lmhead_int6_fast3);
@@ -7247,6 +7815,9 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m){
   m.def("prewht_mr",&launch_prewht_mr);
   m.def("gdn_conv_ba_mr",&launch_gdn_conv_ba_mr);
   m.def("gdn_recurrent2_mr",&launch_gdn_recurrent2_mr);
+  m.def("gdn_conv_ba_batch",&launch_gdn_conv_ba_batch);
+  m.def("gdn_recurrent2_batch",&launch_gdn_recurrent2_batch);
+  m.def("batch_step_end",&launch_batch_step_end);
   m.def("dense_multi2_mr",&launch_dense_multi2_mr);
   m.def("dense_multi3_mr",&launch_dense_multi3_mr);
   m.def("dense_epilogue2_mr",&launch_dense_epilogue2_mr);

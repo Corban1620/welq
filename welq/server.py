@@ -9,7 +9,7 @@ tool_calls; /health reporting; usage with prompt_tokens, completion_tokens, cach
 from __future__ import annotations
 import os
 os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')
-import argparse, json, re, threading, time, uuid, sys
+import argparse, json, re, threading, time, uuid, sys, queue, traceback
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 import torch
@@ -504,6 +504,280 @@ def validate_json_response(text, response_format):
     return True, obj, 'ok'
 
 
+
+class _BatchJob:
+    __slots__ = ('id', 'ids', 'max_tokens', 'temperature', 'top_p', 'top_k', 'seed',
+                 'cancel_event', 'out_q', 'gen', 'slot', 'tokens_emitted', 'pending_token',
+                 'last_token', 'done', 'seen', 'first_meta', 'submitted_at',
+                 'mtp_active', 'mtp_steps', 'mtp_skip_first')
+    def __init__(self, jid, ids, max_tokens, temperature, top_p, top_k, seed, cancel_event, gen):
+        self.id = jid; self.ids = list(ids); self.max_tokens = int(max_tokens)
+        self.temperature = float(temperature); self.top_p = float(top_p); self.top_k = int(top_k)
+        self.seed = seed; self.cancel_event = cancel_event if cancel_event is not None else threading.Event()
+        self.out_q = queue.Queue(); self.gen = gen; self.slot = None
+        self.tokens_emitted = 0; self.pending_token = None; self.last_token = None
+        self.done = False; self.seen = set(); self.first_meta = True
+        self.submitted_at = time.perf_counter()
+        self.mtp_active = False; self.mtp_steps = 0; self.mtp_skip_first = True
+
+
+class _ContinuousBatcher:
+    """exp134 lightweight continuous-batching scheduler (max_batch 2..4).
+
+    Owns all engine GPU work on one worker thread.  One active request runs the
+    dedicated B=1 graph path; 2..4 overlapping requests are prefilled one-by-one
+    into isolated Qwen4Batch slots and stepped together with the small-M union
+    kernels.  Finished/cancelled slots are reaped and compacted immediately.
+    """
+    def __init__(self, server, max_batch):
+        self.server = server
+        self.max_batch = int(max_batch)
+        assert 1 <= self.max_batch <= 4
+        self.eng = server.eng
+        self.active = []
+        self.pending = []
+        self.single_mode = False
+        self.lock = threading.Lock()
+        self.cond = threading.Condition(self.lock)
+        self.stop = False
+        self._jid = 0
+        self.batch = None
+        if self.max_batch >= 2:
+            from welq.engine.qwen4_batch import Qwen4Batch
+            self.batch = Qwen4Batch(self.eng, max_batch=self.max_batch)
+            self.batch.capture_graphs(tuple(range(2, self.max_batch + 1)))
+            # Engine global state is not touched by batch graph capture; clear it.
+            self.eng.reset_state()
+        self.thread = threading.Thread(target=self._run, name='welq-batch', daemon=True)
+        self.thread.start()
+
+    def submit(self, ids, max_tokens, temperature, top_p, top_k, seed, info, cancel_event):
+        gen = None
+        if temperature > 0.0:
+            gen = torch.Generator(device=self.eng.device)
+            gen.manual_seed(int(seed) if seed is not None else int(time.time() * 1000) % (2 ** 31))
+        with self.cond:
+            self._jid += 1
+            job = _BatchJob(self._jid, ids, max_tokens, temperature, top_p, top_k, seed,
+                            cancel_event, gen)
+            self.pending.append(job)
+            self.cond.notify_all()
+        return job
+
+    def wake(self):
+        with self.cond:
+            self.cond.notify_all()
+
+    def _sample(self, job, logits_row, argmax_val):
+        if job.temperature <= 0.0:
+            return int(argmax_val)
+        if self.server.sampler is not None:
+            try:
+                t = self.server.sampler.sample_row(logits_row, temperature=job.temperature,
+                                                   top_p=job.top_p, top_k=job.top_k,
+                                                   generator=job.gen)
+                if t is not None:
+                    return int(t)
+            except Exception:
+                pass
+        return _sample_from_logits(logits_row, job.temperature, job.top_p, job.top_k,
+                                   0.0, job.seen)
+
+    def _emit(self, job, tok):
+        tok = int(tok)
+        meta = dict(cached_tokens=0, mtp_spec=False, first=bool(job.first_meta))
+        job.first_meta = False
+        job.out_q.put((tok, meta))
+        job.seen.add(tok)
+        job.tokens_emitted += 1
+        job.last_token = tok
+        if tok in EOS_IDS or job.tokens_emitted >= job.max_tokens:
+            job.done = True
+            job.out_q.put(None)
+
+    def _finish_cancel(self, job):
+        job.done = True
+        try:
+            job.out_q.put(None)
+        except Exception:
+            pass
+
+    def _prefill(self, job, use_mtp=False):
+        eng = self.eng
+        sess = getattr(self.server, 'session', None)
+        if use_mtp and sess is not None:
+            try:
+                sampled = job.temperature > 0.0
+                tok = int(sess.prefill_cached(
+                    job.ids, chunk_size=self.server.args.chunk_size, cache=None,
+                    snapshot_split=None, sync=True, sample=sampled,
+                    temperature=job.temperature, top_p=job.top_p, top_k=job.top_k,
+                    generator=job.gen, segment_size=None, mm=None))
+                torch.cuda.synchronize()
+                job.mtp_active = True; job.mtp_steps = 0; job.mtp_skip_first = True
+                job.pending_token = tok
+                self._emit(job, tok)
+                return
+            except Exception:
+                traceback.print_exc()
+                job.mtp_active = False
+                sess = None
+        eng.reset_state()
+        prev_cap = bool(getattr(eng, 'capture_h_stack', False))
+        eng.capture_h_stack = False
+        try:
+            eng.prefill_chunked(job.ids, chunk_size=self.server.args.chunk_size)
+        finally:
+            eng.capture_h_stack = prev_cap
+        torch.cuda.synchronize()
+        if job.temperature <= 0.0:
+            tok = int(eng.get_argmax())
+        else:
+            tok = self._sample(job, eng.logits, int(eng.get_argmax()))
+        job.pending_token = tok
+        self._emit(job, tok)
+
+    def _convert_mtp_to_backbone(self, job):
+        """Leave MTP single-stream mode: materialize the next (bonus) token so the
+        backbone slot invariant (hist excludes pending_token) holds for batch mode."""
+        if not job.mtp_active:
+            return
+        sess = self.server.session
+        if job.mtp_steps > 0 and not job.done:
+            bonus = int(sess.pending)
+            job.pending_token = bonus
+            self._emit(job, bonus)
+        elif not job.done:
+            job.pending_token = int(sess.pending)
+        job.mtp_active = False
+
+    def _admit_pending(self):
+        while self.pending and len(self.active) < self.max_batch:
+            job = self.pending.pop(0)
+            if job.cancel_event.is_set():
+                self._finish_cancel(job); continue
+            if self.active and self.single_mode:
+                job0 = self.active[0]
+                self._convert_mtp_to_backbone(job0)
+                if job0.done:
+                    self.active.clear()
+                    self.single_mode = False
+                else:
+                    self.batch.copy_engine_to_slot(0)
+                    job0.slot = 0
+                    self.single_mode = False
+            use_mtp = (len(self.active) == 0 and getattr(self.server, 'session', None) is not None)
+            self._prefill(job, use_mtp=use_mtp)
+            if job.done:
+                # Prompt produced only the final token (EOS/max_tokens=1): no slot retained.
+                continue
+            if not self.active:
+                self.active.append(job)
+                job.slot = None
+                self.single_mode = True
+            else:
+                slot = len(self.active)
+                self.batch.copy_engine_to_slot(slot)
+                job.slot = slot
+                self.active.append(job)
+                self.single_mode = False
+
+    def _reap(self):
+        # Remove finished/cancelled jobs and compact slots, preserving remaining streams.
+        changed = False
+        for i in range(len(self.active) - 1, -1, -1):
+            job = self.active[i]
+            if job.done or job.cancel_event.is_set():
+                if not job.done:
+                    self._finish_cancel(job)
+                if not self.single_mode:
+                    last = len(self.active) - 1
+                    if i != last:
+                        self.batch.move_slot(i, last)
+                        self.active[last].slot = i
+                    self.active.pop(i)
+                    changed = True
+                else:
+                    self.active.pop(i)
+                    changed = True
+                if not self.active:
+                    self.single_mode = False
+        if self.active and len(self.active) == 1 and not self.single_mode:
+            self.batch.copy_slot_to_engine(0)
+            self.active[0].slot = None
+            self.single_mode = True
+        return changed
+
+    def _decode_tick(self):
+        eng = self.eng
+        if not self.active:
+            return
+        if len(self.active) == 1 and self.single_mode:
+            job = self.active[0]
+            if job.mtp_active and getattr(self.server, 'session', None) is not None:
+                sess = self.server.session
+                if job.temperature <= 0.0:
+                    em, _rec = sess.step()
+                else:
+                    em, _rec = sess.step_sampled(temperature=job.temperature, top_p=job.top_p,
+                                                 top_k=job.top_k, generator=job.gen)
+                job.mtp_steps += 1
+                if job.mtp_skip_first:
+                    em = em[1:]; job.mtp_skip_first = False
+                for tok in em:
+                    if job.done:
+                        break
+                    self._emit(job, tok)
+                job.pending_token = int(sess.pending)
+                return
+            tok = int(job.pending_token)
+            eng.pre_step(tok)
+            eng.graph.replay()
+            torch.cuda.synchronize()
+            nxt = self._sample(job, eng.logits, int(eng.get_argmax()))
+            job.pending_token = nxt
+            self._emit(job, nxt)
+            return
+        # Batched path: active jobs are slots 0..M-1.
+        M = len(self.active)
+        assert 2 <= M <= self.max_batch, M
+        toks = [int(j.pending_token) for j in self.active]
+        self.batch.step(toks, sync=True)
+        args = self.batch.argmax_m[:M].detach().cpu().tolist()
+        for t, job in enumerate(self.active):
+            if job.temperature <= 0.0:
+                nxt = int(args[t])
+            else:
+                nxt = self._sample(job, self.batch.logits_m[t], int(args[t]))
+            job.pending_token = nxt
+            self._emit(job, nxt)
+
+    def _run(self):
+        while not self.stop:
+            with self.cond:
+                if not self.pending and not self.active:
+                    self.cond.wait(timeout=0.05)
+            try:
+                self._reap()
+                self._admit_pending()
+                self._reap()
+                if self.active:
+                    self._decode_tick()
+                    self._reap()
+            except Exception:
+                traceback.print_exc()
+                # Fail all active jobs rather than wedging the server.
+                for job in list(self.active):
+                    self._finish_cancel(job)
+                self.active.clear()
+                self.single_mode = False
+                self.eng.reset_state()
+
+    def stats(self):
+        with self.lock:
+            return dict(active=len(self.active), pending=len(self.pending),
+                        single=bool(self.single_mode))
+
 class WELQServer:
     _ensure_json_vocab = _ensure_json_vocab
     _json_gpu_ids = _json_gpu_ids
@@ -588,12 +862,16 @@ class WELQServer:
         self.vision_warmup_ms = 0.0
         if self.vision_enabled:
             self._warm_vision()
+        self.batcher = None
+        self.max_batch = int(getattr(args, 'max_batch', 1))
+        if self.max_batch > 1:
+            self.batcher = _ContinuousBatcher(self, self.max_batch)
         self.load_s = time.perf_counter() - t0
         print(f'[welq.server] ready {self.load_s:.2f}s ckpt={args.checkpoint} mtp={bool(self.mtp)} '
               f'draft_k={args.draft_k} kv={args.kv_dtype} max_ctx={args.max_ctx} '
               f'prefix_cache={bool(self.cache)} vision={bool(self.vision_enabled)} '
               f'vision_offload={self.vision_cpu_offload} vision_warm={self.vision_warmup_ms:.0f}ms '
-              f'mtp_error={self.mtp_error}', flush=True)
+              f'max_batch={self.max_batch} mtp_error={self.mtp_error}', flush=True)
 
     def _warm_vision(self):
         """Warm vision tower + multimodal prefill path so first image request has no cold-start spike."""
@@ -746,6 +1024,21 @@ class WELQServer:
             return cancel_event is not None and cancel_event.is_set()
         if cancelled():
             info['cancelled'] = True
+            return
+        if (getattr(self, 'batcher', None) is not None and constraint is None and mm is None
+                and presence_penalty == 0.0):
+            job = self.batcher.submit(ids, max_tokens, temperature, top_p, top_k, seed,
+                                      info, cancel_event)
+            try:
+                while True:
+                    item = job.out_q.get()
+                    if item is None:
+                        break
+                    yield item
+            finally:
+                if not job.done:
+                    job.cancel_event.set()
+                    self.batcher.wake()
             return
         short_fast = len(ids) <= 48
         use_mtp = (self.session is not None and presence_penalty == 0.0 and not short_fast
@@ -958,6 +1251,8 @@ class WELQServer:
                                   if cache is not None else []),
                     last_anchor_len=int(getattr(self, '_last_anchor_len', 0)),
                     prefix_cache_events=(cache.events[-6:] if cache is not None else []),
+                    max_batch=int(getattr(self, 'max_batch', 1)),
+                    batch_scheduler=(self.batcher.stats() if getattr(self, 'batcher', None) is not None else None),
                     last_finalize_error=getattr(self, '_last_finalize_error', None))
 
     def _request_slot(self):
@@ -967,7 +1262,10 @@ class WELQServer:
             with self.stats_lock:
                 self.queued_requests += 1
             try:
-                with self.lock:
+                if getattr(self, 'batcher', None) is None:
+                    with self.lock:
+                        yield
+                else:
                     yield
             finally:
                 with self.stats_lock:
@@ -1127,10 +1425,37 @@ class WELQServer:
                             nonlocal prev_r, prev_c, emitted_calls, all_calls
                             if not out_ids:
                                 return
-                            full = server_self.tok.decode(out_ids, skip_special_tokens=False)
+                            # Fast exact tiktoken decode (same bytes/token mapping as
+                            # tok.decode with skip_special_tokens=False, ~25x faster).
+                            mdec = getattr(server_self.tok, 'model', None)
+                            full = (mdec.decode(out_ids) if mdec is not None and hasattr(mdec, 'decode')
+                                    else server_self.tok.decode(out_ids, skip_special_tokens=False))
                             if not final:
                                 while full.endswith('\ufffd'):
                                     full = full[:-1]
+                            if (not parse_tools and not initial_think
+                                    and '<think>' not in full and '</think>' not in full
+                                    and '<|' not in full):
+                                # Plain content fast path: identical to _scan_output for tag-free text.
+                                r = ''
+                                c = full
+                                calls = []
+                                if c.startswith(prev_c):
+                                    delta = c[len(prev_c):]
+                                    if delta:
+                                        send_chunk(dict(content=delta))
+                                        prev_c = c
+                                else:
+                                    r, c, calls = _scan_output(full, initial_think, parse_tools,
+                                                               parser_call_ids, final)
+                                    if c.startswith(prev_c):
+                                        delta = c[len(prev_c):]
+                                        if delta:
+                                            send_chunk(dict(content=delta))
+                                            prev_c = c
+                                prev_r = ''
+                                all_calls = []
+                                return
                             r, c, calls = _scan_output(full, initial_think, parse_tools,
                                                        parser_call_ids, final)
                             if r.startswith(prev_r):
@@ -1252,6 +1577,8 @@ def main(argv=None):
                     help='Default thinking mode (can be overridden per request with enable_thinking / reasoning_effort)')
     ap.add_argument('--prefix-cache', action=argparse.BooleanOptionalAction, default=True)
     ap.add_argument('--cache-slots', type=int, default=2, choices=[1, 2])
+    ap.add_argument('--max-batch', type=int, default=1, choices=[1, 2, 3, 4],
+                    help='Continuous-batching slot capacity (1 = single-stream only; 2..4 enables multi-slot batching)')
     args = ap.parse_args(argv)
     srv = WELQServer(args)
     srv.run()
