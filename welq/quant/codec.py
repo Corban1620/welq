@@ -9,7 +9,7 @@ from welq.codebooks.col256 import (cfg,make_emit,emit_to_half2_u32,emit_half2_to
 
 _EXT={}
 def get_viterbi_ext(build_dir=None):
-    bd=Path(build_dir) if build_dir else Path(os.environ.get('WELQ_BUILD_DIR',str(ROOT/'exp_opt'/'exp_opt114'/'work'/'extbuild_viterbi')))
+    bd=Path(build_dir) if build_dir else Path(os.environ.get('WELQ_BUILD_DIR',str(ROOT/'.welq_build'/'viterbi_col256')))
     bd.mkdir(parents=True,exist_ok=True)
     key=str(bd)
     if key not in _EXT:

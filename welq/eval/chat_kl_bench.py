@@ -27,9 +27,9 @@ from welq.eval.chat_format import load_tokenizer, encode_conversation
 EVAL_DIR = ROOT / 'welq' / 'eval'
 DEFAULT_MANIFEST = EVAL_DIR / 'MANIFEST.json'
 DEFAULT_MODELS = {
-    'teacher_bf16': ROOT / 'exp_opt' / 'exp_opt1' / 'models' / 'Qwen3-8B-BF16',
-    'welq_v113': ROOT / 'exp_opt' / 'exp_opt113' / 'work' / 'model_v113',
-    'stock_exl3': ROOT / 'exp_opt' / 'exp_opt89' / 'work' / 'model_exl3_hf',
+    'teacher_bf16': Path(os.environ.get('WELQ_TEACHER_BF16', str(ROOT / 'models' / 'Qwen3-8B-BF16'))),
+    'welq_v113': Path(os.environ.get('WELQ_V113_MODEL', str(ROOT / 'models' / 'model_v113'))),
+    'stock_exl3': Path(os.environ.get('WELQ_STOCK_EXL3', str(ROOT / 'models' / 'model_exl3_hf'))),
 }
 DOMAINS = ['Tools (Parallel)', 'Tools (Single)', 'Code Generation', 'Mathematics', 'Code Editing',
            'Tools (Multi-Step)', 'General Chat', 'Tools (No-Call)', 'Multi-Turn Chat',

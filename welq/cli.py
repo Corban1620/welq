@@ -1,8 +1,12 @@
-"""Clean command-line entrypoint for the native Qwen4 WELQ engine.
+"""Command-line entrypoint for the native Qwen4 WELQ engine.
 
-Usage:
-  python -m welq.cli --checkpoint <ckpt_dir> --prompt "..." --max-tokens 16 \
-      --max-ctx 8192 --kv-dtype fp8 --bench
+Subcommands:
+  welq run   --checkpoint <ckpt_dir> --prompt "..." [--kv-dtype int4] [--mtp]
+  welq bench --checkpoint <ckpt_dir> --prompt "..."     (run + warmed benchmark)
+  welq chat  --checkpoint <ckpt_dir>                    (interactive prompt loop)
+  welq serve --checkpoint <ckpt_dir>                    (OpenAI-compatible server)
+
+Legacy `python -m welq.cli --checkpoint ...` (no subcommand) maps to `run`.
 """
 from __future__ import annotations
 import os
@@ -13,12 +17,14 @@ import torch
 
 ROOT = Path(__file__).resolve().parents[1]
 EOS = 248044
+DEFAULT_PROMPT = ('Question: Who wrote the play Romeo and Juliet, and in which city was '
+                  'the author born?\nAnswer:')
 
 
 def _ensure_tokenizer_deps():
     """The official Qwen4 tokenizer needs tiktoken (and optionally xgrammar).  If the
-    active environment lacks them, add an existing repo-local pydeps directory when
-    present (override with WELQ_TOKENIZER_DEPS).  The engine itself has no such deps."""
+    active environment lacks them, honor an explicit WELQ_TOKENIZER_DEPS directory or a
+    local `pydeps` directory next to the repo/package.  The engine has no such deps."""
     try:
         import tiktoken  # noqa: F401
         return
@@ -28,9 +34,7 @@ def _ensure_tokenizer_deps():
     env = os.environ.get('WELQ_TOKENIZER_DEPS')
     if env:
         cands.append(Path(env))
-    for pat in ('*/work/pydeps', 'exp_opt/*/work/pydeps'):
-        for p in sorted(ROOT.glob(pat), reverse=True):
-            cands.append(p)
+    cands.extend([ROOT / 'pydeps', Path(__file__).resolve().parent / '_deps'])
     for p in cands:
         if (p / 'tiktoken').is_dir():
             if str(p) not in sys.path:
@@ -44,52 +48,34 @@ def _load_tok(model_dir):
     return load_qwen4_tokenizer(model_dir)
 
 
-@torch.no_grad()
-def main(argv=None):
-    ap = argparse.ArgumentParser(prog='python -m welq.cli',
-                                 description='Native WELQ Qwen4-35B-A3B query/decode CLI')
+def _resolve_mtp_path(arg):
+    p = arg or os.environ.get('WELQ_MTP_PATH') or str(ROOT / 'mtp_welq.pt')
+    return Path(p)
+
+
+def _add_engine_args(ap, include_prompt=True, include_bench=False):
     ap.add_argument('--checkpoint', required=True, help='Packed WELQ checkpoint directory')
-    ap.add_argument('--prompt', default='Question: Who wrote the play Romeo and Juliet, and in which city was the author born?\nAnswer:',
-                    help='Text prompt (raw tokenized with the official Qwen4 tokenizer)')
-    ap.add_argument('--max-tokens', type=int, default=32, help='Number of greedy decode tokens')
-    ap.add_argument('--max-ctx', type=int, default=8192, help='KV/context capacity (128..32768)')
-    ap.add_argument('--kv-dtype', choices=['bf16', 'fp8'], default='bf16', help='KV cache storage dtype')
-    ap.add_argument('--bench', action='store_true', help='Run an extra warmed graph decode benchmark and print details')
+    if include_prompt:
+        ap.add_argument('--prompt', default=DEFAULT_PROMPT,
+                        help='Text prompt (raw tokenized with the official Qwen4 tokenizer)')
+    ap.add_argument('--max-tokens', type=int, default=32, help='Number of decode tokens')
+    ap.add_argument('--max-ctx', type=int, default=8192, help='KV/context capacity (128..262144)')
+    ap.add_argument('--kv-dtype', choices=['bf16', 'fp8', 'int4'], default='bf16',
+                    help='KV cache storage dtype')
+    if include_bench:
+        ap.add_argument('--bench', action='store_true',
+                        help='Run an extra warmed graph decode benchmark and print details')
     ap.add_argument('--model-dir', default=None, help='Optional Qwen4 HF model dir (config/tokenizer)')
     ap.add_argument('--chunk-size', type=int, default=256, help='Prefill chunk size (default 256)')
     ap.add_argument('--mtp', action='store_true', help='Enable native MTP speculative decoding')
-    ap.add_argument('--mtp-path', default=str(ROOT / 'exp_opt' / 'exp_opt129' / 'work' / 'mtp_welq.pt'),
-                    help='Packed MTP draft checkpoint (mtp_welq.pt)')
+    ap.add_argument('--mtp-path', default=None,
+                    help='Packed MTP draft checkpoint (default: $WELQ_MTP_PATH or ./mtp_welq.pt)')
     ap.add_argument('--draft-k', type=int, default=2, choices=[1, 2, 3],
                     help='Number of MTP draft tokens per verify step (default 2)')
-    args = ap.parse_args(argv)
-    if not (1 <= args.max_tokens <= 4096):
-        ap.error('--max-tokens must be in [1, 4096]')
-    if not (128 <= args.max_ctx <= 32768):
-        ap.error('--max-ctx must be in [128, 32768]')
 
-    from welq.engine.qwen4_engine import Qwen4Engine, resolve_model_dir
-    model_dir = resolve_model_dir(Path(args.checkpoint), args.model_dir)
-    tok = _load_tok(model_dir)
-    ids = [int(x) for x in tok.encode(args.prompt, add_special_tokens=False)]
-    if not ids:
-        ap.error('prompt encoded to zero tokens')
-    if len(ids) > args.max_ctx:
-        ap.error(f'prompt is {len(ids)} tokens > --max-ctx {args.max_ctx}')
 
-    t_load = time.perf_counter()
-    eng = Qwen4Engine(args.checkpoint, max_ctx=args.max_ctx, kv_dtype=args.kv_dtype,
-                      verbose=False, model_dir=model_dir)
-    eng.reset_state(); eng.capture_graph(); eng.reset_state()
-    spec = None
-    if args.mtp:
-        from welq.engine.qwen4_mtp import Qwen4MTP
-        from welq.engine.qwen4_spec import Qwen4SpecSession
-        mtp = Qwen4MTP(eng, args.mtp_path, max_ctx=args.max_ctx, kv_mode=1, verbose=False)
-        spec = Qwen4SpecSession(eng, mtp, K=args.draft_k, verbose=False)
-    load_s = time.perf_counter() - t_load
+def _build_and_run(args, tok, eng, spec, ids, decode_sampled=False):
     torch.cuda.reset_peak_memory_stats()
-
     torch.cuda.synchronize(); t0 = time.perf_counter()
     if spec is not None:
         spec.prefill(ids, chunk_size=args.chunk_size, sync=True)
@@ -101,12 +87,20 @@ def main(argv=None):
     if spec is not None:
         t_dec = time.perf_counter()
         while len(gen) < args.max_tokens:
-            emitted, _rec = spec.step()
+            if decode_sampled:
+                emitted, _rec = spec.step_sampled(
+                    temperature=getattr(args, 'temperature', 0.6),
+                    top_p=getattr(args, 'top_p', 0.95), top_k=getattr(args, 'top_k', 0))
+            else:
+                emitted, _rec = spec.step()
             for t in emitted:
-                if len(gen) >= args.max_tokens: break
+                if len(gen) >= args.max_tokens:
+                    break
                 gen.append(int(t))
-                if int(t) == EOS: break
-            if gen and gen[-1] == EOS: break
+                if int(t) == EOS:
+                    break
+            if gen and gen[-1] == EOS:
+                break
         decode_s = time.perf_counter() - t_dec
     else:
         first = int(eng.get_argmax())
@@ -117,15 +111,46 @@ def main(argv=None):
             eng.pre_step(cur); eng.graph.replay(); torch.cuda.synchronize()
             decode_s += time.perf_counter() - t0
             cur = int(eng.get_argmax())
-    response = tok.decode(gen, skip_special_tokens=True)
+    return gen, prefill_s, decode_s
 
+
+@torch.no_grad()
+def _run_cmd(args):
+    if not (1 <= args.max_tokens <= 4096):
+        raise SystemExit('--max-tokens must be in [1, 4096]')
+    if not (128 <= args.max_ctx <= 262144):
+        raise SystemExit('--max-ctx must be in [128, 262144]')
+    from welq.engine.qwen4_engine import Qwen4Engine, resolve_model_dir
+    model_dir = resolve_model_dir(Path(args.checkpoint), args.model_dir)
+    tok = _load_tok(model_dir)
+    ids = [int(x) for x in tok.encode(args.prompt, add_special_tokens=False)]
+    if not ids:
+        raise SystemExit('prompt encoded to zero tokens')
+    if len(ids) > args.max_ctx:
+        raise SystemExit(f'prompt is {len(ids)} tokens > --max-ctx {args.max_ctx}')
+    t_load = time.perf_counter()
+    eng = Qwen4Engine(args.checkpoint, max_ctx=args.max_ctx, kv_dtype=args.kv_dtype,
+                      verbose=False, model_dir=model_dir)
+    eng.reset_state(); eng.capture_graph(); eng.reset_state()
+    spec = None
+    if args.mtp:
+        from welq.engine.qwen4_mtp import Qwen4MTP
+        from welq.engine.qwen4_spec import Qwen4SpecSession
+        mp = _resolve_mtp_path(args.mtp_path)
+        if not mp.exists():
+            raise SystemExit(f'MTP checkpoint not found: {mp} (pass --mtp-path or set WELQ_MTP_PATH)')
+        mtp_kv = 3 if args.kv_dtype == 'int4' else 1
+        mtp = Qwen4MTP(eng, mp, max_ctx=args.max_ctx, kv_mode=mtp_kv, verbose=False)
+        spec = Qwen4SpecSession(eng, mtp, K=args.draft_k, verbose=False)
+    load_s = time.perf_counter() - t_load
+    gen, prefill_s, decode_s = _build_and_run(args, tok, eng, spec, ids)
+    response = tok.decode(gen, skip_special_tokens=True)
     prefill_tok_s = len(ids) / prefill_s if prefill_s > 0 else 0.0
     decode_tok_s = args.max_tokens / decode_s if decode_s > 0 else 0.0
     alloc_gib = torch.cuda.memory_allocated() / 2**30
     res_gib = torch.cuda.memory_reserved() / 2**30
     peak_alloc_gib = torch.cuda.max_memory_allocated() / 2**30
     peak_res_gib = torch.cuda.max_memory_reserved() / 2**30
-
     print(f'checkpoint: {args.checkpoint}')
     print(f'kv_dtype: {args.kv_dtype}  max_ctx: {args.max_ctx}  prompt_tokens: {len(ids)}')
     print(f'response: {response}')
@@ -133,9 +158,8 @@ def main(argv=None):
     print(f'decode: {decode_tok_s:.1f} tok/s ({args.max_tokens} tokens in {decode_s:.3f} s)')
     print(f'vram: {alloc_gib:.3f} GiB allocated, {res_gib:.3f} GiB reserved, '
           f'{peak_alloc_gib:.3f} GiB peak alloc, {peak_res_gib:.3f} GiB peak reserved')
-    if args.bench:
+    if getattr(args, 'bench', False):
         if spec is not None:
-            # warmed speculative benchmark over a few rounds
             n_tok = 32; spec.prefill(ids, chunk_size=args.chunk_size, sync=True)
             tw = time.perf_counter(); emitted_total = 0; acc = 0; rounds = 0
             while emitted_total < n_tok:
@@ -144,12 +168,11 @@ def main(argv=None):
             bench_wall = time.perf_counter() - tw
             print(f'bench: spec MTP K={args.draft_k} wall {emitted_total / bench_wall:.2f} tok/s '
                   f'({emitted_total} tok in {bench_wall:.3f}s, {rounds} rounds, '
-                  f'accept {acc}/{rounds * args.draft_k} = {100.0 * acc / max(1, rounds * args.draft_k):.1f}%)  '
-                  f'load {load_s:.2f} s')
+                  f'accept {acc}/{rounds * args.draft_k} = '
+                  f'{100.0 * acc / max(1, rounds * args.draft_k):.1f}%)  load {load_s:.2f} s')
             print(f'bench: peak_vram {torch.cuda.max_memory_allocated() / 2**30:.3f} GiB alloc / '
                   f'{torch.cuda.max_memory_reserved() / 2**30:.3f} GiB reserved')
         else:
-            # extra warmed decode benchmark (graph replay only timing) from current state
             n = 32
             st = torch.cuda.Event(enable_timing=True); en = torch.cuda.Event(enable_timing=True)
             tw = time.perf_counter(); gpu = 0.0; pre = 0.0
@@ -164,6 +187,122 @@ def main(argv=None):
             print(f'bench: peak_vram {torch.cuda.max_memory_allocated() / 2**30:.3f} GiB alloc / '
                   f'{torch.cuda.max_memory_reserved() / 2**30:.3f} GiB reserved  pos {int(eng.pos.item())}')
     return 0
+
+
+@torch.no_grad()
+def _chat_cmd(args):
+    if not (128 <= args.max_ctx <= 262144):
+        raise SystemExit('--max-ctx must be in [128, 262144]')
+    from welq.engine.qwen4_engine import Qwen4Engine, resolve_model_dir
+    model_dir = resolve_model_dir(Path(args.checkpoint), args.model_dir)
+    tok = _load_tok(model_dir)
+    eng = Qwen4Engine(args.checkpoint, max_ctx=args.max_ctx, kv_dtype=args.kv_dtype,
+                      verbose=False, model_dir=model_dir)
+    eng.reset_state(); eng.capture_graph(); eng.reset_state()
+    sampler = None
+    if not args.greedy:
+        try:
+            from welq.engine.native_sampling import NativeSampler
+            sampler = NativeSampler(eng.ext, eng.device)
+        except Exception:
+            sampler = None
+    history = []
+    lines = [args.prompt] if args.prompt else []
+    if not lines:
+        if sys.stdin.isatty():
+            print('welq chat (blank line or Ctrl-D to exit)', flush=True)
+            while True:
+                try:
+                    line = input('> ')
+                except (EOFError, KeyboardInterrupt):
+                    break
+                if not line.strip():
+                    break
+                lines.append(line.strip())
+        else:
+            lines = [l.strip() for l in sys.stdin.read().splitlines() if l.strip()]
+    from welq.engine.spec_sampling import sample_next_token
+    for line in lines:
+        history.append(line)
+        prompt = '\n'.join(history)
+        ids = [int(x) for x in tok.encode(prompt, add_special_tokens=False)]
+        if len(ids) > args.max_ctx:
+            raise SystemExit(f'prompt is {len(ids)} tokens > --max-ctx {args.max_ctx}')
+        eng.reset_state()
+        eng.prefill_chunked(ids, chunk_size=args.chunk_size)
+        torch.cuda.synchronize()
+        out = []
+        if args.greedy:
+            cur = int(eng.get_argmax())
+            for _ in range(args.max_tokens):
+                if cur == EOS:
+                    break
+                out.append(cur)
+                eng.pre_step(cur); eng.graph.replay(); torch.cuda.synchronize()
+                cur = int(eng.get_argmax())
+        else:
+            cur = None
+            for _ in range(args.max_tokens):
+                if cur is not None:
+                    eng.pre_step(cur); eng.graph.replay(); torch.cuda.synchronize()
+                tok_i = None
+                if sampler is not None:
+                    tok_i = sampler.sample_row(eng.logits, temperature=args.temperature,
+                                               top_p=args.top_p, top_k=args.top_k)
+                if tok_i is None:
+                    tok_i = int(sample_next_token(eng.logits, args.temperature, args.top_p,
+                                                  args.top_k))
+                cur = tok_i
+                if cur == EOS:
+                    break
+                out.append(cur)
+        text = tok.decode(out, skip_special_tokens=True)
+        print(text, flush=True)
+        history.append(text)
+    return 0
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if not argv or argv[0] in ('-h', '--help'):
+        ap = argparse.ArgumentParser(
+            prog='welq', description='Native WELQ Qwen4-35B-A3B engine CLI',
+            epilog='Subcommands: welq run | bench | chat | serve  (use <cmd> --help for options)')
+        ap.add_argument('subcommand', choices=['run', 'bench', 'chat', 'serve'],
+                        help='run=one-shot decode, bench=decode+benchmark, chat=interactive, serve=OpenAI HTTP server')
+        print(ap.format_help(), end='')
+        return 0
+    if argv[0] in ('run', 'bench', 'chat', 'serve'):
+        cmd = argv[0]; rest = argv[1:]
+    elif not argv[0].startswith('-'):
+        raise SystemExit(f"unknown command {argv[0]!r}; choose from run, bench, chat, serve")
+    else:
+        cmd = 'run'; rest = argv
+    if cmd == 'serve':
+        from welq.server import main as server_main
+        return server_main(rest)
+    if cmd == 'chat':
+        ap = argparse.ArgumentParser(prog='welq chat', description='Interactive WELQ Qwen4 chat')
+        _add_engine_args(ap, include_prompt=False)
+        ap.add_argument('--prompt', default=None, help='Single prompt (non-interactive)')
+        ap.add_argument('--temperature', type=float, default=0.6)
+        ap.add_argument('--top-p', type=float, default=0.95)
+        ap.add_argument('--top-k', type=int, default=0)
+        ap.add_argument('--greedy', action='store_true')
+        args = ap.parse_args(rest)
+        return _chat_cmd(args)
+    ap = argparse.ArgumentParser(
+        prog=f'welq {cmd}',
+        description='Native WELQ Qwen4-35B-A3B query/decode CLI')
+    _add_engine_args(ap, include_bench=True)
+    args = ap.parse_args(rest)
+    if cmd == 'bench':
+        args.bench = True
+    return _run_cmd(args)
+
+
+def entry(argv=None):
+    return main(argv)
 
 
 if __name__ == '__main__':

@@ -27,6 +27,11 @@ class Qwen4SpecSession:
         self.ver = v
         self.verify[self.M] = v
         self._graphs_ready = False
+        try:
+            from .native_sampling import NativeSampler
+            self.sampler = NativeSampler(engine.ext, engine.device)
+        except Exception:
+            self.sampler = None
         engine.reset_state()
         self.prompt_ids = []
         self.pending = None
@@ -196,9 +201,16 @@ class Qwen4SpecSession:
                 if cache is not None:
                     cache.save(ids[:L], mtp=mtp)
         if sample:
-            self.pending = int(sample_next_token(
-                eng.logits, temperature=temperature, top_p=top_p, top_k=top_k,
-                generator=generator))
+            tok = None
+            if self.sampler is not None:
+                tok = self.sampler.sample_row(
+                    eng.logits, temperature=temperature, top_p=top_p, top_k=top_k,
+                    generator=generator)
+            if tok is None:
+                tok = sample_next_token(
+                    eng.logits, temperature=temperature, top_p=top_p, top_k=top_k,
+                    generator=generator)
+            self.pending = int(tok)
         else:
             self.pending = int(eng.get_argmax())
         return self.pending
@@ -247,14 +259,27 @@ class Qwen4SpecSession:
         mtp.stack.copy_(eng.h.reshape(8192))
         mtp.tok_id.fill_(int(self.pending))
         drafts = mtp.draft_sampled_chain(K, temperature=temperature, top_p=top_p,
-                                         top_k=top_k, generator=generator, sync=True)
+                                         top_k=top_k, generator=generator, sync=True,
+                                         sampler=self.sampler)
         draft_ms = (time.perf_counter() - t0) * 1000.0
         tokens = [int(self.pending)] + [int(x) for x in drafts]
         t1 = time.perf_counter()
-        pre_us = self.ver.replay(tokens, sync=True)
-        r, bonus = spec_accept_and_sample_fast(
-            self.ver.logits_m, mtp.q_logits[:K], drafts, temperature=temperature,
-            top_p=top_p, top_k=top_k, generator=generator)
+        pre_us = self.ver.replay(tokens, sync=False)
+        r = None; bonus = None
+        if self.sampler is not None and getattr(mtp, 'last_draft_native', False):
+            # All kernels below are stream-ordered after the verify graph; the single
+            # accept_bonus .tolist() D2H read provides the synchronisation point.
+            self.sampler.filter_rows_async(self.ver.logits_m[:self.M], temperature=temperature,
+                                           top_p=top_p, top_k=top_k)
+            res = self.sampler.accept_bonus(
+                self.ver.logits_m, mtp.q_logits[:K], mtp.draft_ids[:K], K,
+                temperature=temperature, generator=generator)
+            if res is not None:
+                r, bonus = res
+        if r is None:
+            r, bonus = spec_accept_and_sample_fast(
+                self.ver.logits_m, mtp.q_logits[:K], drafts, temperature=temperature,
+                top_p=top_p, top_k=top_k, generator=generator)
         commit_res = self.ver.commit(tokens, r, bonus, sync=sync)
         verify_ms = (time.perf_counter() - t1) * 1000.0
         emitted = commit_res['committed']

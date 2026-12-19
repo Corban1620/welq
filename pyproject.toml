@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "welq"
+version = "0.1.0"
+description = "Native gfx1201 WELQ inference engine, OpenAI-compatible server and CLI for Qwen4-35B-A3B"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "torch",
+  "numpy",
+  "transformers",
+]
+
+[project.scripts]
+welq = "welq.cli:entry"
+
+[tool.setuptools.packages.find]
+include = ["welq*"]

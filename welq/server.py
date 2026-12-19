@@ -203,6 +203,11 @@ class WELQServer:
         self.eng.reset_state(); self.eng.capture_graph(); self.eng.reset_state()
         # Warm the K=0 HIP graph once before binding.
         self.eng.graph.replay(); torch.cuda.synchronize(); self.eng.reset_state()
+        try:
+            from welq.engine.native_sampling import NativeSampler
+            self.sampler = NativeSampler(self.eng.ext, self.eng.device)
+        except Exception:
+            self.sampler = None
         self.cache = PrefixStateCache(self.eng, max_slots=args.cache_slots) if args.prefix_cache else None
         self.mtp = None
         self.session = None
@@ -211,10 +216,11 @@ class WELQServer:
             try:
                 from welq.engine.qwen4_mtp import Qwen4MTP
                 from welq.engine.qwen4_spec import Qwen4SpecSession
-                mp = Path(args.mtp_path)
+                mp = Path(args.mtp_path or os.environ.get('WELQ_MTP_PATH') or str(ROOT / 'mtp_welq.pt'))
                 if not mp.exists():
-                    raise FileNotFoundError(f'MTP checkpoint not found: {mp}')
-                self.mtp = Qwen4MTP(self.eng, mp, max_ctx=args.max_ctx, kv_mode=1, verbose=False)
+                    raise FileNotFoundError(f'MTP checkpoint not found: {mp} (pass --mtp-path or set WELQ_MTP_PATH)')
+                mtp_kv = 3 if self.eng.kv_dtype == 'int4' else 1
+                self.mtp = Qwen4MTP(self.eng, mp, max_ctx=args.max_ctx, kv_mode=mtp_kv, verbose=False)
                 self.session = Qwen4SpecSession(self.eng, self.mtp, K=args.draft_k, verbose=False)
                 self.session.prewarm()
             except Exception as e:
@@ -273,6 +279,15 @@ class WELQServer:
 
     def _encode_chat(self, req):
         return self._encode_chat_split(req)[0]
+
+    def _sample_direct(self, temperature, top_p, top_k, presence_penalty, seen):
+        if self.sampler is not None and presence_penalty == 0.0 and temperature > 0.0:
+            t = self.sampler.sample_row(self.eng.logits, temperature=temperature,
+                                        top_p=top_p, top_k=top_k)
+            if t is not None:
+                return int(t)
+        return _sample_from_logits(self.eng.logits, temperature, top_p, top_k,
+                                   presence_penalty, seen)
 
     def _gen_tokens(self, ids, hist_len, max_tokens, temperature, top_p, top_k,
                     presence_penalty, seed, info, bypass_cache=False):
@@ -363,7 +378,7 @@ class WELQServer:
         if temperature <= 0:
             tok = int(self.eng.get_argmax())
         else:
-            tok = _sample_from_logits(self.eng.logits, temperature, top_p, top_k,
+            tok = self._sample_direct(temperature, top_p, top_k,
                                       presence_penalty, seen)
         yield tok, dict(cached_tokens=cached, mtp_spec=False, first=True)
         if tok in EOS_IDS:
@@ -376,7 +391,7 @@ class WELQServer:
                 if temperature <= 0:
                     tok = int(self.eng.get_argmax())
                 else:
-                    tok = _sample_from_logits(self.eng.logits, temperature, top_p, top_k,
+                    tok = self._sample_direct(temperature, top_p, top_k,
                                               presence_penalty, seen)
                 count += 1
                 yield tok, dict(cached_tokens=cached, mtp_spec=False)
@@ -603,10 +618,11 @@ def main(argv=None):
     ap.add_argument('--host', default='127.0.0.1')
     ap.add_argument('--port', type=int, default=8080)
     ap.add_argument('--max-ctx', type=int, default=8192)
-    ap.add_argument('--kv-dtype', choices=['bf16', 'fp8'], default='bf16')
+    ap.add_argument('--kv-dtype', choices=['bf16', 'fp8', 'int4'], default='bf16')
     ap.add_argument('--chunk-size', type=int, default=256)
     ap.add_argument('--mtp', action='store_true', help='Enable native MTP speculative decoding')
-    ap.add_argument('--mtp-path', default=str(ROOT / 'exp_opt' / 'exp_opt129' / 'work' / 'mtp_welq.pt'))
+    ap.add_argument('--mtp-path', default=None,
+                    help='Packed MTP checkpoint (default: $WELQ_MTP_PATH or ./mtp_welq.pt)')
     ap.add_argument('--draft-k', type=int, default=2, choices=[1, 2, 3])
     ap.add_argument('--default-max-tokens', type=int, default=512)
     ap.add_argument('--max-tokens', type=int, default=4096)

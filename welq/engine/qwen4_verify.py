@@ -57,7 +57,7 @@ class Qwen4Verify:
         self.y_qkv_m = f((self.M, 8192)); self.y_z_m = f((self.M, 4096))
         self.conv_out_m = f((self.M, 8192)); self.gdn_norm_m = f((self.M, 4096)); self.ba_m = f((self.M, 64))
         self.xrot_out_m = f((self.M, 4096))
-        self.qbuf = f(4096); self.gatebuf = f(4096); self.qidx = f(512); self.qsa_scores = f(4096)
+        self.qbuf = f(4096); self.gatebuf = f(4096); self.qidx = f(512); self.qsa_scores = f(eng.max_groups)
         self.qsa_sel = torch.empty(2051, dtype=torch.int32, device=dev)
         self.qsa_pacc = f(16 * 32 * 256); self.qsa_pm = f(16 * 32); self.qsa_pl = f(16 * 32)
         self.attn_raw = f(4096)

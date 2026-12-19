@@ -147,10 +147,10 @@ class Qwen4Engine:
         except Exception:
             pass
         self.max_ctx = int(max_ctx)
-        assert 128 <= self.max_ctx <= 32768, 'max_ctx must be in [128, 32768]'
+        assert 128 <= self.max_ctx <= 262144, 'max_ctx must be in [128, 262144]'
         self.kv_dtype = str(kv_dtype).lower()
-        assert self.kv_dtype in ('fp32', 'bf16', 'fp8'), self.kv_dtype
-        self.kv_mode = {'fp32': 0, 'bf16': 1, 'fp8': 2}[self.kv_dtype]
+        assert self.kv_dtype in ('fp32', 'bf16', 'fp8', 'int4'), self.kv_dtype
+        self.kv_mode = {'fp32': 0, 'bf16': 1, 'fp8': 2, 'int4': 3}[self.kv_dtype]
         self.max_groups = self.max_ctx // 4 + 8
         self.ext = get_decode_ext()
         self.t0 = time.time(); self.verbose = verbose
@@ -309,14 +309,16 @@ class Qwen4Engine:
                     k_norm_w=raw['self_attn.k_norm.weight'].contiguous(),
                     idx_qln=raw['self_attn.indexer.q_layernorm.weight'].contiguous(),
                     idx_kln=raw['self_attn.indexer.k_layernorm.weight'].contiguous(),
-                    kcache=torch.zeros((self.max_ctx, 2, 256),
+                    kcache=torch.zeros((self.max_ctx, 2, 128 if self.kv_mode == 3 else 256),
                                        dtype=torch.float32 if self.kv_mode == 0 else (torch.int16 if self.kv_mode == 1 else torch.uint8),
                                        device=dev),
-                    vcache=torch.zeros((self.max_ctx, 2, 256),
+                    vcache=torch.zeros((self.max_ctx, 2, 128 if self.kv_mode == 3 else 256),
                                        dtype=torch.float32 if self.kv_mode == 0 else (torch.int16 if self.kv_mode == 1 else torch.uint8),
                                        device=dev),
-                    kscale=torch.zeros((self.max_ctx, 2), dtype=torch.float16, device=dev),
-                    vscale=torch.zeros((self.max_ctx, 2), dtype=torch.float16, device=dev),
+                    kscale=torch.zeros((self.max_ctx, 2, 8) if self.kv_mode == 3 else (self.max_ctx, 2),
+                                       dtype=torch.float16, device=dev),
+                    vscale=torch.zeros((self.max_ctx, 2, 8) if self.kv_mode == 3 else (self.max_ctx, 2),
+                                       dtype=torch.float16, device=dev),
                     group_keys=torch.zeros((self.max_groups, 128), dtype=torch.float32, device=dev),
                     tail=torch.zeros((4, 128), dtype=torch.float32, device=dev),
                 )
@@ -410,7 +412,7 @@ class Qwen4Engine:
         self.qkv_conv = f(8192); self.gdn_norm = f(4096)
         # QSA scratch
         self.qbuf = f(4096); self.gatebuf = f(4096); self.qk_out = f(640); self.qidx = f(512)
-        self.qsa_scores = f(4096); self.qsa_sel = torch.empty(2051, dtype=torch.int32, device=dev)
+        self.qsa_scores = f(self.max_groups); self.qsa_sel = torch.empty(2051, dtype=torch.int32, device=dev)
         self.qsa_pacc = f(16 * 32 * 256); self.qsa_pm = f(16 * 32); self.qsa_pl = f(16 * 32)
         self.attn_raw = f(4096)
         # PLE scratch

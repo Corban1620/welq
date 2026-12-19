@@ -34,8 +34,8 @@ class Qwen4MTP:
         self.eps = EPS
         self.ckpt_path = Path(ckpt_path)
         self.max_ctx = int(max_ctx or engine.max_ctx)
-        self.kv_mode = int(kv_mode)  # 1=bf16 (small own cache)
-        assert self.kv_mode in (0, 1)
+        self.kv_mode = int(kv_mode)  # 0=fp32, 1=bf16, 3=int4 (small own cache)
+        assert self.kv_mode in (0, 1, 3)
         self.max_groups = self.max_ctx // 4 + 8
         ld = torch.load(str(self.ckpt_path), map_location='cpu', weights_only=False)
         assert ld.get('format') == 'welq_qwen4_mtp_v1', ld.get('format')
@@ -153,7 +153,7 @@ class Qwen4MTP:
         self.inj = f(4)
         self.q_proj_buf = f(8192); self.k_proj_buf = f(512); self.v_proj_buf = f(512)
         self.qk_out = f(640); self.qbuf = f(4096); self.gatebuf = f(4096)
-        self.qidx = f(512); self.qsa_scores = f(4096)
+        self.qidx = f(512); self.qsa_scores = f(self.max_groups)
         self.qsa_sel = torch.empty(2051, dtype=torch.int32, device=dev)
         self.qsa_pacc = f(16 * 32 * 256); self.qsa_pm = f(16 * 32); self.qsa_pl = f(16 * 32)
         self.attn_raw = f(4096)
@@ -185,6 +185,9 @@ class Qwen4MTP:
         self.tail_snaps = torch.zeros((4, 4, 128), dtype=torch.float32, device=dev)
         self.q_probs = torch.empty((4, self.V), dtype=torch.float32, device=dev)
         self.q_logits = torch.empty((4, self.V), dtype=torch.float32, device=dev)
+        self._draft_stack_bak = torch.empty_like(self.stack)
+        self._draft_tok_bak = torch.empty_like(self.tok_id)
+        self.last_draft_native = False
         self.reset_state()
         # owned GPU weight tensors (exclude shared backbone embed/lm_head/LUTs/RoPE)
         self._offload_specs = []
@@ -234,13 +237,22 @@ class Qwen4MTP:
         if self.kcache is not None:
             return self
         dev = self.dev
-        cache_dtype = torch.float32 if self.kv_mode == 0 else torch.int16
-        self.kcache = torch.zeros((self.max_ctx, 2, 256), dtype=cache_dtype, device=dev)
-        self.vcache = torch.zeros((self.max_ctx, 2, 256), dtype=cache_dtype, device=dev)
-        self.kscale = torch.zeros((self.max_ctx, 2), dtype=torch.float16, device=dev)
-        self.vscale = torch.zeros((self.max_ctx, 2), dtype=torch.float16, device=dev)
+        if self.kv_mode == 3:
+            self.kcache = torch.zeros((self.max_ctx, 2, 128), dtype=torch.uint8, device=dev)
+            self.vcache = torch.zeros((self.max_ctx, 2, 128), dtype=torch.uint8, device=dev)
+            self.kscale = torch.zeros((self.max_ctx, 2, 8), dtype=torch.float16, device=dev)
+            self.vscale = torch.zeros((self.max_ctx, 2, 8), dtype=torch.float16, device=dev)
+        else:
+            cache_dtype = torch.float32 if self.kv_mode == 0 else torch.int16
+            self.kcache = torch.zeros((self.max_ctx, 2, 256), dtype=cache_dtype, device=dev)
+            self.vcache = torch.zeros((self.max_ctx, 2, 256), dtype=cache_dtype, device=dev)
+            self.kscale = torch.zeros((self.max_ctx, 2), dtype=torch.float16, device=dev)
+            self.vscale = torch.zeros((self.max_ctx, 2), dtype=torch.float16, device=dev)
         self.group_keys = torch.zeros((self.max_groups, 128), dtype=torch.float32, device=dev)
         self.tail = torch.zeros((4, 128), dtype=torch.float32, device=dev)
+        self._draft_tail_bak = torch.empty_like(self.tail)
+        self._draft_pos_bak = torch.empty_like(self.pos)
+        self._draft_kvl_bak = torch.empty_like(self.kv_len)
         self.bar_count.zero_(); self.bar_gen.zero_()
         return self
 
@@ -554,12 +566,41 @@ class Qwen4MTP:
         return self
 
     @torch.no_grad()
-    def draft_sampled_chain(self, K, temperature, top_p, top_k, generator=None, sync=True):
+    def draft_sampled_chain(self, K, temperature, top_p, top_k, generator=None, sync=True,
+                            sampler=None):
         """Sample K draft tokens from filtered MTP distributions, storing q_logits[0:K]."""
         from .spec_sampling import sample_filtered_logits_tensor
         self.ensure_cache()
         assert self.graph is not None, 'call prepare_graphs() before sampled drafting'
         K = int(K)
+        self.last_draft_native = False
+        if sampler is not None:
+            self._draft_stack_bak.copy_(self.stack)
+            self._draft_tok_bak.copy_(self.tok_id)
+            self._draft_tail_bak.copy_(self.tail)
+            self._draft_pos_bak.copy_(self.pos)
+            self._draft_kvl_bak.copy_(self.kv_len)
+            for j in range(K):
+                self.graph.replay()
+                self.tail_snaps[j].copy_(self.tail)
+                self.q_logits[j].copy_(self.logits)
+                sampler.sample_row_into(
+                    self.logits, self.draft_ids[j:j + 1], desc_idx=j,
+                    temperature=temperature, top_p=top_p, top_k=top_k, generator=generator)
+                if j < K - 1:
+                    self.tok_id.copy_(self.draft_ids[j:j + 1])
+            ids_native = [int(x) for x in self.draft_ids[:K].tolist()]
+            if all(x >= 0 for x in ids_native):
+                self.last_draft_native = True
+                return ids_native
+            # exact rollback to pre-chain MTP state, then PyTorch reference sampling
+            self.stack.copy_(self._draft_stack_bak)
+            self.tok_id.copy_(self._draft_tok_bak)
+            self.tail.copy_(self._draft_tail_bak)
+            self.pos.copy_(self._draft_pos_bak)
+            self.kv_len.copy_(self._draft_kvl_bak)
+            if sync:
+                torch.cuda.synchronize()
         for j in range(K):
             self.graph.replay()
             self.tail_snaps[j].copy_(self.tail)

@@ -20,3 +20,4 @@ hf_cache/
 .welq_build/
 # local compatibility shim for preserved v118/v121 checkpoint symlinks
 /exp_opt118
+*.egg-info/

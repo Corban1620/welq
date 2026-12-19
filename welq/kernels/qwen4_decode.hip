@@ -3239,19 +3239,14 @@ __global__ void __launch_bounds__(256) qsa_select_sort_kernel(const float* __res
   int G=(pos+1)>>2;
   if(G<=512) return;
   if(G>max_groups) G=max_groups;
-  // Radix-select top-512 groups without a full sort.  Ties at the cutoff are broken by
-  // ascending group index (matching the prior bitonic/torch-topk selected set for relu zeros).
-  __shared__ uint32_t keys[8208];
+  // exp131 long-context: read scores directly from global memory (supports G up to
+  // max_ctx/4, no fixed 8208-entry shared array); radix-select top-512 groups.
+  // Ties at the cutoff are broken by ascending group index.
   __shared__ uint32_t hist[256];
   __shared__ uint32_t warp_tot[8];
   __shared__ uint32_t s_total_gt;
   __shared__ int s_bin;
   __shared__ uint32_t s_above;
-  for(int i=tid;i<G;i+=256){
-    uint32_t u=__float_as_uint(scores[i]);
-    keys[i]=(u & 0x80000000u) ? ~u : (u | 0x80000000u);
-  }
-  __syncthreads();
   uint32_t prefix=0u, krem=512u;
   for(int pass=0;pass<4;pass++){
     int shift=24-pass*8;
@@ -3259,7 +3254,8 @@ __global__ void __launch_bounds__(256) qsa_select_sort_kernel(const float* __res
     __syncthreads();
     uint32_t match_hi=(pass==0)?0u:(0xFFFFFFFFu << (shift+8));
     for(int i=tid;i<G;i+=256){
-      uint32_t key=keys[i];
+      uint32_t u=__float_as_uint(scores[i]);
+      uint32_t key=(u & 0x80000000u) ? ~u : (u | 0x80000000u);
       if(pass==0 || (key & match_hi)==prefix){
         atomicAdd(&hist[(key>>shift)&255u],1u);
       }
@@ -3298,7 +3294,8 @@ __global__ void __launch_bounds__(256) qsa_select_sort_kernel(const float* __res
   int hi=lo+chunk; if(hi>G) hi=G;
   uint32_t ngt=0u, neq=0u;
   for(int i=lo;i<hi;i++){
-    uint32_t key=keys[i];
+    uint32_t u=__float_as_uint(scores[i]);
+    uint32_t key=(u & 0x80000000u) ? ~u : (u | 0x80000000u);
     if(key>cutoff) ngt++;
     else if(key==cutoff) neq++;
   }
@@ -3332,7 +3329,8 @@ __global__ void __launch_bounds__(256) qsa_select_sort_kernel(const float* __res
   uint32_t out_pos=gt_before + (eq_before<need?eq_before:need);
   uint32_t eq_local=0u;
   for(int i=lo;i<hi;i++){
-    uint32_t key=keys[i];
+    uint32_t u=__float_as_uint(scores[i]);
+    uint32_t key=(u & 0x80000000u) ? ~u : (u | 0x80000000u);
     bool take=false;
     if(key>cutoff) take=true;
     else if(key==cutoff && eq_before+eq_local<need){ take=true; eq_local++; }
@@ -3694,14 +3692,16 @@ __global__ void __launch_bounds__(256) qsa_post_fused_kernel(
       if(tid<32) out=kn*c - qs[tid+32]*s;
       else out=kn*c + qs[tid-32]*s;
     }
-    size_t off=((size_t)pos*2+kh)*256+tid;
     if constexpr(KVMODE==0){
+      size_t off=((size_t)pos*2+kh)*256+tid;
       ((float*)kcache)[off]=out;
       ((float*)vcache)[off]=vv;
     } else if constexpr(KVMODE==1){
+      size_t off=((size_t)pos*2+kh)*256+tid;
       ((uint16_t*)kcache)[off]=f2b(out);
       ((uint16_t*)vcache)[off]=f2b(vv);
-    } else {
+    } else if constexpr(KVMODE==2){
+      size_t off=((size_t)pos*2+kh)*256+tid;
       float ak=fabsf(out), av=fabsf(vv);
       float wk=warp_all_max(ak), wv=warp_all_max(av);
       if(lane==0){ mred[0][tid>>5]=wk; mred[1][tid>>5]=wv; }
@@ -3717,6 +3717,24 @@ __global__ void __launch_bounds__(256) qsa_post_fused_kernel(
       __syncthreads();
       ((uint8_t*)kcache)[off]=f32_to_e4m3(out/sscale[0]);
       ((uint8_t*)vcache)[off]=f32_to_e4m3(vv/sscale[1]);
+    } else {
+      // KVMODE==3: symmetric per-group-32 INT4 packed nibbles + fp16 group scales.
+      int grp=tid>>5; // 8 groups of 32 dims (one warp per group)
+      float wk=warp_all_max(fabsf(out)), wv=warp_all_max(fabsf(vv));
+      float sk=(wk>0.f)?(wk/7.0f):1.0f;
+      float sv=(wv>0.f)?(wv/7.0f):1.0f;
+      if(lane==0){
+        kscale[((size_t)pos*2+kh)*8+grp]=f2h(sk);
+        vscale[((size_t)pos*2+kh)*8+grp]=f2h(sv);
+      }
+      int qk=(int)lrintf(out/sk); if(qk<-7) qk=-7; if(qk>7) qk=7;
+      int qv=(int)lrintf(vv/sv); if(qv<-7) qv=-7; if(qv>7) qv=7;
+      int qk_n=__shfl_xor(qk,1), qv_n=__shfl_xor(qv,1);
+      if((tid&1)==0){
+        size_t bidx=(((size_t)pos*2+kh)*128)+(tid>>1);
+        ((uint8_t*)kcache)[bidx]=(uint8_t)((qk&0xF)|((qk_n&0xF)<<4));
+        ((uint8_t*)vcache)[bidx]=(uint8_t)((qv&0xF)|((qv_n&0xF)<<4));
+      }
     }
     return;
   }
@@ -4025,11 +4043,22 @@ __global__ void __launch_bounds__(256) qsa_attn_pass1_mode_kernel(
     } else if constexpr(KVMODE==1){
       sk[tid]=b2f(((const uint16_t*)kcache)[idx]);
       sv[tid]=b2f(((const uint16_t*)vcache)[idx]);
-    } else {
+    } else if constexpr(KVMODE==2){
       float ks=h2f(kscale[(size_t)tok*2+kh]);
       float vs=h2f(vscale[(size_t)tok*2+kh]);
       sk[tid]=ks*e4m3_to_f32(((const uint8_t*)kcache)[idx]);
       sv[tid]=vs*e4m3_to_f32(((const uint8_t*)vcache)[idx]);
+    } else {
+      // KVMODE==3: INT4 packed per-group-32 symmetric.
+      size_t bidx=(((size_t)tok*2+kh)*128)+(tid>>1);
+      uint8_t kb=((const uint8_t*)kcache)[bidx];
+      uint8_t vb=((const uint8_t*)vcache)[bidx];
+      int nk=(tid&1)?((kb>>4)&15):(kb&15); if(nk>=8) nk-=16;
+      int nv=(tid&1)?((vb>>4)&15):(vb&15); if(nv>=8) nv-=16;
+      float ks=h2f(kscale[((size_t)tok*2+kh)*8+(tid>>5)]);
+      float vs=h2f(vscale[((size_t)tok*2+kh)*8+(tid>>5)]);
+      sk[tid]=(float)nk*ks;
+      sv[tid]=(float)nv*vs;
     }
     __syncthreads();
     float dot=0.f;
@@ -4344,6 +4373,369 @@ __global__ void __launch_bounds__(64) argmax_fin_kernel(const float* __restrict_
 }
 __global__ void step_end_kernel(int32_t* pos, int32_t* kv_len){
   int p=pos[0]+1; pos[0]=p; kv_len[0]=p;
+}
+
+// ================= exp131 native sampling & speculative rejection =================
+#define WELQ_SAMP_MAX_TOP 64
+
+DEV uint32_t wq_logit_key(float v){
+  uint32_t u=__float_as_uint(v);
+  uint32_t m=(u&0x80000000u)?0xFFFFFFFFu:0x80000000u;
+  return u^m;
+}
+DEV uint64_t wq_splitmix64(uint64_t x){
+  x += 0x9e3779b97f4a7c15ull;
+  x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ull;
+  x = (x ^ (x >> 27)) * 0x94d049bb133111ebull;
+  return x ^ (x >> 31);
+}
+DEV float wq_uniform(uint64_t seed, uint64_t ctr){
+  uint64_t h = wq_splitmix64(seed ^ wq_splitmix64(ctr + 0x632be59bd9b4e019ull));
+  return (float)((h >> 40) & 0xFFFFFFull) * (1.0f / 16777216.0f);
+}
+
+#define WQ_SAMP_NB 128
+#define WQ_SAMP_BLOCK 256
+#define WQ_SAMP_L 8
+#define WQ_SAMP_SLICE 2048
+#define WQ_SAMP_NCAND (WQ_SAMP_NB * WQ_SAMP_L)
+#define WQ_SAMP_PER (WQ_SAMP_SLICE / WQ_SAMP_BLOCK)
+
+// exp131 multi-block exact top-k/top-p descriptor. 128 blocks x 256 threads;
+// each thread holds <=8 logits in registers and the block selects its top-8
+// by repeated warp/block argmax reduction (no shared logit staging).
+__global__ void __launch_bounds__(256) q4_samp_stage1_kernel(
+        const float* __restrict__ logits, int R, int V, float temp,
+        float* __restrict__ out_bm, float* __restrict__ out_bs,
+        float* __restrict__ out_cv, int32_t* __restrict__ out_ci){
+  int row=blockIdx.y, b=blockIdx.x;
+  int tid=threadIdx.x;
+  int nchunks=(V + 31) >> 5;
+  __shared__ float swm[8], sws[8];
+  __shared__ int swi[8];
+  __shared__ float sbv; __shared__ int sbi;
+  const float NEG=-3.0e38f;
+  float rv[WQ_SAMP_PER];
+  int rn=0;
+  float lm=NEG, ll=0.f; bool first=true;
+  int lane=tid&31, warp=tid>>5;
+  const float* lp=logits+(size_t)row*V;
+  #pragma unroll
+  for(int t=0;t<WQ_SAMP_PER;t++){
+    // 32-token chunk striping: warp lanes read one contiguous 32-float chunk;
+    // chunk c=b+(warp+8t)*NB spreads clustered low-id tokens across blocks.
+    int q=tid+t*WQ_SAMP_BLOCK;
+    int c=b+((q>>5)*WQ_SAMP_NB);
+    int tok=(c<<5)+(q&31);
+    if(c<nchunks && tok<V){
+      float raw=lp[tok];
+      rv[t]=raw; rn=t+1;
+      float z=raw/temp;
+      if(first){ lm=z; ll=1.f; first=false; }
+      else if(z>lm){ ll=ll*expf(lm-z)+1.f; lm=z; }
+      else { ll+=expf(z-lm); }
+    } else rv[t]=NEG;
+  }
+  float wm=warp_all_max(lm);
+  float ws=warp_all_sum(ll*expf(lm-wm));
+  if(lane==0){ swm[warp]=wm; sws[warp]=ws; }
+  __syncthreads();
+  if(warp==0){
+    float xm=(lane<8)?swm[lane]:NEG;
+    float xs=(lane<8)?sws[lane]:0.f;
+    float M=warp_all_max(xm);
+    float S=warp_all_sum(xs*expf(xm-M));
+    if(lane==0){
+      size_t bi=(size_t)row*WQ_SAMP_NB+b;
+      out_bm[bi]=M; out_bs[bi]=S;
+    }
+  }
+  __syncthreads();
+  for(int j=0;j<WQ_SAMP_L;j++){
+    float best=NEG; int bi=-1;
+    #pragma unroll
+    for(int t=0;t<WQ_SAMP_PER;t++){
+      if(t<rn){
+        float v=rv[t];
+        int q=tid+t*WQ_SAMP_BLOCK;
+        int c=b+((q>>5)*WQ_SAMP_NB);
+        int idx=(c<<5)+(q&31);
+        if(v>best || (v==best && (bi<0 || idx<bi))){ best=v; bi=idx; }
+      }
+    }
+    #pragma unroll
+    for(int off=16;off>0;off>>=1){
+      float ov=__shfl_down(best,off); int oi=__shfl_down(bi,off);
+      if(ov>best || (ov==best && (oi>=0 && (bi<0 || oi<bi)))){ best=ov; bi=oi; }
+    }
+    if(lane==0){ swm[warp]=best; swi[warp]=bi; }
+    __syncthreads();
+    if(warp==0){
+      float bv=(lane<8)?swm[lane]:NEG; int ii=(lane<8)?swi[lane]:-1;
+      #pragma unroll
+      for(int off=16;off>0;off>>=1){
+        float ov=__shfl_down(bv,off); int oi=__shfl_down(ii,off);
+        if(ov>bv || (ov==bv && (oi>=0 && (ii<0 || oi<ii)))){ bv=ov; ii=oi; }
+      }
+      if(lane==0){ sbv=bv; sbi=ii; }
+    }
+    __syncthreads();
+    if(tid==0){
+      size_t cand=((size_t)row*WQ_SAMP_NB+b)*WQ_SAMP_L+j;
+      out_cv[cand]=sbv;
+      out_ci[cand]=(sbi>=0 && sbv>-2.0e38f)?sbi:0;
+    }
+    if(sbi>=0){
+      #pragma unroll
+      for(int t=0;t<WQ_SAMP_PER;t++){
+        int q=tid+t*WQ_SAMP_BLOCK;
+        int c=b+((q>>5)*WQ_SAMP_NB);
+        int tok=(c<<5)+(q&31);
+        if(tok==sbi) rv[t]=NEG;
+      }
+    }
+    __syncthreads();
+  }
+}
+
+DEV void wq_cand_max_below(const float* __restrict__ cvrow, const int32_t* __restrict__ cirow,
+        float last_raw, int tid, float* __restrict__ swm, int* __restrict__ swi,
+        float* __restrict__ shv, int* __restrict__ shi){
+  int lane=tid&31, warp=tid>>5;
+  const float NEG=-3.0e38f;
+  float best=NEG; int btok=0;
+  for(int idx=tid;idx<WQ_SAMP_NCAND;idx+=256){
+    float v=cvrow[idx];
+    if(v < last_raw && v > -2.0e38f){
+      int tok=cirow[idx];
+      if(v>best || (v==best && tok<btok)){ best=v; btok=tok; }
+    }
+  }
+  #pragma unroll
+  for(int off=16;off>0;off>>=1){
+    float ov=__shfl_down(best,off); int oi=__shfl_down(btok,off);
+    if(ov>best || (ov==best && oi<btok)){ best=ov; btok=oi; }
+  }
+  if(lane==0){ swm[warp]=best; swi[warp]=btok; }
+  __syncthreads();
+  if(warp==0){
+    float bv=(lane<8)?swm[lane]:NEG; int bi=(lane<8)?swi[lane]:0;
+    #pragma unroll
+    for(int off=16;off>0;off>>=1){
+      float ov=__shfl_down(bv,off); int oi=__shfl_down(bi,off);
+      if(ov>bv || (ov==bv && oi<bi)){ bv=ov; bi=oi; }
+    }
+    if(lane==0){ *shv=bv; *shi=bi; }
+  }
+  __syncthreads();
+}
+
+__global__ void __launch_bounds__(256) q4_samp_stage2_kernel(
+        const float* __restrict__ cv, const int32_t* __restrict__ ci,
+        const float* __restrict__ bm, const float* __restrict__ bs,
+        int R, int V, float temp, int top_k, float top_p,
+        float* __restrict__ out_maxz, float* __restrict__ out_mass,
+        int32_t* __restrict__ out_cutoff, int32_t* __restrict__ out_status,
+        int32_t* __restrict__ out_count, int32_t* __restrict__ out_supp_ids,
+        float* __restrict__ out_supp_w, int32_t* __restrict__ out_tok,
+        uint64_t seed, int desc_base, int write_support, int do_sample){
+  int row=blockIdx.x; if(row>=R) return;
+  int tid=threadIdx.x;
+  __shared__ float swm[8], s_M, s_Z, s_Zk;
+  __shared__ int swi[8], s_besti;
+  __shared__ float s_bestv;
+  __shared__ int sel_i[WELQ_SAMP_MAX_TOP];
+  __shared__ float sel_w[WELQ_SAMP_MAX_TOP], sel_v[WELQ_SAMP_MAX_TOP];
+  __shared__ int s_status, s_count, s_cutoff;
+  __shared__ float s_mass, s_cutoff_raw;
+  const float NEG=-3.0e38f;
+  if(tid==0){
+    size_t rb=(size_t)row*WQ_SAMP_NB;
+    float M=NEG;
+    for(int b=0;b<WQ_SAMP_NB;b++){ float m=bm[rb+b]; if(m>M) M=m; }
+    float Z=0.f;
+    for(int b=0;b<WQ_SAMP_NB;b++){
+      float s=bs[rb+b];
+      if(s>0.f) Z += s*expf(bm[rb+b]-M);
+    }
+    s_M=M; s_Z=Z; s_status=0; s_count=0; s_cutoff=0; s_mass=0.f;
+  }
+  __syncthreads();
+  float M=s_M, Z=s_Z;
+  int k=top_k; if(k<0) k=0; if(k>V) k=V;
+  float p=top_p;
+  bool has_p=(p>0.f && p<1.f);
+  int status=0;
+  if(V<=0 || temp<=0.f || k>WELQ_SAMP_MAX_TOP || (k==0 && !has_p)) status=1;
+  const float* cvrow=cv+(size_t)row*WQ_SAMP_NCAND;
+  const int32_t* cirow=ci+(size_t)row*WQ_SAMP_NCAND;
+  int keepcnt=0; float mass=0.f; int cutoff=0; float cutoff_raw=NEG;
+  if(status==0){
+    if(k>0){
+      float last_raw=3.0e38f;
+      for(int j=0;j<k;j++){
+        if(j>0){
+          wq_cand_max_below(cvrow,cirow,last_raw,tid,swm,swi,&s_bestv,&s_besti);
+          if(s_bestv < -2.0e38f){ status=1; break; }
+        } else {
+          wq_cand_max_below(cvrow,cirow,3.0e38f,tid,swm,swi,&s_bestv,&s_besti);
+          if(s_bestv < -2.0e38f){ status=1; break; }
+        }
+        last_raw=s_bestv;
+        if(tid==0){
+          sel_v[j]=s_bestv; sel_i[j]=s_besti;
+          sel_w[j]=expf(s_bestv/temp-M);
+        }
+        __syncthreads();
+      }
+      if(status==0){
+        if(tid==0){
+          float zk=0.f; for(int j=0;j<k;j++) zk+=sel_w[j];
+          s_Zk=zk;
+          if(has_p){
+            float thr=p*zk; float cum=0.f; int kc=0; float cr=NEG; int cut=0;
+            for(int j=0;j<k;j++){
+              if(cum > thr) break;
+              cum += sel_w[j]; kc++; cr=sel_v[j]; cut=(int)wq_logit_key(sel_v[j]/temp);
+              if(cum > thr) break;
+            }
+            s_count=kc; s_mass=cum; s_cutoff=cut; s_cutoff_raw=cr;
+          } else {
+            s_count=k; s_mass=zk;
+            s_cutoff=(int)wq_logit_key(sel_v[k-1]/temp);
+            s_cutoff_raw=sel_v[k-1];
+          }
+        }
+        __syncthreads();
+        keepcnt=s_count; mass=s_mass; cutoff=s_cutoff; cutoff_raw=s_cutoff_raw;
+      }
+    } else {
+      float thr=p*Z; float cum=0.f; float last_raw=3.0e38f; bool done=false;
+      for(int j=0;j<WELQ_SAMP_MAX_TOP;j++){
+        wq_cand_max_below(cvrow,cirow,last_raw,tid,swm,swi,&s_bestv,&s_besti);
+        if(s_bestv < -2.0e38f){ status=1; break; }
+        last_raw=s_bestv;
+        if(tid==0){
+          sel_v[j]=s_bestv; sel_i[j]=s_besti;
+          sel_w[j]=expf(s_bestv/temp-M);
+        }
+        __syncthreads();
+        cum += expf(s_bestv/temp-M);
+        if(cum > thr){
+          keepcnt=j+1; mass=cum; cutoff=(int)wq_logit_key(last_raw/temp);
+          cutoff_raw=last_raw; done=true; break;
+        }
+      }
+      if(!done) status=1;
+    }
+  }
+  if(tid==0){
+    if(status==0){
+      for(int b=0;b<WQ_SAMP_NB;b++){
+        float lv=cvrow[b*WQ_SAMP_L + (WQ_SAMP_L-1)];
+        if(lv > -2.0e38f && lv >= cutoff_raw){ status=1; break; }
+      }
+    }
+    int oi=desc_base+row;
+    out_maxz[oi]=M; out_mass[oi]=(status==0)?mass:0.f;
+    out_cutoff[oi]=(status==0)?cutoff:0; out_status[oi]=status; out_count[oi]=(status==0)?keepcnt:0;
+    if(write_support && status==0){
+      for(int j=0;j<keepcnt;j++){
+        out_supp_ids[(size_t)row*WELQ_SAMP_MAX_TOP+j]=sel_i[j];
+        out_supp_w[(size_t)row*WELQ_SAMP_MAX_TOP+j]=sel_w[j];
+      }
+    }
+    if(do_sample && row==0){
+      if(status==0 && keepcnt>0 && mass>0.f){
+        float u=wq_uniform(seed,1ull)*mass;
+        float c=0.f; int pick=sel_i[0];
+        for(int j=0;j<keepcnt;j++){
+          c += sel_w[j];
+          if(u<=c){ pick=sel_i[j]; break; }
+        }
+        out_tok[0]=pick;
+      } else {
+        out_tok[0]=-1; // sentinel: caller must use exact PyTorch fallback
+      }
+    }
+  }
+}
+
+DEV float wq_prob_from_desc(float raw_logit, float temp, float maxz, float mass, int32_t cutoff_key){
+  float z=raw_logit/temp;
+  uint32_t key=wq_logit_key(z);
+  if(key < (uint32_t)cutoff_key || mass <= 0.f) return 0.f;
+  return expf(z-maxz)/mass;
+}
+
+__global__ void __launch_bounds__(32) q4_spec_accept_bonus_kernel(
+        const float* __restrict__ logits_m, const float* __restrict__ q_logits,
+        const float* __restrict__ p_maxz, const float* __restrict__ p_mass,
+        const int32_t* __restrict__ p_cutoff, const int32_t* __restrict__ p_status,
+        const int32_t* __restrict__ p_count, const int32_t* __restrict__ p_supp_ids,
+        const float* __restrict__ p_supp_w,
+        const float* __restrict__ q_maxz, const float* __restrict__ q_mass,
+        const int32_t* __restrict__ q_cutoff, const int32_t* __restrict__ q_status,
+        const int32_t* __restrict__ draft_tokens, int K, int V, float temp,
+        uint64_t seed, int32_t* __restrict__ out_r, int32_t* __restrict__ out_bonus,
+        int32_t* __restrict__ out_status){
+  __shared__ float sw[WELQ_SAMP_MAX_TOP];
+  int lane=threadIdx.x&31;
+  if(lane==0){
+    int status=0;
+    for(int j=0;j<=K;j++) if(p_status[j]!=0) status=1;
+    for(int j=0;j<K;j++) if(q_status[j]!=0) status=1;
+    int r=K;
+    if(status==0){
+      for(int j=0;j<K;j++){
+        int x=draft_tokens[j];
+        float pj=wq_prob_from_desc(logits_m[(size_t)j*V+x], temp,
+                                   p_maxz[j], p_mass[j], p_cutoff[j]);
+        float qj=wq_prob_from_desc(q_logits[(size_t)j*V+x], temp,
+                                   q_maxz[j], q_mass[j], q_cutoff[j]);
+        float ratio;
+        if(qj>0.f) ratio=fminf(1.0f, pj/qj);
+        else ratio=(pj>0.f)?1.0f:0.0f;
+        float u=wq_uniform(seed, (uint64_t)j);
+        if(u < ratio) continue;
+        r=j; break;
+      }
+      int bonus=-1;
+      int row=(r<K)?r:K;
+      int cnt=p_count[row];
+      float pm=p_mass[row];
+      float total=0.f;
+      for(int k2=0;k2<cnt;k2++){
+        float w;
+        int tok=p_supp_ids[(size_t)row*WELQ_SAMP_MAX_TOP+k2];
+        if(r<K){
+          float pprob=p_supp_w[(size_t)row*WELQ_SAMP_MAX_TOP+k2]/pm;
+          float qprob=wq_prob_from_desc(q_logits[(size_t)r*V+tok], temp,
+                                        q_maxz[r], q_mass[r], q_cutoff[r]);
+          w=pprob-qprob; if(w<0.f) w=0.f;
+        } else {
+          w=p_supp_w[(size_t)row*WELQ_SAMP_MAX_TOP+k2];
+        }
+        sw[k2]=w;
+        total += w;
+      }
+      if(total<=0.f){
+        status=1;
+      } else {
+        float u=wq_uniform(seed, 17ull)*total;
+        float cum=0.f; int pick=p_supp_ids[(size_t)row*WELQ_SAMP_MAX_TOP];
+        for(int k2=0;k2<cnt;k2++){
+          cum += sw[k2];
+          if(u<=cum){ pick=p_supp_ids[(size_t)row*WELQ_SAMP_MAX_TOP+k2]; break; }
+        }
+        bonus=pick;
+      }
+      if(status!=0){ out_r[0]=0; out_bonus[0]=0; out_status[0]=1; }
+      else { out_r[0]=r; out_bonus[0]=(bonus<0)?0:bonus; out_status[0]=0; }
+    } else {
+      out_r[0]=0; out_bonus[0]=0; out_status[0]=1;
+    }
+  }
 }
 
 // ================= host launchers =================
@@ -4731,8 +5123,12 @@ void launch_qsa_attn_pass1(torch::Tensor qbuf, torch::Tensor kc, torch::Tensor v
     qsa_attn_pass1_mode_kernel<1><<<64,256,0,st>>>(qbuf.data_ptr<float>(),(const void*)kc.data_ptr(),
       (const void*)vc.data_ptr(),(uint16_t*)ks.data_ptr(),(uint16_t*)vs.data_ptr(),sel.data_ptr<int32_t>(),
       pos.data_ptr<int32_t>(),pacc.data_ptr<float>(),pm.data_ptr<float>(),pl.data_ptr<float>());
-  } else {
+  } else if(kv_mode==2){
     qsa_attn_pass1_mode_kernel<2><<<64,256,0,st>>>(qbuf.data_ptr<float>(),(const void*)kc.data_ptr(),
+      (const void*)vc.data_ptr(),(uint16_t*)ks.data_ptr(),(uint16_t*)vs.data_ptr(),sel.data_ptr<int32_t>(),
+      pos.data_ptr<int32_t>(),pacc.data_ptr<float>(),pm.data_ptr<float>(),pl.data_ptr<float>());
+  } else {
+    qsa_attn_pass1_mode_kernel<3><<<64,256,0,st>>>(qbuf.data_ptr<float>(),(const void*)kc.data_ptr(),
       (const void*)vc.data_ptr(),(uint16_t*)ks.data_ptr(),(uint16_t*)vs.data_ptr(),sel.data_ptr<int32_t>(),
       pos.data_ptr<int32_t>(),pacc.data_ptr<float>(),pm.data_ptr<float>(),pl.data_ptr<float>());
   }
@@ -4771,8 +5167,16 @@ void launch_qsa_post_fused(torch::Tensor qproj, torch::Tensor qw, torch::Tensor 
       qbuf.data_ptr<float>(),gatebuf.data_ptr<float>(),qk_out.data_ptr<float>(),
       (const uint16_t*)qln.data_ptr(),(const uint16_t*)kln.data_ptr(),qidx.data_ptr<float>(),
       tail.data_ptr<float>(),gk.data_ptr<float>(),(float)eps);
-  } else {
+  } else if(kv_mode==2){
     qsa_post_fused_kernel<2><<<23,256,0,st>>>(qproj.data_ptr<float>(),(const uint16_t*)qw.data_ptr(),
+      kproj.data_ptr<float>(),vproj.data_ptr<float>(),(const uint16_t*)kw.data_ptr(),
+      cos.data_ptr<float>(),sin.data_ptr<float>(),pos.data_ptr<int32_t>(),
+      (void*)kc.data_ptr(),(void*)vc.data_ptr(),(uint16_t*)ks.data_ptr(),(uint16_t*)vs.data_ptr(),
+      qbuf.data_ptr<float>(),gatebuf.data_ptr<float>(),qk_out.data_ptr<float>(),
+      (const uint16_t*)qln.data_ptr(),(const uint16_t*)kln.data_ptr(),qidx.data_ptr<float>(),
+      tail.data_ptr<float>(),gk.data_ptr<float>(),(float)eps);
+  } else {
+    qsa_post_fused_kernel<3><<<23,256,0,st>>>(qproj.data_ptr<float>(),(const uint16_t*)qw.data_ptr(),
       kproj.data_ptr<float>(),vproj.data_ptr<float>(),(const uint16_t*)kw.data_ptr(),
       cos.data_ptr<float>(),sin.data_ptr<float>(),pos.data_ptr<int32_t>(),
       (void*)kc.data_ptr(),(void*)vc.data_ptr(),(uint16_t*)ks.data_ptr(),(uint16_t*)vs.data_ptr(),
@@ -4902,6 +5306,70 @@ void launch_argmax_native(torch::Tensor x, int64_t n, torch::Tensor out, torch::
 }
 void launch_step_end(torch::Tensor pos, torch::Tensor kv){
   step_end_kernel<<<1,1,0,cur_stream()>>>(pos.data_ptr<int32_t>(),kv.data_ptr<int32_t>());
+}
+
+// ---- exp131 native sampling launchers ----
+void launch_sample_row(torch::Tensor logits, torch::Tensor s_bm, torch::Tensor s_bs,
+    torch::Tensor s_cv, torch::Tensor s_ci, torch::Tensor out_tok,
+    torch::Tensor out_maxz, torch::Tensor out_mass, torch::Tensor out_cutoff,
+    torch::Tensor out_status, torch::Tensor out_count,
+    torch::Tensor out_supp_ids, torch::Tensor out_supp_w,
+    double temp, int64_t top_k, double top_p, int64_t seed, int64_t desc_idx){
+  int V=(int)logits.numel();
+  TORCH_CHECK(V<=WQ_SAMP_NB*WQ_SAMP_SLICE,"V exceeds native sampling slice capacity");
+  q4_samp_stage1_kernel<<<dim3(WQ_SAMP_NB,1),WQ_SAMP_BLOCK,0,cur_stream()>>>(
+      logits.data_ptr<float>(), 1, V, (float)temp,
+      s_bm.data_ptr<float>(), s_bs.data_ptr<float>(),
+      s_cv.data_ptr<float>(), s_ci.data_ptr<int32_t>());
+  q4_samp_stage2_kernel<<<1,WQ_SAMP_BLOCK,0,cur_stream()>>>(
+      s_cv.data_ptr<float>(), s_ci.data_ptr<int32_t>(),
+      s_bm.data_ptr<float>(), s_bs.data_ptr<float>(),
+      1, V, (float)temp, (int)top_k, (float)top_p,
+      out_maxz.data_ptr<float>(), out_mass.data_ptr<float>(),
+      out_cutoff.data_ptr<int32_t>(), out_status.data_ptr<int32_t>(),
+      out_count.data_ptr<int32_t>(), out_supp_ids.data_ptr<int32_t>(),
+      out_supp_w.data_ptr<float>(), out_tok.data_ptr<int32_t>(),
+      (uint64_t)seed, (int)desc_idx, 0, 1);
+}
+void launch_filter_desc_rows(torch::Tensor logits, torch::Tensor s_bm, torch::Tensor s_bs,
+    torch::Tensor s_cv, torch::Tensor s_ci, torch::Tensor out_maxz,
+    torch::Tensor out_mass, torch::Tensor out_cutoff, torch::Tensor out_status,
+    torch::Tensor out_count, torch::Tensor out_supp_ids, torch::Tensor out_supp_w,
+    double temp, int64_t top_k, double top_p){
+  int R=(int)logits.size(0), V=(int)logits.size(1);
+  TORCH_CHECK(V<=WQ_SAMP_NB*WQ_SAMP_SLICE,"V exceeds native sampling slice capacity");
+  q4_samp_stage1_kernel<<<dim3(WQ_SAMP_NB,R),WQ_SAMP_BLOCK,0,cur_stream()>>>(
+      logits.data_ptr<float>(), R, V, (float)temp,
+      s_bm.data_ptr<float>(), s_bs.data_ptr<float>(),
+      s_cv.data_ptr<float>(), s_ci.data_ptr<int32_t>());
+  q4_samp_stage2_kernel<<<R,WQ_SAMP_BLOCK,0,cur_stream()>>>(
+      s_cv.data_ptr<float>(), s_ci.data_ptr<int32_t>(),
+      s_bm.data_ptr<float>(), s_bs.data_ptr<float>(),
+      R, V, (float)temp, (int)top_k, (float)top_p,
+      out_maxz.data_ptr<float>(), out_mass.data_ptr<float>(),
+      out_cutoff.data_ptr<int32_t>(), out_status.data_ptr<int32_t>(),
+      out_count.data_ptr<int32_t>(), out_supp_ids.data_ptr<int32_t>(),
+      out_supp_w.data_ptr<float>(), out_count.data_ptr<int32_t>(),
+      0ull, 0, 1, 0);
+}
+void launch_spec_accept_bonus(torch::Tensor logits_m, torch::Tensor q_logits,
+    torch::Tensor p_maxz, torch::Tensor p_mass, torch::Tensor p_cutoff,
+    torch::Tensor p_status, torch::Tensor p_count, torch::Tensor p_supp_ids,
+    torch::Tensor p_supp_w, torch::Tensor q_maxz, torch::Tensor q_mass,
+    torch::Tensor q_cutoff, torch::Tensor q_status, torch::Tensor draft_tokens,
+    torch::Tensor out_r, torch::Tensor out_bonus, torch::Tensor out_status,
+    double temp, int64_t seed){
+  int K=(int)draft_tokens.numel(), V=(int)logits_m.size(1);
+  q4_spec_accept_bonus_kernel<<<1,32,0,cur_stream()>>>(
+      logits_m.data_ptr<float>(), q_logits.data_ptr<float>(),
+      p_maxz.data_ptr<float>(), p_mass.data_ptr<float>(),
+      p_cutoff.data_ptr<int32_t>(), p_status.data_ptr<int32_t>(),
+      p_count.data_ptr<int32_t>(), p_supp_ids.data_ptr<int32_t>(),
+      p_supp_w.data_ptr<float>(), q_maxz.data_ptr<float>(), q_mass.data_ptr<float>(),
+      q_cutoff.data_ptr<int32_t>(), q_status.data_ptr<int32_t>(),
+      draft_tokens.data_ptr<int32_t>(), K, V, (float)temp, (uint64_t)seed,
+      out_r.data_ptr<int32_t>(), out_bonus.data_ptr<int32_t>(),
+      out_status.data_ptr<int32_t>());
 }
 
 void launch_dense_multi2_shared_router(torch::Tensor pk0, torch::Tensor su0, torch::Tensor sv0,
@@ -6673,6 +7141,9 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m){
   m.def("ple_gate_norm_conv",&launch_ple_gate_norm_conv);
   m.def("argmax",&launch_argmax_native);
   m.def("step_end",&launch_step_end);
+  m.def("sample_row",&launch_sample_row);
+  m.def("filter_desc_rows",&launch_filter_desc_rows);
+  m.def("spec_accept_bonus",&launch_spec_accept_bonus);
   m.def("hc_prep_multi",&launch_hc_prep_multi);
   m.def("dense_mr",&launch_dense_mr);
   m.def("dense_epilogue_mr",&launch_dense_epilogue_mr);
