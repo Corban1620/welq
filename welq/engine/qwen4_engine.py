@@ -142,7 +142,8 @@ class Qwen4Engine:
         self.ckpt_dir = Path(ckpt_dir); self.device = torch.device(device)
         self.model_dir = resolve_model_dir(self.ckpt_dir, model_dir)
         try:
-            if torch.cuda.is_available():
+            if (torch.cuda.is_available()
+                    and 'expandable_segments:True' in os.environ.get('PYTORCH_CUDA_ALLOC_CONF', '')):
                 with warnings.catch_warnings():
                     warnings.simplefilter('ignore', FutureWarning)
                     torch.cuda.memory._set_allocator_settings('expandable_segments:True')

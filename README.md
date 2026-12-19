@@ -3,27 +3,27 @@
 Strictly-packed ~2.0 bpw weight quantization for LLMs on a single AMD RX 9070 XT
 (gfx1201, 16 GB VRAM): native gfx1201 HIP decode kernels, multi-BPW Col256 trellis
 codecs, and full Qwen3-8B (2.0 bpw) / Qwen4-35B-A3B (12GB and 16GB tiers) packed
-checkpoints with a live `B=1` decode engine. Across **135 experiments**, all under
-`exp_opt/` (`exp_opt/exp_opt1` … `exp_opt/exp_opt135`).
+checkpoints with a live `B=1` decode engine. Across **136 experiments**, all under
+`exp_opt/` (`exp_opt/exp_opt1` … `exp_opt/exp_opt136`).
 
-## Latest result — Phase 8D (exp135, hybrid suffix + confidence-gated MTP decode)
+## Latest result — Phase 8E (exp136, pure-BF16 chunked prefill acceleration)
 
-Decode/MTP engine only; no quantization or checkpoint edits; `qwen4_prefill.py` untouched vs exp134;
-protected v113/v95 MD5s, six snapshots and `mtp_welq.pt` unchanged; disk free unchanged (~4.15 GiB).
-Tables generated from `exp_opt/exp_opt135/results/*.jsonl` with exact cell-parity assertions.
+Prefill-only pure-BF16 path (`qwen4_prefill.py` + `gemv_col256.hip`); no quantization/checkpoint edits;
+protected v113/v95 MD5s, six snapshots, `mtp_welq.pt` and `vision_welq.pt` unchanged.
+Tables generated from `exp_opt/exp_opt136/results/*.jsonl` with exact cell-parity assertions.
 
-- **Lossless:** greedy **384/384** exact on v127 & v128 for fixed K=1..5 + adaptive + hybrid; 4 code-edit
-  prompts **256/256** exact all 7 modes; MC N=2000 T=0.6 TV <= 0.0068 (<=0.03).
-- **Drop-in hybrid decode:** adaptive/hybrid beats fixed K=2 on both ckpts/temps; v127 T0/T0.6
-  **168.39 / 168.95** tok/s (>=168/>=164) and v128 T0/T0.6
-  **176.15 / 174.47** tok/s (>=176/>=172); code-edit hybrid
-  **211.0–240.3** tok/s (>=210).
-- **Gates/audit:** v127 32K FP8 peak reserved **15.0898 GiB** (<=15.2); B=4 ctx128
-  **318.5 / 321.4** tok/s (>=318, <=-1% regression);
-  **630 HIP functions, 0 private/0 spills**; pytest **28 pass, 0 fail**
-  (26 fast + 2 GPU); live SSE server flags PASS; 0 forbidden imports.
+- **Parity:** strict v127/v128 T=128 & T=2,048 prefill-vs-decode PASS for chunk=256/512
+  (cos>=0.9999, rel L2<=0.005, 32/32 greedy; chunk256==512 bit-equal).
+- **Speed/VRAM:** v127 **2334.4 / 2732.7 tok/s** @2K/8K,
+  v128 **2394.2 / 2760.8 tok/s** (>=2300/>=2400);
+  v127 8K peak **14.3633 GiB** (<=14.5); 32K int4 **13.791/12.102 GiB**;
+  128K int4 NIAH exact peak **14.5000 GiB** (<=15.0).
+- **Regression/audit:** exp135 T0.6 hybrid **169.63 / 180.52 emitted tok/s**,
+  B=4 **319.2 / 322.3 tok/s**, 22-token native
+  **163.4 ms**; multimodal QA 3/3, prefix-cache 32/32,
+  **706 HIP funcs 0 spills/priv**, pytest **32 pass, 0 fail**.
 
-Prior Phase 8C release (exp134) remains in `exp_opt/exp_opt134/README.md`.
+Prior Phase 8D release (exp135) remains in `exp_opt/exp_opt135/README.md`.
 
 ### Prior quality record — Phase 6C (exp128, 12GB tier)
 
@@ -90,7 +90,7 @@ engine parity 128/128, graph max|diff| 0.0, **ALL-GREEN PASS** (`exp_opt/exp_opt
 
 ## Repository layout
 
-- `exp_opt/exp_opt1` … `exp_opt/exp_opt135/` — all experiments (`scripts/`, `results/`,
+- `exp_opt/exp_opt1` … `exp_opt/exp_opt136/` — all experiments (`scripts/`, `results/`,
   generated `README.md`); `exp_opt/exp_opt2/fastcore/` shared speed infrastructure.
 - `welq/` — production package (`quant/`, `codebooks/`, `kernels/`, `models/`, `eval/`,
   `engine/`, `cli.py`, `server.py`).
@@ -133,14 +133,15 @@ engine parity 128/128, graph max|diff| 0.0, **ALL-GREEN PASS** (`exp_opt/exp_opt
 | Phase 8B | exp133 | Public release: zero-pickle `safetensors` format + `welq convert`/`pull`, dual-anchor prefix cache, SSE cancellation, JSON mode, `--vision-cpu-offload`, image TTFT warmup, fast `pytest`, HF model cards. | `exp_opt/exp_opt133/README.md` |
 | Phase 8C | exp134 | Concurrent multi-stream serving: isolated B=2..4 slots, small-M Col256/unique-expert union kernels, 256/256 parity, B=4 up to 321 tok/s, live 4-client SSE 225 tok/s + cancel isolation, pytest 24 pass, 0 spills. | `exp_opt/exp_opt134/README.md` |
 | Phase 8D | exp135 | Decode/MTP only: confidence-gated K=1..5 M=2..6 MTP + suffix hybrid, lossless 384/384 & code 256/256, hybrid 168.4/169.0/176.2/174.5 tok/s, code 211-240, 32K fp8 15.09 GiB, B=4 318.5/321.4, 630 HIP 0 spills, pytest 28 pass. | `exp_opt/exp_opt135/README.md` |
+| Phase 8E | exp136 | Pure-BF16 chunked prefill: strict parity v127/v128 T128/T2048 chunk256/512, 2K/8K **2334.4/2732.7** and **2394.2/2760.8** tok/s, 8K peak 14.363 GiB, 128K NIAH exact, 706 HIP 0 spills, pytest 32 pass. | `exp_opt/exp_opt136/README.md` |
 
 ## Status and honest limitations
 
-- Latest results: exp135 Phase 8D **ALL-GREEN**: hybrid MTP decode beats fixed K=2 on both
-  checkpoints/temps and clears targets (thin T0 margins), lossless greedy/code-edit/MC parity,
-  32K fp8 15.09 GiB, B=4 318.5 tok/s, 630 HIP functions 0 spills, pytest 28 pass, protected assets
-  unchanged. Prior exp134, exp128 and exp129–133 release gates remain as documented (exp131
-  honest INT4-cos miss; exp133 disk-headroom note).
+- Latest results: exp136 Phase 8E **ALL-GREEN**: pure-BF16 prefill strict parity both ckpts
+  T128/T2048, 2K/8K speed targets with v127 8K peak <=14.5 GiB, 32K/128K VRAM <=15.0 GiB,
+  NIAH exact, multimodal/prefix-cache/decode/B4/server regression PASS, HIP 0 spills, pytest
+  32 pass, protected assets unchanged. Prior exp135, exp134, exp128 and exp129-133 release
+  gates remain as documented (exp131 honest INT4-cos miss; exp133 disk-headroom note).
 - Mia v3-12GB full eval and live decode remain unmeasured by the explicit Step 0.1
   ≥40 GiB free-disk rule; its metadata ceilings equal Mia v2-12GB.
 - Calibration-domain balance is zero-sum (WT2 ↔ C4 ↔ LAMBADA); H_cal SQNR wins do not

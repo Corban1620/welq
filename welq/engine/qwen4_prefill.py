@@ -9,8 +9,11 @@ over sequence chunks:
     recurrent/indexer/KV state, and leave the engine caches in the exact decode-graph layout;
   * MoE is token-grouped per expert across the full sequence (each expert dequantized once);
   * Engram rows are gathered in one batched host gather and decoded in GPU token chunks.
-All activation GEMMs use a per-row power-safe FP16 dynamic scale (row max -> FP16 tensor
-core GEMM -> rescale in the H128 epilogue) so large late-layer activations cannot overflow.
+exp136 pure-BF16 prefill: every dense/MoE/attention linear GEMM is a BF16 tensor-core GEMM
+with FP32 accumulation and no FP16 activation downcasts.  Activations and WELQ codebook weights
+are split into two BF16 terms (hi+lo, ~16 mantissa bits) so FP32-equivalent prefill parity is
+retained at full BF16 throughput.  MoE experts are dequantized in device-indexed slabs into a
+reusable 128 MiB BF16 pair scratchpad and executed with padded strided-batched BF16 GEMMs.
 """
 from __future__ import annotations
 import math
@@ -25,6 +28,10 @@ HC = 4
 HC_DIM = 8192
 EPS = 1e-6
 _USE_UNION_SPARSE = True
+_MOE_PACK_RATIO = 1.25
+_MOE_NEXP_CUT = 4
+_MOE_LOW_T = 12
+_DENSE_TERMS = 3
 # rate_of index -> (k, k_alt, L, logn); index 3 is fractional 2.75 (alternating 5/6 bits)
 EXP_CFG = [(4, 0, 10, 7), (5, 0, 9, 10), (6, 0, 8, 10), (5, 6, 10, 10)]
 
@@ -100,81 +107,118 @@ class _PrefillCtx:
             from welq.kernels.col256_gemv import get_gemv_ext
             eng._prefill_ext = get_gemv_ext(n_lut=1024)
         if not hasattr(eng, '_w_scratch'):
-            # 33.6M fp16 elements = 67.2 MB scratchpad (<=128 MB); enough to hold all
-            # attention WELQ matrices of one layer simultaneously (GDN 67.1 MB max).
-            eng._w_scratch = torch.empty(33_600_000, dtype=torch.float16, device=self.dev)
+            # 33.6M BF16 hi elements = 67.2 MB; lo pair doubles to 134.4 MB.
+            eng._w_scratch = torch.empty(33_600_000, dtype=torch.bfloat16, device=self.dev)
+        if not hasattr(eng, '_w_scratch_lo'):
+            eng._w_scratch_lo = torch.empty(33_600_000, dtype=torch.bfloat16, device=self.dev)
         self.extg = eng._prefill_ext
         self.scratch = eng._w_scratch
+        self.scratch_lo = eng._w_scratch_lo
         self.empty = eng.empty_f32
         self.tb = int(eng.tb_mode)
         self.eps = float(eng.eps)
         self._ws = {}
+        # exp136: reusable block-layout BF16 pair weight slab and padded activation/D buffers.
+        # Long-context checkpoints (max_ctx > 8K) use a smaller slab cap to stay inside the
+        # 15.0 GiB VRAM budget at 32K/128K.
+        self.max_slab = 19 if int(getattr(eng, 'max_ctx', 8192)) <= 8192 else 8
+        self.moe_w_pair = torch.empty(self.max_slab * 2048 * 2048, dtype=torch.bfloat16, device=self.dev)
+        self._slab_bufs = {}
+        self._moe_meta_cache = {}
 
     def _lut(self, logn):
         return self.eng.lut7 if logn == 7 else self.eng.lut10
 
-    # ---------- WELQ primitives (fp16 exact dequant + row-scaled FP16 GEMM) ----------
+    # ---------- WELQ primitives (BF16 hi+lo pair dequant + BF16 GEMMs, FP32 accum) ----------
     def dequant_at(self, packed, M, N, k, L, logn, packed_off, elem_off, k_alt=0):
-        out = self.scratch[elem_off:elem_off + N * M]
-        self.extg.dequant_col256_fp16(packed, out, M, N, k, L, logn,
-                                      self._lut(logn), int(packed_off), self.tb, int(k_alt))
-        return out.view(N, M)
+        # exp136: large-output dense weights use transposed [M,N] row-major layout to hit
+        # the fast rocBLAS transposed-weight GEMM kernel; smaller output dims keep [N,M].
+        transposed = (M >= 4096)
+        out_hi = self.scratch[elem_off:elem_off + N * M]
+        out_lo = self.scratch_lo[elem_off:elem_off + N * M]
+        if transposed:
+            self.extg.dequant_col256_bf16_pair_t(packed, out_hi, out_lo, M, N, k, L, logn,
+                                                 self._lut(logn), int(packed_off), self.tb, int(k_alt))
+            return out_hi.view(M, N), out_lo.view(M, N), True
+        self.extg.dequant_col256_bf16_pair(packed, out_hi, out_lo, M, N, k, L, logn,
+                                           self._lut(logn), int(packed_off), self.tb, int(k_alt))
+        return out_hi.view(N, M), out_lo.view(N, M), False
 
-    def _ws_tensor(self, shape, dtype):
-        key = (tuple(shape), dtype)
+    def _ws_tensor(self, shape, dtype, tag=None):
+        key = (tag, tuple(shape), dtype)
         t = self._ws.get(key)
         if t is None:
             t = torch.empty(shape, dtype=dtype, device=self.dev)
             self._ws[key] = t
         return t
 
-    def lin_chunk(self, X, U_T, su, sv, dout, M):
-        """X [t,N] fp32 -> Y [t,M] fp32: exact-fp16 split C into hi+lo rows, single stacked
-        f16->f32 rocBLAS GEMM [2t,N] x U^T, epilogue sums row pairs + H128 + su/dout."""
-        N = U_T.shape[0]
+    def lin_chunk(self, X, U_pair, su, sv, dout, M, out=None):
+        """X [t,N] fp32 -> Y [t,M] fp32 via hi+lo BF16 activations/weights (three BF16
+        GEMM terms, FP32 accumulation) + H128/su/dout FP32 epilogue."""
+        U_hi, U_lo, tr = U_pair
+        N = U_hi.shape[1] if tr else U_hi.shape[0]
         t = X.shape[0]
         blk = 2048 if N >= 2048 else 512
-        hi_lo = self._ws_tensor((2 * t, N), torch.float16)
-        rsc = self._ws_tensor((t,), torch.float32)
-        self.extg.prefill_prewht_fp16_scaled(X.contiguous(), self.eng.signs[N], sv.float(),
-                                             hi_lo[:t], hi_lo[t:], rsc, blk)
-        D2 = self._ws_tensor((2 * t, M), torch.float32)
-        self.extg.prefill_gemm_f16_f32(U_T, hi_lo, D2, M, N, 2 * t, 0)
-        Y = torch.empty((t, M), dtype=torch.float32, device=self.dev)
-        self.extg.prefill_epi_h128(D2, su.float(), dout, self.empty, rsc, Y, M, t)
+        X2 = self._ws_tensor((2 * t, N), torch.bfloat16)
+        X_hi = X2[:t]; X_lo = X2[t:]
+        self.extg.prefill_prewht_bf16_pair(X.contiguous(), self.eng.signs[N], sv.float(),
+                                           X_hi, X_lo, blk)
+        D = self._ws_tensor((t, M), torch.float32)
+        if tr:
+            self.extg.prefill_gemm_bf16_acc_t(X_hi, X_lo, U_hi, U_lo, D, t, N, M, _DENSE_TERMS)
+        else:
+            self.extg.prefill_gemm_bf16_acc(X_hi, X_lo, U_hi, U_lo, D, t, N, M, _DENSE_TERMS)
+        Y = out if out is not None else torch.empty((t, M), dtype=torch.float32, device=self.dev)
+        self.extg.prefill_epi_h128(D, su.float(), dout, self.empty, self.empty, Y, M, 0)
         return Y
 
-    def lin_chunk_dm(self, X, dm, U_T):
-        return self.lin_chunk(X, U_T, dm['su'], dm['sv'], self.eng.signs[dm['M']], dm['M'])
+    def lin_chunk_dm(self, X, dm, U_T, out=None):
+        return self.lin_chunk(X, U_T, dm['su'], dm['sv'], self.eng.signs[dm['M']], dm['M'], out=out)
 
     # ---------- Hyper-connections (GatedResidual) ----------
     def hc_prepare(self, hc):
-        return (hc['norm'].float(), hc['down'].float(), hc['up'].float())
+        down = hc['down']
+        if down.shape[0] != 260:
+            down = F.pad(down, (0, 0, 0, 260 - down.shape[0]))
+        up = hc['up']
+        return (hc['norm'].float(), up.contiguous(), down.float().contiguous())
 
-    def gated_residual(self, h, hc_pre, use_combine=True, out_mixed=None, out_inj=None):
-        """h [t,8192] fp32 -> mixed [t,2048], inj [t,4] (sticky f32)."""
-        norm_w, down_w, up_w = hc_pre
+    def gated_residual(self, h, hc_pre, use_combine=True, out_mixed=None, out_inj=None,
+                       add_out=None, add_inj=None):
+        # exp136 parity-locked hybrid: exact FP32 down projection (full 260 rows) + BF16
+        # hi+lo pair up projection.  This preserves strict v127/v128 prefill-vs-decode parity.
+        norm_w, up_b, down_f = hc_pre
         t = h.shape[0]
-        normed = self._ws_tensor((t, HC_DIM), torch.float32)
-        self.extg.prefill_hc_rmsnorm(h.contiguous(), norm_w, normed, t, self.eps)
-        down = F.linear(normed, down_w)
-        wm = self._ws_tensor((t, 256), torch.float32)
-        self.extg.prefill_hc_wm(down, wm, t)
-        up = F.linear(wm, up_w)
         mixed = out_mixed if out_mixed is not None else torch.empty((t, HIDDEN), dtype=torch.float32, device=self.dev)
         if use_combine:
             inj = out_inj if out_inj is not None else torch.empty((t, HC), dtype=torch.float32, device=self.dev)
         else:
             inj = self.empty
+        normed = self._ws_tensor((t, HC_DIM), torch.float32, tag='hc_normed')
+        if add_out is not None:
+            self.extg.prefill_hc_rmsnorm_add(h, norm_w, add_out, add_inj, normed, t, self.eps)
+        else:
+            self.extg.prefill_hc_rmsnorm(h.contiguous(), norm_w, normed, t, self.eps)
+        down = F.linear(normed, down_f)
+        wm = self._ws_tensor((t, 256), torch.float32)
+        self.extg.prefill_hc_wm(down, wm, t)
+        wm2 = self._ws_tensor((2 * t, 256), torch.bfloat16)
+        self.extg.prefill_split_bf16_pair(wm, wm2[:t], wm2[t:])
+        up = self._ws_tensor((t, HC_DIM), torch.float32, tag='hc_up')
+        self.extg.prefill_gemm_bf16_acc_t(wm2[:t], wm2[t:], up_b, self.empty,
+                                          up, t, 256, HC_DIM, 2)
         self.extg.prefill_hc_mix(up, normed, down, mixed, inj, t)
         return mixed, (None if not use_combine else inj)
 
-    def gated_residual_into(self, h, hc_pre, out_mixed, out_inj, use_combine=True, tile=512):
+    def gated_residual_into(self, h, hc_pre, out_mixed, out_inj, use_combine=True, tile=1024,
+                            add_out=None, add_inj=None):
         L = h.shape[0]
         for s in range(0, L, tile):
             e = min(L, s + tile)
             self.gated_residual(h[s:e], hc_pre, use_combine,
-                                out_mixed[s:e], out_inj[s:e] if out_inj is not None else None)
+                                out_mixed[s:e], out_inj[s:e] if out_inj is not None else None,
+                                add_out=add_out[s:e] if add_out is not None else None,
+                                add_inj=add_inj[s:e] if add_inj is not None else None)
 
     # ---------- Batched Engram ----------
     def build_ngram_row_offsets(self):
@@ -299,18 +343,81 @@ class _PrefillCtx:
         ut = (k_beta @ key.transpose(-1, -2)) * pairwise
         intra = (query @ key.transpose(-1, -2)) * pairwise
         decayed_k = k_beta * cum_decay.exp().unsqueeze(-1)
-        new_values = torch.linalg.solve_triangular(ut, v_beta, upper=False, unitriangular=True)
-        k_cum = torch.linalg.solve_triangular(ut, decayed_k, upper=False, unitriangular=True)
-        state = torch.zeros((B, Hv, Kd, Vd), dtype=new_values.dtype, device=new_values.device) if initial_state is None else initial_state.to(new_values)
+        fast_loop = bool(B == 1 and Hv == 32 and Kd == 128 and Vd == 128 and chunk_size in (64, 128))
+        if False and fast_loop:
+            nM = B * Hv * nc
+            new_values = torch.empty_like(v_beta)
+            k_cum = torch.empty_like(decayed_k)
+            self.extg.gdn_solve_tri_pair(ut.contiguous().view(nM, chunk_size, chunk_size),
+                                         v_beta.contiguous().view(nM, chunk_size, Vd),
+                                         decayed_k.contiguous().view(nM, chunk_size, Vd),
+                                         new_values.view(nM, chunk_size, Vd),
+                                         k_cum.view(nM, chunk_size, Vd),
+                                         chunk_size, Vd, nM)
+        else:
+            new_values = torch.linalg.solve_triangular(ut, v_beta, upper=False, unitriangular=True)
+            k_cum = torch.linalg.solve_triangular(ut, decayed_k, upper=False, unitriangular=True)
+            new_values = new_values.contiguous(); k_cum = k_cum.contiguous()
+        state = torch.zeros((B, Hv, Kd, Vd), dtype=new_values.dtype, device=new_values.device) if initial_state is None else initial_state.to(new_values).clone()
+        query = (query * cum_decay.exp().unsqueeze(-1)).contiguous()
+        key = (key * (cum_decay[..., -1:] - cum_decay).exp().unsqueeze(-1)).contiguous()
+        chunk_decay = cum_decay[..., -1].exp().contiguous()
+        if fast_loop:
+            out = torch.empty((B, L, Hv, Vd), dtype=torch.float32, device=query.device)
+            self.extg.gdn_state_loop(
+                query.view(Hv, nc, chunk_size, Kd), k_cum.view(Hv, nc, chunk_size, Kd),
+                intra.contiguous().view(Hv, nc, chunk_size, chunk_size),
+                key.view(Hv, nc, chunk_size, Kd), new_values.view(Hv, nc, chunk_size, Vd),
+                chunk_decay.view(Hv, nc), state.view(Hv, Kd, Vd),
+                out.view(L, Hv, Vd), Hv, nc, chunk_size, Kd, Vd, L)
+            return out, state
         out = torch.zeros_like(new_values)
-        query = query * cum_decay.exp().unsqueeze(-1)
-        key = key * (cum_decay[..., -1:] - cum_decay).exp().unsqueeze(-1)
-        chunk_decay = cum_decay[..., -1].exp()[..., None, None]
+        chunk_decay6 = chunk_decay[..., None, None]
         for i in range(nc):
             v_new = new_values[:, :, i] - k_cum[:, :, i] @ state
             out[:, :, i] = query[:, :, i] @ state + intra[:, :, i] @ v_new
-            state = state * chunk_decay[:, :, i] + key[:, :, i].transpose(-1, -2) @ v_new
+            state = state * chunk_decay6[:, :, i] + key[:, :, i].transpose(-1, -2) @ v_new
         out = out.reshape(B, Hv, TL, Vd)[:, :, :L].transpose(1, 2).contiguous()
+        return out, state
+
+    def _gdn_delta_fast(self, qkv, ba, lay, initial_state, t, conv_w, chunk_size=64):
+        H = 32; K = 128; V = 128; cs = chunk_size; dev = self.dev
+        TL = ((t + cs - 1) // cs) * cs; nc = TL // cs
+        qn = torch.empty((H, TL, K), dtype=torch.float32, device=dev)
+        kn = torch.empty_like(qn); vb = torch.empty_like(qn); kb = torch.empty_like(qn)
+        decay = torch.empty((H, TL), dtype=torch.float32, device=dev)
+        Alog = lay['A_log'].float().contiguous(); dtb = lay['dt_bias'].float().contiguous()
+        self.extg.gdn_conv_prep_chunk(qkv, ba.contiguous(), conv_w, lay['conv_state'],
+                                      Alog, dtb, qn, kn, vb, kb, decay, t, TL)
+        qnv = qn.view(1, H, nc, cs, K); knv = kn.view(1, H, nc, cs, K)
+        vbv = vb.view(1, H, nc, cs, V); kbv = kb.view(1, H, nc, cs, K)
+        cum = decay.view(1, H, nc, cs).cumsum(dim=3)
+        if not hasattr(self, '_upper_masks'):
+            self._upper_masks = {}
+        su = self._upper_masks.get(cs)
+        if su is None:
+            su = torch.ones(cs, cs, dtype=torch.bool, device=dev).triu(1)
+            self._upper_masks[cs] = su
+        pairwise = (cum.unsqueeze(4) - cum.unsqueeze(3)).masked_fill(su, float('-inf')).exp()
+        ut = (kbv @ knv.transpose(-1, -2)) * pairwise
+        intra = (qnv @ knv.transpose(-1, -2)) * pairwise
+        cumf = cum.contiguous().view(H, nc, cs)
+        nM = H * nc
+        newv = torch.empty((H, nc, cs, V), dtype=torch.float32, device=dev)
+        kcum = torch.empty_like(newv)
+        self.extg.gdn_solve_tri_pair_cum(ut.contiguous().view(nM, cs, cs),
+                                         vbv.contiguous().view(nM, cs, V),
+                                         kb.view(H, nc, cs, V).contiguous().view(nM, cs, V),
+                                         cumf.view(nM, cs),
+                                         newv.view(nM, cs, V), kcum.view(nM, cs, V),
+                                         cs, V, nM)
+        state = initial_state.clone().to(torch.float32).contiguous()
+        out = torch.empty((1, t, H, V), dtype=torch.float32, device=dev)
+        self.extg.gdn_state_loop_cum(qn.view(H, nc, cs, K), kcum,
+                                     intra.contiguous().view(H, nc, cs, cs),
+                                     kn.view(H, nc, cs, K), newv, cumf,
+                                     state.view(H, K, V), out.view(t, H, V),
+                                     H, nc, cs, K, V, t)
         return out, state
 
     def gdn_chunk(self, lay, h_slice, c0, t, U_qkv, U_z, U_o, conv_w, mixed, inj):
@@ -318,26 +425,17 @@ class _PrefillCtx:
         qkv = self.lin_chunk_dm(mixed, lay['qkv'], U_qkv)  # [t,8192]
         z = self.lin_chunk_dm(mixed, lay['z'], U_z)        # [t,4096]
         ba = F.linear(mixed, lay['_ba_w_f'])               # [t,64]
-        conv = torch.empty((t, 8192), dtype=torch.float32, device=dev)
-        self.extg.prefill_gdn_conv(qkv, conv, conv_w, lay['conv_state'], t)
+        init_state = lay['ssm_state'].unsqueeze(0).float()
+        core, final_state = self._gdn_delta_fast(qkv, ba, lay, init_state, t, conv_w, chunk_size=64)
+        lay['ssm_state'].copy_(final_state.squeeze(0))
         if t >= 3:
             self.extg.prefill_gdn_conv_state(qkv, lay['conv_state'], t)
         else:
             ext = torch.cat((lay['conv_state'], qkv), dim=0)
             lay['conv_state'].copy_(ext[t:t + 3].contiguous())
-        q = conv[:, :2048].reshape(1, t, 16, 128)
-        k = conv[:, 2048:4096].reshape(1, t, 16, 128)
-        v = conv[:, 4096:8192].reshape(1, t, 32, 128)
-        b = torch.sigmoid(ba[:, :32]); a = ba[:, 32:]
-        g = -torch.exp(lay['A_log'].float()) * F.softplus(a + lay['dt_bias'].float())
-        init_state = lay['ssm_state'].unsqueeze(0).float()
-        core, final_state = self._delta_rule_chunk(q, k, v, g.unsqueeze(0), b.unsqueeze(0),
-                                                   init_state, chunk_size=64)
-        lay['ssm_state'].copy_(final_state.squeeze(0))
         o = torch.empty((t, 4096), dtype=torch.float32, device=dev)
         self.extg.prefill_gdn_post(core, z, lay['norm_w'].float(), o, t, eps)
-        aout = self.lin_chunk_dm(o, lay['oproj'], U_o)
-        self.extg.prefill_inject_add(h_slice, aout, inj, t)
+        self.lin_chunk_dm(o, lay['oproj'], U_o, out=self.attn_out[:t])
 
     # ---------- QSA chunk ----------
     def _kv_write(self, lay, kpos, vraw, c0, c1):
@@ -400,6 +498,35 @@ class _PrefillCtx:
         sc = lay['kscale' if key == 'k' else 'vscale'][:n, kh].float()
         return raw * sc.unsqueeze(-1)
 
+    def _qsa_dense_attn_fast(self, lay, qpos, c0, t, attn):
+        # exp136: dense causal BF16/fp32/int4 attention via the register-math kernel for
+        # prefixes <=2048 (c0==0); causal loop runs tok=0..pos inside the kernel.
+        dummy = self._ws_tensor((1,), torch.int32)
+        self.extg.qsa_sparse_attn(qpos.contiguous(), dummy, lay['kcache'], lay['vcache'],
+                                  lay['kscale'], lay['vscale'], attn, c0, t, -1,
+                                  int(self.eng.kv_mode))
+
+    def _qsa_sparse_attn_fast(self, lay, qpos, qidx, c0, t, kmax, attn, dev):
+        Gmax = kmax // 4
+        gkl = lay['group_keys'][:Gmax].float()
+        pos_q = torch.arange(c0, c0 + t, device=dev, dtype=torch.int64)
+        Gt_all = (pos_q + 1) // 4
+        qidx_f = qidx.reshape(t * 4, 128).float()
+        gi = torch.arange(Gmax, device=dev, dtype=torch.int64)
+        QB = 64
+        parts = []
+        kk = 512 if Gmax >= 512 else Gmax
+        for qa in range(0, t, QB):
+            qb = min(t, qa + QB); nq = qb - qa
+            sc = torch.matmul(qidx_f[qa * 4:qb * 4], gkl.t()).reshape(nq, 4, Gmax)
+            sc = torch.relu(sc).sum(dim=1) * (128.0 ** -0.5)
+            sc = sc.masked_fill(gi[None, :] >= Gt_all[qa:qb, None], float('-inf'))
+            parts.append(torch.topk(sc, kk, dim=-1, largest=True, sorted=False).indices)
+        topg = torch.cat(parts, 0).to(torch.int32).contiguous()
+        self.extg.qsa_sparse_attn(qpos.contiguous(), topg, lay['kcache'], lay['vcache'],
+                                  lay['kscale'], lay['vscale'], attn, c0, t,
+                                  int(topg.shape[1]), int(self.eng.kv_mode))
+
     def qsa_chunk(self, lay, h_slice, c0, t, U_q, U_k, U_v, U_o, Widx, mixed, inj):
         dev = self.dev; eps = self.eps; L = self.L; c1 = c0 + t
         qproj = self.lin_chunk_dm(mixed, lay['q_proj'], U_q)
@@ -444,89 +571,53 @@ class _PrefillCtx:
         # dense/sparse attention directly from the target KV cache, head-outer to keep
         # only one head's dequantized K/V resident at a time (no 134 MB FP32 kwork/vwork).
         kmax = c1
-        achunk = max(1, min(128, 8_000_000 // max(1, 8 * kmax)))
-        gk_all = lay['group_keys']
-        masks = []
-        opt_sparse = bool(_USE_UNION_SPARSE and c0 >= 2052 and (kmax // 4) > 4096)
-        topg_all = None; pos_q = None; Gt_all = None
-        if opt_sparse:
-            # exp132: score the indexer once for all t queries in query blocks,
-            # then attend each query only to its own 512 selected groups (2048
-            # tokens) + tail via batched padded-support matmuls.  This removes
-            # the union-support compute waste (O(na * union) -> O(na * 2051)).
-            Gmax = kmax // 4
-            pos_q = torch.arange(c0, c0 + t, device=dev, dtype=torch.int64)
-            Gt_all = (pos_q + 1) // 4
-            gkl = gk_all[:Gmax]
-            gi = torch.arange(Gmax, device=dev, dtype=torch.int64)
-            QB = 32
-            topg_parts = []
-            qidx_f = qidx.reshape(t * 4, 128).float()
-            for qa in range(0, t, QB):
-                qb = min(t, qa + QB); nq = qb - qa
-                sc = torch.matmul(qidx_f[qa * 4:qb * 4], gkl.t()).reshape(nq, 4, Gmax)
-                sc = torch.relu(sc).sum(dim=1) * (128.0 ** -0.5)
-                sc = sc.masked_fill(gi[None, :] >= Gt_all[qa:qb, None], float('-inf'))
-                topg_parts.append(torch.topk(sc, min(512, Gmax), dim=-1,
-                                             largest=True, sorted=False).indices)
-            topg_all = torch.cat(topg_parts, 0)
-            del topg_parts, qidx_f, gkl
-            masks = []
+        if self.eng.kv_mode in (0, 1, 3) and c0 < 2048:
+            attn = torch.empty((t, 16, 256), dtype=torch.float32, device=dev)
+            self._qsa_dense_attn_fast(lay, qpos, c0, t, attn)
+        elif c0 >= 2048 and self.eng.kv_mode in (0, 1, 3):
+            attn = torch.empty((t, 16, 256), dtype=torch.float32, device=dev)
+            self._qsa_sparse_attn_fast(lay, qpos, qidx, c0, t, kmax, attn, dev)
         else:
+            achunk = max(1, min(128, 8_000_000 // max(1, 8 * kmax)))
+            gk_all = lay['group_keys']
             masks = []
-            for a0 in range(0, t, achunk):
-                a1 = min(t, a0 + achunk); na = a1 - a0
-                tQ = torch.arange(c0 + a0, c0 + a1, device=dev, dtype=torch.int64)
-                kk = torch.arange(kmax, device=dev, dtype=torch.int64)
-                causal = kk[None, :] <= tQ[:, None]
+            opt_sparse = bool(_USE_UNION_SPARSE and c0 >= 2052 and (kmax // 4) > 4096)
+            topg_all = None; pos_q = None; Gt_all = None
+            if opt_sparse:
+                # exp132: score the indexer once for all t queries in query blocks,
+                # then attend each query only to its own 512 selected groups (2048
+                # tokens) + tail via batched padded-support matmuls.  This removes
+                # the union-support compute waste (O(na * union) -> O(na * 2051)).
                 Gmax = kmax // 4
-                if _USE_UNION_SPARSE and int(tQ[0]) > 2050 and Gmax > 4096:
-                    # exp131 long-context sparse attention: build the union of selected
-                    # groups directly (no dense [na,kmax] mask/matmul); mathematically
-                    # identical to dense masked softmax over the selected columns.
-                    Gt = (tQ + 1) // 4
-                    qh = qidx[a0:a1].reshape(na * 4, 128).float()
-                    gkl = gk_all[:Gmax].float()
-                    sc = torch.matmul(qh, gkl.t()).reshape(na, 4, Gmax)
+                pos_q = torch.arange(c0, c0 + t, device=dev, dtype=torch.int64)
+                Gt_all = (pos_q + 1) // 4
+                gkl = gk_all[:Gmax]
+                gi = torch.arange(Gmax, device=dev, dtype=torch.int64)
+                QB = 32
+                topg_parts = []
+                qidx_f = qidx.reshape(t * 4, 128).float()
+                for qa in range(0, t, QB):
+                    qb = min(t, qa + QB); nq = qb - qa
+                    sc = torch.matmul(qidx_f[qa * 4:qb * 4], gkl.t()).reshape(nq, 4, Gmax)
                     sc = torch.relu(sc).sum(dim=1) * (128.0 ** -0.5)
-                    gi = torch.arange(Gmax, device=dev, dtype=torch.int64)
-                    sc = sc.masked_fill(gi[None, :] >= Gt[:, None], float('-inf'))
-                    topg = torch.topk(sc, min(512, Gmax), dim=-1, largest=True, sorted=False).indices
-                    ug = torch.unique(topg)
-                    gmask = torch.zeros((na, Gmax), dtype=torch.bool, device=dev)
-                    gmask.scatter_(1, topg, True)
-                    msub = gmask.index_select(1, ug).repeat_interleave(4, dim=1)
-                    cols = (ug[:, None] * 4 + torch.arange(4, device=dev, dtype=torch.int64)).reshape(-1)
-                    vc = cols < kmax
-                    if not bool(vc.all()):
-                        cols = cols[vc]; msub = msub[:, vc]
-                    extra_list = []; row_tail = []
-                    for d in range(3):
-                        tp = Gt * 4 + d
-                        valid = (tp <= tQ) & (tp < kmax)
-                        if bool(valid.any()):
-                            rr = torch.nonzero(valid, as_tuple=False).squeeze(1)
-                            extra_list.append(tp[valid]); row_tail.append((rr, tp[valid]))
-                    if extra_list:
-                        all_tail = torch.cat(extra_list)
-                        in_g = torch.isin(all_tail, cols)
-                        ex = all_tail[~in_g]
-                        if ex.numel() > 0:
-                            ex = torch.unique(ex)
-                            cols = torch.cat([cols, ex])
-                            msub = torch.cat([msub, torch.zeros((na, ex.numel()), dtype=torch.bool, device=dev)], dim=1)
-                        order = torch.argsort(cols)
-                        cols = cols[order]; msub = msub.index_select(1, order)
-                        for rr, tp in row_tail:
-                            pos_idx = torch.searchsorted(cols, tp)
-                            msub[rr, pos_idx] = True
-                    masks.append((a0, a1, None, msub, cols))
-                    del gmask, topg
-                    continue
-                if int(tQ[-1]) <= 2050:
-                    mask = causal
-                else:
-                    if Gmax > 0:
+                    sc = sc.masked_fill(gi[None, :] >= Gt_all[qa:qb, None], float('-inf'))
+                    topg_parts.append(torch.topk(sc, min(512, Gmax), dim=-1,
+                                                 largest=True, sorted=False).indices)
+                topg_all = torch.cat(topg_parts, 0)
+                del topg_parts, qidx_f, gkl
+                masks = []
+            else:
+                masks = []
+                for a0 in range(0, t, achunk):
+                    a1 = min(t, a0 + achunk); na = a1 - a0
+                    tQ = torch.arange(c0 + a0, c0 + a1, device=dev, dtype=torch.int64)
+                    kk = torch.arange(kmax, device=dev, dtype=torch.int64)
+                    causal = kk[None, :] <= tQ[:, None]
+                    Gmax = kmax // 4
+                    if _USE_UNION_SPARSE and int(tQ[0]) > 2050 and Gmax > 4096:
+                        # exp131 long-context sparse attention: build the union of selected
+                        # groups directly (no dense [na,kmax] mask/matmul); mathematically
+                        # identical to dense masked softmax over the selected columns.
                         Gt = (tQ + 1) // 4
                         qh = qidx[a0:a1].reshape(na * 4, 128).float()
                         gkl = gk_all[:Gmax].float()
@@ -534,82 +625,195 @@ class _PrefillCtx:
                         sc = torch.relu(sc).sum(dim=1) * (128.0 ** -0.5)
                         gi = torch.arange(Gmax, device=dev, dtype=torch.int64)
                         sc = sc.masked_fill(gi[None, :] >= Gt[:, None], float('-inf'))
-                        ktop = min(512, Gmax)
-                        topg = torch.topk(sc, ktop, dim=-1, largest=True, sorted=False).indices
+                        topg = torch.topk(sc, min(512, Gmax), dim=-1, largest=True, sorted=False).indices
+                        ug = torch.unique(topg)
                         gmask = torch.zeros((na, Gmax), dtype=torch.bool, device=dev)
                         gmask.scatter_(1, topg, True)
-                        tm = gmask.repeat_interleave(4, dim=1)
-                        if tm.shape[1] < kmax:
-                            tm = F.pad(tm, (0, kmax - tm.shape[1]))
-                        else:
-                            tm = tm[:, :kmax]
-                        rows = torch.arange(na, device=dev)
+                        msub = gmask.index_select(1, ug).repeat_interleave(4, dim=1)
+                        cols = (ug[:, None] * 4 + torch.arange(4, device=dev, dtype=torch.int64)).reshape(-1)
+                        vc = cols < kmax
+                        if not bool(vc.all()):
+                            cols = cols[vc]; msub = msub[:, vc]
+                        extra_list = []; row_tail = []
                         for d in range(3):
                             tp = Gt * 4 + d
                             valid = (tp <= tQ) & (tp < kmax)
-                            tm[rows[valid], tp[valid]] = True
-                        mask = torch.where((tQ <= 2050)[:, None], causal, tm)
-                    else:
+                            if bool(valid.any()):
+                                rr = torch.nonzero(valid, as_tuple=False).squeeze(1)
+                                extra_list.append(tp[valid]); row_tail.append((rr, tp[valid]))
+                        if extra_list:
+                            all_tail = torch.cat(extra_list)
+                            in_g = torch.isin(all_tail, cols)
+                            ex = all_tail[~in_g]
+                            if ex.numel() > 0:
+                                ex = torch.unique(ex)
+                                cols = torch.cat([cols, ex])
+                                msub = torch.cat([msub, torch.zeros((na, ex.numel()), dtype=torch.bool, device=dev)], dim=1)
+                            order = torch.argsort(cols)
+                            cols = cols[order]; msub = msub.index_select(1, order)
+                            for rr, tp in row_tail:
+                                pos_idx = torch.searchsorted(cols, tp)
+                                msub[rr, pos_idx] = True
+                        masks.append((a0, a1, None, msub, cols))
+                        del gmask, topg
+                        continue
+                    if int(tQ[-1]) <= 2050:
                         mask = causal
-                masks.append((a0, a1, mask, None, None))
-        attn = torch.empty((t, 16, 256), dtype=torch.float32, device=dev)
-        for kh in range(2):
-            kk_h = self._kv_read_head(lay, 'k', kh, kmax)
-            vv_h = self._kv_read_head(lay, 'v', kh, kmax)
-            if opt_sparse:
-                AB = 16
-                tok4 = torch.arange(4, device=dev, dtype=torch.int64)
-                tail3 = torch.arange(3, device=dev, dtype=torch.int64)
-                for a0 in range(0, t, AB):
-                    a1 = min(t, a0 + AB); na = a1 - a0
-                    topg = topg_all[a0:a1]
-                    tok_g = (topg[:, :, None] * 4 + tok4[None, None, :]).reshape(na, -1)
-                    tQb = pos_q[a0:a1]
-                    r = tQb & 3
-                    gstart = tQb - r
-                    tail_tok = gstart[:, None] + tail3[None, :]
-                    tcnt = torch.where(r == 3, torch.zeros_like(r), r + 1)
-                    tvalid = tail3[None, :] < tcnt[:, None]
-                    cols = torch.cat((tok_g, tail_tok), dim=1)
-                    vmask = torch.cat((torch.ones((na, tok_g.shape[1]), dtype=torch.bool, device=dev), tvalid), dim=1)
-                    flat = cols.reshape(-1)
-                    kk_g = kk_h.index_select(0, flat).reshape(na, cols.shape[1], 256)
-                    vv_g = vv_h.index_select(0, flat).reshape(na, cols.shape[1], 256)
+                    else:
+                        if Gmax > 0:
+                            Gt = (tQ + 1) // 4
+                            qh = qidx[a0:a1].reshape(na * 4, 128).float()
+                            gkl = gk_all[:Gmax].float()
+                            sc = torch.matmul(qh, gkl.t()).reshape(na, 4, Gmax)
+                            sc = torch.relu(sc).sum(dim=1) * (128.0 ** -0.5)
+                            gi = torch.arange(Gmax, device=dev, dtype=torch.int64)
+                            sc = sc.masked_fill(gi[None, :] >= Gt[:, None], float('-inf'))
+                            ktop = min(512, Gmax)
+                            topg = torch.topk(sc, ktop, dim=-1, largest=True, sorted=False).indices
+                            gmask = torch.zeros((na, Gmax), dtype=torch.bool, device=dev)
+                            gmask.scatter_(1, topg, True)
+                            tm = gmask.repeat_interleave(4, dim=1)
+                            if tm.shape[1] < kmax:
+                                tm = F.pad(tm, (0, kmax - tm.shape[1]))
+                            else:
+                                tm = tm[:, :kmax]
+                            rows = torch.arange(na, device=dev)
+                            for d in range(3):
+                                tp = Gt * 4 + d
+                                valid = (tp <= tQ) & (tp < kmax)
+                                tm[rows[valid], tp[valid]] = True
+                            mask = torch.where((tQ <= 2050)[:, None], causal, tm)
+                        else:
+                            mask = causal
+                    masks.append((a0, a1, mask, None, None))
+            attn = torch.empty((t, 16, 256), dtype=torch.float32, device=dev)
+            # exp136: tokens beyond the dense causal window (>2050) use BF16 attention matmuls
+            # (T<=2048 strict parity path never enters this branch; NIAH/QA unaffected).
+            use_bf16_attn = bool(c0 >= 2048)
+            for kh in range(2):
+                kk_h = self._kv_read_head(lay, 'k', kh, kmax)
+                vv_h = self._kv_read_head(lay, 'v', kh, kmax)
+                if use_bf16_attn:
+                    kk_b = kk_h.to(torch.bfloat16)
+                    vv_b = vv_h.to(torch.bfloat16)
+                if opt_sparse:
+                    AB = 16
+                    tok4 = torch.arange(4, device=dev, dtype=torch.int64)
+                    tail3 = torch.arange(3, device=dev, dtype=torch.int64)
+                    for a0 in range(0, t, AB):
+                        a1 = min(t, a0 + AB); na = a1 - a0
+                        topg = topg_all[a0:a1]
+                        tok_g = (topg[:, :, None] * 4 + tok4[None, None, :]).reshape(na, -1)
+                        tQb = pos_q[a0:a1]
+                        r = tQb & 3
+                        gstart = tQb - r
+                        tail_tok = gstart[:, None] + tail3[None, :]
+                        tcnt = torch.where(r == 3, torch.zeros_like(r), r + 1)
+                        tvalid = tail3[None, :] < tcnt[:, None]
+                        cols = torch.cat((tok_g, tail_tok), dim=1)
+                        vmask = torch.cat((torch.ones((na, tok_g.shape[1]), dtype=torch.bool, device=dev), tvalid), dim=1)
+                        flat = cols.reshape(-1)
+                        kk_g = kk_h.index_select(0, flat).reshape(na, cols.shape[1], 256)
+                        vv_g = vv_h.index_select(0, flat).reshape(na, cols.shape[1], 256)
+                        qkh = qpos[a0:a1, kh * 8:(kh + 1) * 8, :]
+                        s = torch.matmul(qkh, kk_g.transpose(1, 2)) * 0.0625
+                        s = s.masked_fill(~vmask[:, None, :], float('-inf'))
+                        p = torch.softmax(s, dim=-1)
+                        o_h = torch.matmul(p, vv_g)
+                        attn[a0:a1, kh * 8:(kh + 1) * 8, :] = o_h
+                        del kk_g, vv_g, s, p, o_h, cols, vmask
+                    del kk_h, vv_h
+                    continue
+                for a0, a1, mask, msub, cols in masks:
+                    na = a1 - a0
                     qkh = qpos[a0:a1, kh * 8:(kh + 1) * 8, :]
-                    s = torch.matmul(qkh, kk_g.transpose(1, 2)) * 0.0625
-                    s = s.masked_fill(~vmask[:, None, :], float('-inf'))
-                    p = torch.softmax(s, dim=-1)
-                    o_h = torch.matmul(p, vv_g)
-                    attn[a0:a1, kh * 8:(kh + 1) * 8, :] = o_h
-                    del kk_g, vv_g, s, p, o_h, cols, vmask
+                    if cols is not None:
+                        kk_s = kk_h.index_select(0, cols)
+                        vv_s = vv_h.index_select(0, cols)
+                        s = torch.matmul(qkh.reshape(-1, 256), kk_s.t()).reshape(na, 8, -1) * 0.0625
+                        s = s.masked_fill(~msub[:, None, :], float('-inf'))
+                        p = torch.softmax(s, dim=-1)
+                        o_h = torch.matmul(p.reshape(na * 8, -1), vv_s)
+                        attn[a0:a1, kh * 8:(kh + 1) * 8, :] = o_h.reshape(na, 8, 256)
+                        del s, p, o_h, kk_s, vv_s
+                    else:
+                        if use_bf16_attn:
+                            s = torch.matmul(qkh.reshape(-1, 256).to(torch.bfloat16), kk_b.t()).reshape(na, 8, kmax)
+                            s = s * 0.0625
+                            s = s.masked_fill(~mask[:, None, :], float('-inf'))
+                            p = torch.softmax(s, dim=-1)
+                            o_h = torch.matmul(p.reshape(na * 8, kmax), vv_b)
+                            attn[a0:a1, kh * 8:(kh + 1) * 8, :] = o_h.reshape(na, 8, 256).float()
+                        else:
+                            s = torch.matmul(qkh.reshape(-1, 256), kk_h.t()).reshape(na, 8, kmax) * 0.0625
+                            s = s.masked_fill(~mask[:, None, :], float('-inf'))
+                            p = torch.softmax(s, dim=-1)
+                            o_h = torch.matmul(p.reshape(na * 8, kmax), vv_h)
+                            attn[a0:a1, kh * 8:(kh + 1) * 8, :] = o_h.reshape(na, 8, 256)
+                        del s, p, o_h
+                if use_bf16_attn:
+                    del kk_b, vv_b
                 del kk_h, vv_h
-                continue
-            for a0, a1, mask, msub, cols in masks:
-                na = a1 - a0
-                qkh = qpos[a0:a1, kh * 8:(kh + 1) * 8, :]
-                if cols is not None:
-                    kk_s = kk_h.index_select(0, cols)
-                    vv_s = vv_h.index_select(0, cols)
-                    s = torch.matmul(qkh.reshape(-1, 256), kk_s.t()).reshape(na, 8, -1) * 0.0625
-                    s = s.masked_fill(~msub[:, None, :], float('-inf'))
-                    p = torch.softmax(s, dim=-1)
-                    o_h = torch.matmul(p.reshape(na * 8, -1), vv_s)
-                    attn[a0:a1, kh * 8:(kh + 1) * 8, :] = o_h.reshape(na, 8, 256)
-                    del s, p, o_h, kk_s, vv_s
-                else:
-                    s = torch.matmul(qkh.reshape(-1, 256), kk_h.t()).reshape(na, 8, kmax) * 0.0625
-                    s = s.masked_fill(~mask[:, None, :], float('-inf'))
-                    p = torch.softmax(s, dim=-1)
-                    o_h = torch.matmul(p.reshape(na * 8, kmax), vv_h)
-                    attn[a0:a1, kh * 8:(kh + 1) * 8, :] = o_h.reshape(na, 8, 256)
-                    del s, p, o_h
-            del kk_h, vv_h
         attn = attn * torch.sigmoid(gate)
         attn = attn.reshape(t, 4096)
-        aout = self.lin_chunk_dm(attn, lay['o_proj'], U_o)
-        self.extg.prefill_inject_add(h_slice, aout, inj, t)
+        self.lin_chunk_dm(attn, lay['o_proj'], U_o, out=self.attn_out[:t])
 
     # ---------- MLP (token-grouped MoE + shared expert) ----------
+    def _moe_meta(self, lay):
+        # Static per-layer MoE routing metadata; cache on the layer dict so prefill calls
+        # reuse it without rebuilding or re-uploading rank maps.
+        meta = lay.get('_moe_meta136')
+        if meta is not None:
+            return meta
+        rate_cpu = [int(x) for x in lay['experts']['rate_of_cpu'].tolist()]
+        groups = []; rank_to_expert = []; rank_map = [0] * 256
+        for r in range(len(EXP_CFG)):
+            ids = [e for e in range(256) if rate_cpu[e] == r]
+            if not ids:
+                continue
+            rs = len(rank_to_expert)
+            for e in ids:
+                rank_map[e] = len(rank_to_expert)
+                rank_to_expert.append(e)
+            groups.append((r, rs, len(rank_to_expert)))
+        if len(rank_to_expert) != 256:
+            raise ValueError('unsupported expert rate partition')
+        meta = dict(groups=groups, rank_to_expert=rank_to_expert,
+                    rate_cpu=rate_cpu, rank_map=rank_map)
+        lay['_moe_meta136'] = meta
+        return meta
+
+    def _slab_buf(self, name, rows, cols, dtype):
+        key = (name, dtype)
+        t = self._slab_bufs.get(key)
+        if t is None or t.shape[0] < rows:
+            t = torch.empty((rows, cols), dtype=dtype, device=self.dev)
+            self._slab_bufs[key] = t
+        return t[:rows]
+
+    def _flat_buf(self, name, n, dtype):
+        key = (name, dtype)
+        t = self._slab_bufs.get(key)
+        if t is None or t.numel() < n:
+            t = torch.empty(n, dtype=dtype, device=self.dev)
+            self._slab_bufs[key] = t
+        return t[:n]
+
+    def _run_low_pairs(self, lay, Bpre, out_mlp, low_tok, low_eid, low_w, pair_starts,
+                       P_low, sg512, sg1024, sg2048, L):
+        ex = lay['experts']
+        y_gu = self._flat_buf('low_ygu', P_low * 1024, torch.float32)
+        xr = self._flat_buf('low_xr', P_low * 512, torch.float32)
+        yp = self._flat_buf('low_yp', P_low * 2048, torch.float32)
+        self.extg.prefill_pair_gateup(ex['gu_packed'], ex['gu_off'], ex['gu_su'], ex['gu_sv'],
+                                      sg1024, Bpre, low_tok, low_eid, ex['rate_of'], y_gu,
+                                      self.eng.lut7, self.eng.lut10, self.tb)
+        self.extg.prefill_pair_act_prep(y_gu, sg512, ex['dn_sv'], low_eid, xr)
+        self.extg.prefill_pair_down(ex['dn_packed'], ex['dn_off'], ex['dn_su'], sg2048, xr,
+                                    low_eid, low_w, ex['rate_of'], yp,
+                                    self.eng.lut7, self.eng.lut10, self.tb)
+        self.extg.prefill_pair_scatter(yp, pair_starts, out_mlp, L)
+
     def mlp_stage(self, lay, mixed_mlp, inj_mlp, h, cs):
         L = self.L; dev = self.dev; sg = self.eng.signs
         ex = lay['experts']
@@ -634,72 +838,213 @@ class _PrefillCtx:
         off_d = off_u + sg_N * sg_M
         U_sd = self.dequant_at(lay['shared_down']['packed'], sd_M, sd_N, 8, 8, 10, 0, off_d)
         out_mlp = mixed_mlp
-        for c0 in range(0, L, cs):
-            c1 = min(L, c0 + cs)
+        sc_shared = min(L, 2048)
+        for c0 in range(0, L, sc_shared):
+            c1 = min(L, c0 + sc_shared)
             xc = mixed_mlp[c0:c1]
             g_ = self.lin_chunk_dm(xc, lay['shared_gate'], U_sg)
             u_ = self.lin_chunk_dm(xc, lay['shared_up'], U_su)
             h_ = F.silu(g_) * u_
             d_ = self.lin_chunk_dm(h_, lay['shared_down'], U_sd)
             out_mlp[c0:c1] = d_ * torch.sigmoid(shared_logit[c0:c1])[:, None]
-        # routed MoE token-grouped across the full sequence (each expert dequantized once)
+        # routed MoE: build per-layer active expert list grouped by (rate, token count)
+        # for minimal padding waste, then run padded block-layout BF16 pair dequant +
+        # one strided-batched block BF16 GEMM per slab/direction (4-term block includes
+        # hi*hi + lo*hi + hi*lo + tiny lo*lo; FP32 accumulation/output).
+        meta = self._moe_meta(lay)
         flat_exp = topi.reshape(-1)
-        flat_tok = torch.arange(L, device=dev, dtype=torch.int64).unsqueeze(1).expand(L, 8).reshape(-1)
         flat_w = topv.reshape(-1)
-        order = torch.argsort(flat_exp, stable=True)
-        counts_cpu = torch.bincount(flat_exp, minlength=256).tolist()
-        sorted_tok = flat_tok[order]
-        sorted_w = flat_w[order]
-        sorted_tok_i32 = sorted_tok.to(torch.int32)
-        rate_cpu = ex['rate_of_cpu'].tolist()
-        gu_off = ex['gu_off_cpu'].tolist(); dn_off = ex['dn_off_cpu'].tolist()
-        gu_su = ex['gu_su']; gu_sv = ex['gu_sv']; dn_su = ex['dn_su']; dn_sv = ex['dn_sv']
-        pos_ = 0
-        MAXB = 2048  # cap per-expert token microbatch so MoE buffers stay <=~75 MB at 32K ctx
-        hlg_buf = torch.empty((2 * MAXB, 2048), dtype=torch.float16, device=dev)
-        rg_buf = torch.empty(MAXB, dtype=torch.float32, device=dev)
-        dg_buf = torch.empty((2 * MAXB, 1024), dtype=torch.float32, device=dev)
-        hmid_buf = torch.empty((MAXB, 512), dtype=torch.float32, device=dev)
-        hld_buf = torch.empty((2 * MAXB, 512), dtype=torch.float16, device=dev)
-        rd_buf = torch.empty(MAXB, dtype=torch.float32, device=dev)
-        dd_buf = torch.empty((2 * MAXB, 2048), dtype=torch.float32, device=dev)
+        flat_tok = torch.arange(L, device=dev, dtype=torch.int64).unsqueeze(1).expand(L, 8).reshape(-1)
+        counts_orig = torch.bincount(flat_exp, minlength=256)
+        counts_orig_cpu = counts_orig.cpu().tolist()
+        rate_cpu = meta['rate_cpu']
+        # exp136: route very-low-count experts (<=_MOE_LOW_T tokens) to direct packed-weight
+        # decode GEMV pairs instead of dequantizing full weight pairs for a handful of tokens.
+        tlow = _MOE_LOW_T if self.tb == 2 else 0
+        P_low = 0
+        lowflag = [False] * 256
+        if tlow > 0:
+            for e in range(256):
+                c = counts_orig_cpu[e]
+                if 0 < c <= tlow and rate_cpu[e] != 3:
+                    lowflag[e] = True
+                    P_low += c
+        low_tok = low_eid = low_w = pair_starts = None
+        groups = []; rank_to_expert = []
+        for r in range(len(EXP_CFG)):
+            ids = [e for e in range(256) if rate_cpu[e] == r and counts_orig_cpu[e] > 0
+                   and not lowflag[e]]
+            ids.sort(key=lambda e: counts_orig_cpu[e])
+            if ids:
+                rs = len(rank_to_expert)
+                rank_to_expert.extend(ids)
+                groups.append((r, rs, len(rank_to_expert)))
+        nact = len(rank_to_expert)
+        sg512 = sg[512]; sg1024 = sg[1024]; sg2048 = sg[2048]
+        # One stable sort partitions assignments: active experts by their per-prompt rank
+        # (rank 0..nact-1), then low-count expert assignments at key=nact preserving original
+        # token-major/topk-major order. This replaces boolean indexing / nonzero syncs.
+        rank_map = [0] * 256
+        for rank, e in enumerate(rank_to_expert):
+            rank_map[e] = rank
         for e in range(256):
-            cnt = counts_cpu[e]
-            if cnt == 0:
+            if lowflag[e]:
+                rank_map[e] = nact
+        pack = torch.tensor(rank_map + rank_to_expert, dtype=torch.int64, device=dev)
+        rank_map_t = pack[:256]
+        rank_exp_t = pack[256:].to(torch.int32)
+        key = rank_map_t[flat_exp]
+        order = torch.argsort(key, stable=True)
+        P_act = int(flat_exp.numel()) - P_low
+        act_order = order[:P_act]
+        if P_low > 0:
+            low_order = order[P_act:]
+            low_tok = (low_order >> 3).to(torch.int32)
+            low_eid = flat_exp[low_order].to(torch.int32)
+            low_w = flat_w[low_order].to(torch.float32)
+            tok_counts = torch.bincount(low_tok.to(torch.int64), minlength=L)
+            pair_starts = torch.empty((L + 1,), dtype=torch.int32, device=dev)
+            pair_starts[0] = 0
+            pair_starts[1:] = torch.cumsum(tok_counts.to(torch.int32), 0)
+        if nact == 0:
+            if P_low > 0:
+                self._run_low_pairs(lay, Bpre, out_mlp, low_tok, low_eid, low_w, pair_starts,
+                                    P_low, sg512, sg1024, sg2048, L)
+            return
+        sort_key = key[act_order]
+        sorted_tok = flat_tok[act_order].to(torch.int32)
+        sorted_w = flat_w[act_order].to(torch.float32)
+        counts = torch.bincount(sort_key, minlength=nact)
+        counts_i32 = counts.to(torch.int32)
+        offs_all = torch.cumsum(counts_i32, 0, dtype=torch.int32)
+        counts_sorted_cpu = [counts_orig_cpu[e] for e in rank_to_expert]
+        prefix = [0] * (nact + 1)
+        for i in range(nact):
+            prefix[i + 1] = prefix[i] + counts_sorted_cpu[i]
+        MAX_SLAB = self.max_slab
+        MAX_PAD_ROWS = 16384 if L <= 2048 else (4096 if L <= 8192 else 2048)
+        slabs = []
+        for r, rs, re_ in groups:
+            a = rs
+            while a < re_:
+                b = a; curmax = 0; nexp = 0; csum = 0
+                while b < re_:
+                    c = counts_sorted_cpu[b]
+                    nmax = c if c > curmax else curmax
+                    padded = (nexp + 1) * nmax
+                    if b > a and (nexp + 1 > MAX_SLAB or padded > MAX_PAD_ROWS or
+                                  (nexp >= _MOE_NEXP_CUT and padded > _MOE_PACK_RATIO * (csum + c))):
+                        break
+                    curmax = nmax; nexp += 1; csum += c; b += 1
+                slabs.append((r, a, b, prefix[a], prefix[b]))
+                a = b
+        for ri, ra, rb, row_start, row_end in slabs:
+            cnts_cpu = counts_sorted_cpu[ra:rb]
+            mc = max(cnts_cpu)
+            if mc <= 0:
                 continue
-            start = pos_; pos_ += cnt
-            ri = rate_cpu[e]
-            if ri < 0 or ri >= len(EXP_CFG):
-                raise ValueError(f'unsupported expert rate index {ri}')
+            B = rb - ra
+            Tpad = B * mc
+            eids = rank_exp_t[ra:rb]
+            cnt_slab = counts_i32[ra:rb]
+            if ra == 0:
+                offs_slab = offs_all[ra:rb]
+            else:
+                offs_slab = offs_all[ra:rb] - offs_all[ra - 1]
             kk, kk_alt, LL, logn = EXP_CFG[ri]
-            gu_su_e = gu_su[e].float(); gu_sv_e = gu_sv[e].float()
-            dn_su_e = dn_su[e].float(); dn_sv_e = dn_sv[e].float()
-            for sub in range(0, cnt, MAXB):
-                c = min(MAXB, cnt - sub)
-                se = start + sub
-                tok_i32 = sorted_tok_i32[se:se + c]
-                ws = sorted_w[se:se + c]
-                # gate/up: stack hi+lo rows -> one f16 GEMM [2c,2048] x U^T -> pair-sum epilogue + SiLU*up
-                hl_gu = hlg_buf[:2 * c]
-                rgu = rg_buf[:c]
-                self.extg.prefill_gather_scale_fp16_scaled(Bpre, tok_i32, gu_sv_e,
-                                                           hl_gu[:c], hl_gu[c:], rgu)
-                Ugu = self.dequant_at(ex['gu_packed'], 1024, 2048, kk, LL, logn, gu_off[e], 0, kk_alt)
-                Dgu = dg_buf[:2 * c]
-                self.extg.prefill_gemm_f16_f32(Ugu, hl_gu, Dgu, 1024, 2048, 2 * c, 0)
-                hmid = hmid_buf[:c]
-                self.extg.prefill_moe_epi_act(Dgu, gu_su_e, sg[1024], rgu, hmid, c, c)
-                # down: stack hi+lo -> one GEMM [2c,512] x U^T -> weighted scatter-add
-                hl_dn = hld_buf[:2 * c]
-                rdn = rd_buf[:c]
-                self.extg.prefill_prewht_fp16_scaled(hmid, sg[512], dn_sv_e,
-                                                     hl_dn[:c], hl_dn[c:], rdn, 512)
-                Udn = self.dequant_at(ex['dn_packed'], 2048, 512, kk, LL, logn, dn_off[e], 0, kk_alt)
-                Ddn = dd_buf[:2 * c]
-                self.extg.prefill_gemm_f16_f32(Udn, hl_dn, Ddn, 2048, 512, 2 * c, 0)
-                self.extg.prefill_epi_scatter(Ddn, dn_su_e, sg[2048], ws, rdn, tok_i32, out_mlp, 2048, c)
-        # HC2 injection into h in place (single fused kernel over all tokens)
-        self.extg.prefill_inject_add(h, out_mlp, inj_mlp, L)
+            lut = self._lut(logn)
+            # gate/up: always stacked-row 2-GEMM (A_hi+A_lo rows against W_hi, then A_hi
+            # against W_lo) which halves W reads and cuts 3 calls -> 2.  Old layout
+            # [B,K,2Nout] for mc<=500, transposed [B,2Nout,K] above the old-orientation cliff.
+            gu_t = mc > 500
+            wgu_pair = self.moe_w_pair[:B * 2048 * 2048]
+            if gu_t:
+                self.extg.dequant_col256_bf16_block_pair_batch_t(
+                    ex['gu_packed'], wgu_pair, eids, ex['gu_off'],
+                    1024, 2048, kk, LL, logn, lut, self.tb, kk_alt)
+            else:
+                self.extg.dequant_col256_bf16_block_pair_batch(
+                    ex['gu_packed'], wgu_pair, eids, ex['gu_off'],
+                    1024, 2048, kk, LL, logn, lut, self.tb, kk_alt)
+            abuf = self._flat_buf('moe_act_block', Tpad * 2 * 2048, torch.bfloat16)
+            agu_block = abuf.view(B * 2 * mc, 2048)
+            self.extg.prefill_moe_gather_bf16_block(
+                Bpre, sorted_tok, cnt_slab, offs_slab, eids, ex['gu_sv'],
+                agu_block, row_start, mc, 2048)
+            dflat = self._flat_buf('moe_d3', Tpad * 2048, torch.float32)
+            dgu2 = dflat[:2 * Tpad * 1024].view(2 * Tpad, 1024)
+            if gu_t:
+                self.extg.prefill_moe_gemm_bf16_strided_t2s(
+                    agu_block, wgu_pair.view(B, 2048, 2048), dgu2, B, mc, 2048, 1024)
+            else:
+                self.extg.prefill_moe_gemm_bf16_3term2s(
+                    agu_block, wgu_pair.view(B, 2048, 2048), dgu2, B, mc, 2048, 1024)
+            hmid = self._flat_buf('moe_hmid', Tpad * 512, torch.float32).view(Tpad, 512)
+            self.extg.prefill_moe_epi_act_single_stack(
+                dgu2, ex['gu_su'], sg1024, eids, hmid, mc)
+            # down: at L<=2048 use stacked 2-GEMM (memory slack); for longer contexts
+            # keep the 3-term path to stay inside the 8K VRAM budget.
+            dn_stack = L <= 2048
+            dn_t = ((mc >= 320 and mc <= 960) if dn_stack else (448 <= mc < 2048))
+            wdn_pair = self.moe_w_pair[:B * 512 * 4096]
+            if dn_t:
+                self.extg.dequant_col256_bf16_block_pair_batch_t(
+                    ex['dn_packed'], wdn_pair, eids, ex['dn_off'],
+                    2048, 512, kk, LL, logn, lut, self.tb, kk_alt)
+            else:
+                self.extg.dequant_col256_bf16_block_pair_batch(
+                    ex['dn_packed'], wdn_pair, eids, ex['dn_off'],
+                    2048, 512, kk, LL, logn, lut, self.tb, kk_alt)
+            adn_block = abuf[:B * 2 * mc * 512].view(B * 2 * mc, 512)
+            self.extg.prefill_moe_prewht_bf16_block(
+                hmid, sg512, ex['dn_sv'], cnt_slab, eids, adn_block, mc)
+            if dn_stack:
+                dflat2 = self._flat_buf('moe_d2', 2 * Tpad * 2048, torch.float32)
+                ddn2 = dflat2[:2 * Tpad * 2048].view(2 * Tpad, 2048)
+                if dn_t:
+                    self.extg.prefill_moe_gemm_bf16_strided_t2s(
+                        adn_block, wdn_pair.view(B, 4096, 512), ddn2, B, mc, 512, 2048)
+                else:
+                    self.extg.prefill_moe_gemm_bf16_3term2s(
+                        adn_block, wdn_pair.view(B, 512, 4096), ddn2, B, mc, 512, 2048)
+                sub_row = row_start
+                for bi in range(B):
+                    cnt = cnts_cpu[bi]
+                    if cnt == 0:
+                        continue
+                    e = rank_to_expert[ra + bi]
+                    r1 = sub_row + cnt
+                    self.extg.prefill_epi_scatter_single_stack(
+                        ddn2, bi, mc, cnt, ex['dn_su'][e], sg2048,
+                        sorted_w[sub_row:r1], sorted_tok[sub_row:r1], out_mlp, 2048)
+                    sub_row = r1
+                del ddn2
+            else:
+                ddn = dflat[:Tpad * 2048].view(Tpad, 2048)
+                if dn_t:
+                    self.extg.prefill_moe_gemm_bf16_strided_t(
+                        adn_block, wdn_pair.view(B, 4096, 512), ddn, B, mc, 512, 2048)
+                else:
+                    self.extg.prefill_moe_gemm_bf16_3term(
+                        adn_block, wdn_pair.view(B, 512, 4096), ddn, B, mc, 512, 2048)
+                sub_row = row_start
+                for bi in range(B):
+                    cnt = cnts_cpu[bi]
+                    if cnt == 0:
+                        continue
+                    e = rank_to_expert[ra + bi]
+                    r1 = sub_row + cnt
+                    self.extg.prefill_epi_scatter_single(
+                        ddn, bi, mc, cnt, ex['dn_su'][e], sg2048,
+                        sorted_w[sub_row:r1], sorted_tok[sub_row:r1], out_mlp, 2048)
+                    sub_row = r1
+                del ddn
+            del agu_block, dgu2, adn_block
+        if P_low > 0:
+            self._run_low_pairs(lay, Bpre, out_mlp, low_tok, low_eid, low_w, pair_starts,
+                                P_low, sg512, sg1024, sg2048, L)
+        # HC2 injection into h is fused into the next layer's HC RMSNorm (or applied
+        # once after the loop / before a PLE layer).
 
 
 @torch.no_grad()
@@ -773,20 +1118,33 @@ def prefill_chunked(eng, token_ids, chunk_size=128, resume=False):
     eps = ctx.eps
     mixed_all = torch.empty((L, HIDDEN), dtype=torch.float32, device=dev)
     inj_all = torch.empty((L, HC), dtype=torch.float32, device=dev)
+    ctx.attn_out = torch.empty((min(L, 2048), HIDDEN), dtype=torch.float32, device=dev)
+    pending_mlp = False
     for lay in eng.layers:
         lay['_attn_hc_pre'] = ctx.hc_prepare(lay['attn_hc'])
         lay['_mlp_hc_pre'] = ctx.hc_prepare(lay['mlp_hc'])
         if lay['has_ple']:
+            if pending_mlp:
+                ctx.extg.prefill_inject_add(h, mixed_all, inj_all, L)
+                pending_mlp = False
             ple_wkey = lay['ple_key'].float().contiguous()
             ple_wval = lay['ple_val'].float().contiguous()
             ple_convw = lay['ple_conv'].float()
-            for c0 in range(0, L, cs):
-                c1 = min(L, c0 + cs)
+            # fixed internal PLE chunk so prefill chunk_size does not change GEMM tiling
+            # or numerics (chunk256/chunk512 equivalence).
+            ple_cs = 512
+            for c0 in range(0, L, ple_cs):
+                c1 = min(L, c0 + ple_cs)
                 rc = engram_rows[c0 * 16:c1 * 16]
                 ctx.ple_chunk(lay, h[c0:c1], rc, ple_wkey, ple_wval, ple_convw)
             del ple_wkey, ple_wval, ple_convw
             engram_rows = None
-        ctx.gated_residual_into(h, lay['_attn_hc_pre'], mixed_all, inj_all, True)
+        if pending_mlp:
+            ctx.gated_residual_into(h, lay['_attn_hc_pre'], mixed_all, inj_all, True,
+                                    add_out=mixed_all, add_inj=inj_all)
+            pending_mlp = False
+        else:
+            ctx.gated_residual_into(h, lay['_attn_hc_pre'], mixed_all, inj_all, True)
         if lay['type'] == 'gdn':
             # dequant all attention WELQ matrices once into scratchpad (<=67.2 MB)
             qkv = lay['qkv']; z = lay['z']; op = lay['oproj']
@@ -798,10 +1156,14 @@ def prefill_chunked(eng, token_ids, chunk_size=128, resume=False):
             ba_w_f = lay['ba_w'].float()
             conv_w = lay['conv_w'].float()
             lay['_ba_w_f'] = ba_w_f
-            for c0 in range(0, L, cs):
-                c1 = min(L, c0 + cs)
+            sc = min(L, 2048)
+            for c0 in range(0, L, sc):
+                c1 = min(L, c0 + sc)
                 ctx.gdn_chunk(lay, h[c0:c1], c0, c1 - c0, U_qkv, U_z, U_o, conv_w,
                               mixed_all[c0:c1], inj_all[c0:c1])
+                ctx.gated_residual_into(h[c0:c1], lay['_mlp_hc_pre'], mixed_all[c0:c1],
+                                        inj_all[c0:c1], True, add_out=ctx.attn_out[:c1 - c0],
+                                        add_inj=inj_all[c0:c1])
             del U_qkv, U_z, U_o, ba_w_f, conv_w
             lay.pop('_ba_w_f', None)
         else:
@@ -813,16 +1175,25 @@ def prefill_chunked(eng, token_ids, chunk_size=128, resume=False):
             U_o = ctx.dequant_at(op['packed'], op['M'], op['N'], 8, 8, 10, 0, off); off += op['N'] * op['M']
             assert off <= ctx.scratch.numel()
             Widx = lay['idx_q'].float() * lay['idx_scale'].float().unsqueeze(1)
-            for c0 in range(0, L, cs):
-                c1 = min(L, c0 + cs)
+            sc = min(L, 2048)
+            for c0 in range(0, L, sc):
+                c1 = min(L, c0 + sc)
                 ctx.qsa_chunk(lay, h[c0:c1], base_pos + c0, c1 - c0, U_q, U_k, U_v, U_o, Widx,
                               mixed_all[c0:c1], inj_all[c0:c1])
+                ctx.gated_residual_into(h[c0:c1], lay['_mlp_hc_pre'], mixed_all[c0:c1],
+                                        inj_all[c0:c1], True, add_out=ctx.attn_out[:c1 - c0],
+                                        add_inj=inj_all[c0:c1])
             del U_o, U_q, U_k, U_v, Widx
-        # MLP stage: tiled tokenwise HC2 mixed/inj, then shared + token-grouped MoE
-        ctx.gated_residual_into(h, lay['_mlp_hc_pre'], mixed_all, inj_all, True)
+        # MLP stage (MLP HC was fused per attention chunk above), then shared + MoE
         ctx.mlp_stage(lay, mixed_all, inj_all, h, cs)
+        pending_mlp = True
+        if 2048 < L <= 8192:
+            torch.cuda.empty_cache()
         for k in ('_attn_hc_pre', '_mlp_hc_pre'):
             lay.pop(k, None)
+    if pending_mlp:
+        ctx.extg.prefill_inject_add(h, mixed_all, inj_all, L)
+        pending_mlp = False
     # exp129: optional export of the trunk pre-collapse stream stack [L,8192] (BF16).
     # Keep it in pinned host memory for long prompts (chunked D2H conversion) so the
     # MTP prompt-context prefill does not add a 512 MiB GPU peak at 32K context.

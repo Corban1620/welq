@@ -1,0 +1,1 @@
+{"disk_free_gib": 4.1265, "disk_free_unchanged": true, "forbidden_details": [], "forbidden_imports_or_syspath": 0, "kind": "source_audit136", "n_files": 44, "pass_all": true, "prefill_fp16_activation_casts": [], "prefill_fp16_kernel_calls": [], "pure_bf16_prefill": true, "zero_forbidden": true}
