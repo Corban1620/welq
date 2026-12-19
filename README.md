@@ -3,38 +3,35 @@
 Strictly-packed ~2.0 bpw weight quantization for LLMs on a single AMD RX 9070 XT
 (gfx1201, 16 GB VRAM): native gfx1201 HIP decode kernels, multi-BPW Col256 trellis
 codecs, and full Qwen3-8B (2.0 bpw) / Qwen4-35B-A3B (12GB and 16GB tiers) packed
-checkpoints with a live `B=1` decode engine. Across **131 experiments**, all under
-`exp_opt/` (`exp_opt/exp_opt1` … `exp_opt/exp_opt131`).
+checkpoints with a live `B=1` decode engine. Across **132 experiments**, all under
+`exp_opt/` (`exp_opt/exp_opt1` … `exp_opt/exp_opt132`).
 
-## Latest result — Phase 7C (exp131, fused sampling, INT4 KV & packaging)
+## Latest result — Phase 8A (exp132, 128K/256K + shared vision + multimodal API)
 
-Engine/packaging only; protected v113/v95 MD5s, v127/v128/v125/v121/v118/v123 snapshots
-and `mtp_welq.pt` unchanged. Tables generated from `exp_opt/exp_opt131/results/*.jsonl`
-with exact cell-parity assertions.
+Engine/packaging only; protected v113/v95 MD5s, v127/v128/v125/v121/v118/v123 snapshots and
+`mtp_welq.pt` unchanged. Tables generated from `exp_opt/exp_opt132/results/*.jsonl` with
+exact cell-parity assertions.
 
-- **Step 1 native HIP sampling/rejection:** multi-block `q4_samp_stage1/2` exact top-k/top-p
-  descriptor (128×8 strided candidates; exact PyTorch fallback outside top-64) + fused
-  Leviathan–Chen accept/residual `q4_spec_accept_bonus`. Greedy **384/384** exact per checkpoint
-  and K=1/2/3 (6/6); MC N=2000 direct+fused TV max **0.0068**, top-5 err
-  max **0.0068**; 24-prompt T=0.6 top_p=0.95: v127 K0/K2 **121.68/157.25 tok/s**
-  (was 117.07/141.46), v128 **124.16/164.76**
-  (was 118.64/147.77); T=0.6-vs-T=0 overhead reduced
-  **≥83.0%**; native filter 3 rows/accept **0.053/0.034 ms**
-  vs torch **1.18/0.88 ms**.
-- **Step 2 native INT4 KV:** symmetric per-group-32 packed nibbles + fp16 scales for 10 QSA
-  layers + MTP (`KVMODE=3`); prefill/decode cache nibble diff 2/80896 (max 1).
-  Mia-11 smoke KL bf16 **0.075467** / fp8 **0.076111** /
-  int4 **0.076173**; int4 |ΔKL| **0.000706** ≤0.0030,
-  Top-1 **93.790%**, PPL **2.1430**.
-  ctx=2048 vs bf16 logit cos prefill/first-decode **0.99073/0.97698**
-  (honest miss vs 0.998), greedy **32/32**. Long-context INT4 (budget 15.3 GiB):
-  v127 64K NIAH 3/3, v128 64K 3/3, v128 128K 3/3;
-  peak **13.986 GiB**; v128 128K prefill **495.7 tok/s**, heated K0/K2
-  **101.4/147.7 tok/s**.
-- **Step 3 packaging:** clean `pyproject.toml` + `welq` console entrypoint (`serve|chat|run|bench`);
-  runtime exp_opt source files **0**, imports **0**;
-  editable install/help/`welq run --kv-dtype int4 --mtp`/`welq serve` `/health`+SSE smoke **PASS**.
-- **Kernel audit:** 540 compiled HIP functions, **0 private / 0 VGPR / 0 SGPR spills**.
+- **Step 1 128K/256K unlock (INT4 KV):** v127 **128K** NIAH **3/3**, prefill min **750.2 tok/s**,
+  heated K0/K2 **106.5/161.4 tok/s**, peak **14.686/14.768 GiB**;
+  v128 **256K** NIAH **3/3**, prefill min **629.0 tok/s**, heated K0/K2
+  **101.6/161.5 tok/s**, peak **14.374/14.514 GiB** (budget 15.3).
+  Prefill optimized to per-query padded-support sparse attention + single-pass indexer; 32-bit
+  radix-select for G=65,536. Text-only regression: greedy 384/384 per ckpt/K, K0/K2
+  **121.92/157.98** (v127),
+  **123.84/165.07** (v128) tok/s, overhead
+  reduction **≥87.3%**.
+- **Step 2 shared Qwen4 vision tower:** `vision_welq.pt` **0.8319 GiB** BF16
+  (≤0.85 GiB, shared v127/v128); visual parity cos **1.000000** /
+  rel **0.00e+00**. 3 rendered diagnostic images: QA **3/3** and
+  exact K0==K2 greedy **3/3** on both v127 & v128; peak **14.363 GiB** reserved.
+  Exact image preprocessing + 3D mRoPE tables + vision-embedding scatter; text-only paths unchanged.
+- **Step 3 multimodal API:** `welq serve --vision --vision-path ...` `/health` vision_enabled=true;
+  base64 `image_url` OCR/chart SSE + non-stream QA **4/4**, SSE TTFT
+  **716.9–2949.4 ms**, decode ≥**128.3 tok/s**,
+  VRAM **14.032/14.344 GiB**; `welq run --image` **194.9 tok/s**;
+  runtime exp_opt imports **0**.
+- **Kernel audit:** **543** compiled HIP functions, **0 private / 0 VGPR / 0 SGPR spills**.
 
 ### Prior quality record — Phase 6C (exp128, 12GB tier)
 
@@ -94,12 +91,13 @@ engine parity 128/128, graph max|diff| 0.0, **ALL-GREEN PASS** (`exp_opt/exp_opt
   blk4096/blk128 Hadamard + Sinkhorn scaling, P4aB16 BCD, sequential `H_q` replay.
 - **Engine:** pure native gfx1201 HIP kernels for all B=1 decode ops in one
   `hipGraphExec_t` (embed/Engram/RMSNorm/HC/GDN/QSA Split-KV/router/MoE/shared/INT6
-  head/argmax), dynamic pos/KV, bf16/fp8/int4 KV with `max_ctx` up to 128K+, chunked
-  layer-major prefill, fused native sampling, `pyproject.toml` and `welq serve|chat|run|bench`.
+  head/argmax), dynamic pos/KV, bf16/fp8/int4 KV with `max_ctx` up to 256K+, chunked
+  layer-major prefill, shared BF16 Qwen4 vision tower + mRoPE multimodal prefill, fused native
+  sampling, `pyproject.toml` and `welq serve|chat|run|bench` (OpenAI image_url API).
 
 ## Repository layout
 
-- `exp_opt/exp_opt1` … `exp_opt/exp_opt131/` — all experiments (`scripts/`, `results/`,
+- `exp_opt/exp_opt1` … `exp_opt/exp_opt132/` — all experiments (`scripts/`, `results/`,
   generated `README.md`); `exp_opt/exp_opt2/fastcore/` shared speed infrastructure.
 - `welq/` — production package (`quant/`, `codebooks/`, `kernels/`, `models/`, `eval/`,
   `engine/`, `cli.py`, `server.py`).
@@ -138,14 +136,14 @@ engine parity 128/128, graph max|diff| 0.0, **ALL-GREEN PASS** (`exp_opt/exp_opt
 | Phase 7A | exp129 | Engine & serving only: Step0 fixes, shared 452.8 MB MTP drafter (cos ≥0.995 PASS; 0.879 ms/draft honest miss vs 0.85), fused M=2/3/4 verify + 1.02 ms exact rollback, lossless 384/384 v127&v128 K1/2/3, K3 up to 224.9 tok/s, v127+MTP 32K fp8 14.75 GiB, OpenAI SSE server PASS. | `exp_opt/exp_opt129/README.md` |
 | Phase 7B | exp130 | Serving & real-world MTP: lossless T>0/top_p/top_k sampler, 24-prompt v127/v128 benchmark, PrefixStateCache exact 32/32 + 8K TTFT, 32K fp8 15.2 GiB gate, production OpenAI server SSE/thinking/tools/health/usage. | `exp_opt/exp_opt130/README.md` |
 | Phase 7C | exp131 | Engine & packaging: fused native HIP sampler+rejection, native INT4 KV + long-context 64K/128K NIAH, pyproject/`welq` CLI/server smoke. | `exp_opt/exp_opt131/README.md` |
+| Phase 8A | exp132 | 128K (v127) / 256K (v128) INT4 KV unlock, per-query sparse prefill, shared BF16 vision tower + multimodal mRoPE/QA, OpenAI `image_url` API/CLI. | `exp_opt/exp_opt132/README.md` |
 
 ## Status and honest limitations
 
-- Latest results: exp128 v128 quality **ALL-GREEN PASS**; exp129 Phase 7A and
-  exp130 Phase 7B release gates **PASS** (exp129 honest miss 0.879 ms/draft vs 0.85).
-  Exp131 Phase 7C engine/packaging: native sampling + INT4 KV + 64K/128K NIAH +
-  packaging/CLI/server PASS; honest miss: INT4 ctx=2048 vs-bf16 logit cosine
-  0.9907/0.9770 <0.998 despite 32/32 greedy and |ΔKL| 0.000706 (4-bit group-32 floor).
+- Latest results: exp128 v128 quality **ALL-GREEN PASS**; exp129/exp130/exp131 release
+  gates **PASS** (exp131 honest miss: INT4 ctx2048 vs-bf16 cosine <0.998). Exp132 Phase 8A
+  **ALL-GREEN**: v127 128K & v128 256K NIAH 3/3 inside 15.3 GiB, shared vision parity
+  cos ≥0.99999, 3/3 multimodal QA both ckpts, OpenAI image_url SSE loopback PASS.
 - Mia v3-12GB full eval and live decode remain unmeasured by the explicit Step 0.1
   ≥40 GiB free-disk rule; its metadata ceilings equal Mia v2-12GB.
 - Calibration-domain balance is zero-sum (WT2 ↔ C4 ↔ LAMBADA); H_cal SQNR wins do not

@@ -1,0 +1,3 @@
+{"budget_bytes": 912680550, "budget_gib": 0.85, "file_bytes": 893244337, "file_gib": 0.831899, "kind": "vision_artifact132", "n_params": 446571248, "n_tensors": 333, "pass_size": true, "path": "exp_opt/exp_opt132/work/vision_welq.pt", "shared_across": ["v127", "v128"], "zero_backbone_changes": true}
+{"cos": 1.0, "encode_ms": 29.372, "image": "ocr_code", "kind": "step2_vision_parity132", "max_abs": 0.0, "pass_all": true, "pass_cos": true, "pass_rel": true, "rel_l2": 0.0, "shape": [384, 2048]}
+{"cos": 1.0, "encode_ms": 25.404, "image": "bar_chart", "kind": "step2_vision_parity132", "max_abs": 0.0, "pass_all": true, "pass_cos": true, "pass_rel": true, "rel_l2": 0.0, "shape": [320, 2048]}

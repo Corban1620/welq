@@ -446,59 +446,43 @@ class _PrefillCtx:
         achunk = max(1, min(128, 8_000_000 // max(1, 8 * kmax)))
         gk_all = lay['group_keys']
         masks = []
-        for a0 in range(0, t, achunk):
-            a1 = min(t, a0 + achunk); na = a1 - a0
-            tQ = torch.arange(c0 + a0, c0 + a1, device=dev, dtype=torch.int64)
-            kk = torch.arange(kmax, device=dev, dtype=torch.int64)
-            causal = kk[None, :] <= tQ[:, None]
+        opt_sparse = bool(_USE_UNION_SPARSE and c0 >= 2052 and (kmax // 4) > 4096)
+        topg_all = None; pos_q = None; Gt_all = None
+        if opt_sparse:
+            # exp132: score the indexer once for all t queries in query blocks,
+            # then attend each query only to its own 512 selected groups (2048
+            # tokens) + tail via batched padded-support matmuls.  This removes
+            # the union-support compute waste (O(na * union) -> O(na * 2051)).
             Gmax = kmax // 4
-            if _USE_UNION_SPARSE and int(tQ[0]) > 2050 and Gmax > 4096:
-                # exp131 long-context sparse attention: build the union of selected
-                # groups directly (no dense [na,kmax] mask/matmul); mathematically
-                # identical to dense masked softmax over the selected columns.
-                Gt = (tQ + 1) // 4
-                qh = qidx[a0:a1].reshape(na * 4, 128).float()
-                gkl = gk_all[:Gmax].float()
-                sc = torch.matmul(qh, gkl.t()).reshape(na, 4, Gmax)
+            pos_q = torch.arange(c0, c0 + t, device=dev, dtype=torch.int64)
+            Gt_all = (pos_q + 1) // 4
+            gkl = gk_all[:Gmax]
+            gi = torch.arange(Gmax, device=dev, dtype=torch.int64)
+            QB = 32
+            topg_parts = []
+            qidx_f = qidx.reshape(t * 4, 128).float()
+            for qa in range(0, t, QB):
+                qb = min(t, qa + QB); nq = qb - qa
+                sc = torch.matmul(qidx_f[qa * 4:qb * 4], gkl.t()).reshape(nq, 4, Gmax)
                 sc = torch.relu(sc).sum(dim=1) * (128.0 ** -0.5)
-                gi = torch.arange(Gmax, device=dev, dtype=torch.int64)
-                sc = sc.masked_fill(gi[None, :] >= Gt[:, None], float('-inf'))
-                topg = torch.topk(sc, min(512, Gmax), dim=-1, largest=True, sorted=False).indices
-                ug = torch.unique(topg)
-                gmask = torch.zeros((na, Gmax), dtype=torch.bool, device=dev)
-                gmask.scatter_(1, topg, True)
-                msub = gmask.index_select(1, ug).repeat_interleave(4, dim=1)
-                cols = (ug[:, None] * 4 + torch.arange(4, device=dev, dtype=torch.int64)).reshape(-1)
-                vc = cols < kmax
-                if not bool(vc.all()):
-                    cols = cols[vc]; msub = msub[:, vc]
-                extra_list = []; row_tail = []
-                for d in range(3):
-                    tp = Gt * 4 + d
-                    valid = (tp <= tQ) & (tp < kmax)
-                    if bool(valid.any()):
-                        rr = torch.nonzero(valid, as_tuple=False).squeeze(1)
-                        extra_list.append(tp[valid]); row_tail.append((rr, tp[valid]))
-                if extra_list:
-                    all_tail = torch.cat(extra_list)
-                    in_g = torch.isin(all_tail, cols)
-                    ex = all_tail[~in_g]
-                    if ex.numel() > 0:
-                        ex = torch.unique(ex)
-                        cols = torch.cat([cols, ex])
-                        msub = torch.cat([msub, torch.zeros((na, ex.numel()), dtype=torch.bool, device=dev)], dim=1)
-                    order = torch.argsort(cols)
-                    cols = cols[order]; msub = msub.index_select(1, order)
-                    for rr, tp in row_tail:
-                        pos_idx = torch.searchsorted(cols, tp)
-                        msub[rr, pos_idx] = True
-                masks.append((a0, a1, None, msub, cols))
-                del gmask, topg
-                continue
-            if int(tQ[-1]) <= 2050:
-                mask = causal
-            else:
-                if Gmax > 0:
+                sc = sc.masked_fill(gi[None, :] >= Gt_all[qa:qb, None], float('-inf'))
+                topg_parts.append(torch.topk(sc, min(512, Gmax), dim=-1,
+                                             largest=True, sorted=False).indices)
+            topg_all = torch.cat(topg_parts, 0)
+            del topg_parts, qidx_f, gkl
+            masks = []
+        else:
+            masks = []
+            for a0 in range(0, t, achunk):
+                a1 = min(t, a0 + achunk); na = a1 - a0
+                tQ = torch.arange(c0 + a0, c0 + a1, device=dev, dtype=torch.int64)
+                kk = torch.arange(kmax, device=dev, dtype=torch.int64)
+                causal = kk[None, :] <= tQ[:, None]
+                Gmax = kmax // 4
+                if _USE_UNION_SPARSE and int(tQ[0]) > 2050 and Gmax > 4096:
+                    # exp131 long-context sparse attention: build the union of selected
+                    # groups directly (no dense [na,kmax] mask/matmul); mathematically
+                    # identical to dense masked softmax over the selected columns.
                     Gt = (tQ + 1) // 4
                     qh = qidx[a0:a1].reshape(na * 4, 128).float()
                     gkl = gk_all[:Gmax].float()
@@ -506,28 +490,99 @@ class _PrefillCtx:
                     sc = torch.relu(sc).sum(dim=1) * (128.0 ** -0.5)
                     gi = torch.arange(Gmax, device=dev, dtype=torch.int64)
                     sc = sc.masked_fill(gi[None, :] >= Gt[:, None], float('-inf'))
-                    ktop = min(512, Gmax)
-                    topg = torch.topk(sc, ktop, dim=-1, largest=True, sorted=False).indices
+                    topg = torch.topk(sc, min(512, Gmax), dim=-1, largest=True, sorted=False).indices
+                    ug = torch.unique(topg)
                     gmask = torch.zeros((na, Gmax), dtype=torch.bool, device=dev)
                     gmask.scatter_(1, topg, True)
-                    tm = gmask.repeat_interleave(4, dim=1)
-                    if tm.shape[1] < kmax:
-                        tm = F.pad(tm, (0, kmax - tm.shape[1]))
-                    else:
-                        tm = tm[:, :kmax]
-                    rows = torch.arange(na, device=dev)
+                    msub = gmask.index_select(1, ug).repeat_interleave(4, dim=1)
+                    cols = (ug[:, None] * 4 + torch.arange(4, device=dev, dtype=torch.int64)).reshape(-1)
+                    vc = cols < kmax
+                    if not bool(vc.all()):
+                        cols = cols[vc]; msub = msub[:, vc]
+                    extra_list = []; row_tail = []
                     for d in range(3):
                         tp = Gt * 4 + d
                         valid = (tp <= tQ) & (tp < kmax)
-                        tm[rows[valid], tp[valid]] = True
-                    mask = torch.where((tQ <= 2050)[:, None], causal, tm)
-                else:
+                        if bool(valid.any()):
+                            rr = torch.nonzero(valid, as_tuple=False).squeeze(1)
+                            extra_list.append(tp[valid]); row_tail.append((rr, tp[valid]))
+                    if extra_list:
+                        all_tail = torch.cat(extra_list)
+                        in_g = torch.isin(all_tail, cols)
+                        ex = all_tail[~in_g]
+                        if ex.numel() > 0:
+                            ex = torch.unique(ex)
+                            cols = torch.cat([cols, ex])
+                            msub = torch.cat([msub, torch.zeros((na, ex.numel()), dtype=torch.bool, device=dev)], dim=1)
+                        order = torch.argsort(cols)
+                        cols = cols[order]; msub = msub.index_select(1, order)
+                        for rr, tp in row_tail:
+                            pos_idx = torch.searchsorted(cols, tp)
+                            msub[rr, pos_idx] = True
+                    masks.append((a0, a1, None, msub, cols))
+                    del gmask, topg
+                    continue
+                if int(tQ[-1]) <= 2050:
                     mask = causal
-            masks.append((a0, a1, mask, None, None))
+                else:
+                    if Gmax > 0:
+                        Gt = (tQ + 1) // 4
+                        qh = qidx[a0:a1].reshape(na * 4, 128).float()
+                        gkl = gk_all[:Gmax].float()
+                        sc = torch.matmul(qh, gkl.t()).reshape(na, 4, Gmax)
+                        sc = torch.relu(sc).sum(dim=1) * (128.0 ** -0.5)
+                        gi = torch.arange(Gmax, device=dev, dtype=torch.int64)
+                        sc = sc.masked_fill(gi[None, :] >= Gt[:, None], float('-inf'))
+                        ktop = min(512, Gmax)
+                        topg = torch.topk(sc, ktop, dim=-1, largest=True, sorted=False).indices
+                        gmask = torch.zeros((na, Gmax), dtype=torch.bool, device=dev)
+                        gmask.scatter_(1, topg, True)
+                        tm = gmask.repeat_interleave(4, dim=1)
+                        if tm.shape[1] < kmax:
+                            tm = F.pad(tm, (0, kmax - tm.shape[1]))
+                        else:
+                            tm = tm[:, :kmax]
+                        rows = torch.arange(na, device=dev)
+                        for d in range(3):
+                            tp = Gt * 4 + d
+                            valid = (tp <= tQ) & (tp < kmax)
+                            tm[rows[valid], tp[valid]] = True
+                        mask = torch.where((tQ <= 2050)[:, None], causal, tm)
+                    else:
+                        mask = causal
+                masks.append((a0, a1, mask, None, None))
         attn = torch.empty((t, 16, 256), dtype=torch.float32, device=dev)
         for kh in range(2):
             kk_h = self._kv_read_head(lay, 'k', kh, kmax)
             vv_h = self._kv_read_head(lay, 'v', kh, kmax)
+            if opt_sparse:
+                AB = 16
+                tok4 = torch.arange(4, device=dev, dtype=torch.int64)
+                tail3 = torch.arange(3, device=dev, dtype=torch.int64)
+                for a0 in range(0, t, AB):
+                    a1 = min(t, a0 + AB); na = a1 - a0
+                    topg = topg_all[a0:a1]
+                    tok_g = (topg[:, :, None] * 4 + tok4[None, None, :]).reshape(na, -1)
+                    tQb = pos_q[a0:a1]
+                    r = tQb & 3
+                    gstart = tQb - r
+                    tail_tok = gstart[:, None] + tail3[None, :]
+                    tcnt = torch.where(r == 3, torch.zeros_like(r), r + 1)
+                    tvalid = tail3[None, :] < tcnt[:, None]
+                    cols = torch.cat((tok_g, tail_tok), dim=1)
+                    vmask = torch.cat((torch.ones((na, tok_g.shape[1]), dtype=torch.bool, device=dev), tvalid), dim=1)
+                    flat = cols.reshape(-1)
+                    kk_g = kk_h.index_select(0, flat).reshape(na, cols.shape[1], 256)
+                    vv_g = vv_h.index_select(0, flat).reshape(na, cols.shape[1], 256)
+                    qkh = qpos[a0:a1, kh * 8:(kh + 1) * 8, :]
+                    s = torch.matmul(qkh, kk_g.transpose(1, 2)) * 0.0625
+                    s = s.masked_fill(~vmask[:, None, :], float('-inf'))
+                    p = torch.softmax(s, dim=-1)
+                    o_h = torch.matmul(p, vv_g)
+                    attn[a0:a1, kh * 8:(kh + 1) * 8, :] = o_h
+                    del kk_g, vv_g, s, p, o_h, cols, vmask
+                del kk_h, vv_h
+                continue
             for a0, a1, mask, msub, cols in masks:
                 na = a1 - a0
                 qkh = qpos[a0:a1, kh * 8:(kh + 1) * 8, :]
@@ -663,7 +718,7 @@ def prefill_chunked(eng, token_ids, chunk_size=128, resume=False):
     # exp129 Step0: automatic short-prompt fast path via the native single-token decode graph.
     # Avoids first-call chunked-prefill setup/scratch overhead for <=48-token prompts while
     # producing the exact same state (pos/kv_len/hist/h/logits) as sequential decode.
-    if L <= 48:
+    if L <= 48 and getattr(eng, '_mm_pending', None) is None:
         cap_h = bool(getattr(eng, 'capture_h_stack', False))
         if cap_h:
             hs = torch.empty((L, HC_DIM), dtype=torch.bfloat16, device=eng.device)
@@ -691,7 +746,20 @@ def prefill_chunked(eng, token_ids, chunk_size=128, resume=False):
     ctx = _PrefillCtx(eng, ids, cs)
     dev = ctx.dev
     id_t = torch.tensor(ids, dtype=torch.long, device=dev)
+    mm = getattr(eng, '_mm_pending', None)
     emb = eng.embed.view(torch.bfloat16)[id_t].float()
+    if mm is not None:
+        if resume or base_pos != 0:
+            raise RuntimeError('multimodal prefill must start fresh at pos 0')
+        if mm['ids'] != ids:
+            raise RuntimeError('multimodal prefill token ids mismatch pending image staging')
+        mask = (id_t == int(mm['image_token_id']))
+        feats = mm['image_features'].to(device=dev, dtype=torch.float32)
+        n_mask = int(mask.sum().item())
+        if n_mask != int(feats.shape[0]):
+            raise RuntimeError(f'image token/feature mismatch: {n_mask} pads vs {feats.shape[0]} features')
+        emb[mask] = feats
+        eng._mm_pending = None
     h = emb.repeat(1, 4).contiguous()
     del emb, id_t
     # batched Engram rows gathered once (used only by the PLE layer, layer 1)

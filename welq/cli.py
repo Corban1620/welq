@@ -59,7 +59,7 @@ def _add_engine_args(ap, include_prompt=True, include_bench=False):
         ap.add_argument('--prompt', default=DEFAULT_PROMPT,
                         help='Text prompt (raw tokenized with the official Qwen4 tokenizer)')
     ap.add_argument('--max-tokens', type=int, default=32, help='Number of decode tokens')
-    ap.add_argument('--max-ctx', type=int, default=8192, help='KV/context capacity (128..262144)')
+    ap.add_argument('--max-ctx', type=int, default=8192, help='KV/context capacity (128..266240; 256K + generation)')
     ap.add_argument('--kv-dtype', choices=['bf16', 'fp8', 'int4'], default='bf16',
                     help='KV cache storage dtype')
     if include_bench:
@@ -72,15 +72,28 @@ def _add_engine_args(ap, include_prompt=True, include_bench=False):
                     help='Packed MTP draft checkpoint (default: $WELQ_MTP_PATH or ./mtp_welq.pt)')
     ap.add_argument('--draft-k', type=int, default=2, choices=[1, 2, 3],
                     help='Number of MTP draft tokens per verify step (default 2)')
+    ap.add_argument('--image', action='append', default=None,
+                    help='Local image path for multimodal prompt (repeatable)')
+    ap.add_argument('--vision', action='store_true', help='Enable shared Qwen4 vision tower for --image')
+    ap.add_argument('--vision-path', default=None,
+                    help='Path to shared vision_welq.pt (default: $WELQ_VISION_PATH or ./vision_welq.pt)')
 
 
-def _build_and_run(args, tok, eng, spec, ids, decode_sampled=False):
+def _build_and_run(args, tok, eng, spec, ids, decode_sampled=False, mm=None):
     torch.cuda.reset_peak_memory_stats()
     torch.cuda.synchronize(); t0 = time.perf_counter()
     if spec is not None:
-        spec.prefill(ids, chunk_size=args.chunk_size, sync=True)
+        if mm is not None:
+            spec.prefill_cached(ids, chunk_size=args.chunk_size, cache=None, sync=True,
+                                sample=False, mm=mm)
+        else:
+            spec.prefill(ids, chunk_size=args.chunk_size, sync=True)
     else:
-        eng.prefill_chunked(ids, chunk_size=args.chunk_size)
+        if mm is not None:
+            eng.reset_state()
+            eng.prefill_multimodal(ids, chunk_size=args.chunk_size, **mm)
+        else:
+            eng.prefill_chunked(ids, chunk_size=args.chunk_size)
         torch.cuda.synchronize()
     prefill_s = time.perf_counter() - t0
     gen = []; decode_s = 0.0
@@ -118,19 +131,37 @@ def _build_and_run(args, tok, eng, spec, ids, decode_sampled=False):
 def _run_cmd(args):
     if not (1 <= args.max_tokens <= 4096):
         raise SystemExit('--max-tokens must be in [1, 4096]')
-    if not (128 <= args.max_ctx <= 262144):
-        raise SystemExit('--max-ctx must be in [128, 262144]')
+    if not (128 <= args.max_ctx <= 266240):
+        raise SystemExit('--max-ctx must be in [128, 266240]')
     from welq.engine.qwen4_engine import Qwen4Engine, resolve_model_dir
     model_dir = resolve_model_dir(Path(args.checkpoint), args.model_dir)
     tok = _load_tok(model_dir)
-    ids = [int(x) for x in tok.encode(args.prompt, add_special_tokens=False)]
+    mm = None
+    vp = args.vision_path
+    if vp is None and getattr(args, 'vision', False):
+        from welq.engine.qwen4_vision import default_vision_path
+        vp = str(default_vision_path())
+    if getattr(args, 'image', None):
+        from welq.engine.qwen4_vision import (decode_image_ref, load_processor,
+                                              processor_apply_chat_template)
+        images = [decode_image_ref(p) for p in args.image]
+        proc = load_processor(model_dir)
+        msgs = [{'role': 'user', 'content': [{'type': 'image', 'image': im} for im in images] +
+                 [{'type': 'text', 'text': args.prompt}]}]
+        out = processor_apply_chat_template(proc, msgs, tools=None,
+                                            add_generation_prompt=True, reasoning_effort='off')
+        ids = [int(x) for x in out['input_ids'][0].tolist()]
+        mm = dict(pixel_values=out['pixel_values'], image_grid_thw=out['image_grid_thw'],
+                  mm_token_type_ids=out['mm_token_type_ids'][0].to(torch.long))
+    else:
+        ids = [int(x) for x in tok.encode(args.prompt, add_special_tokens=False)]
     if not ids:
         raise SystemExit('prompt encoded to zero tokens')
     if len(ids) > args.max_ctx:
         raise SystemExit(f'prompt is {len(ids)} tokens > --max-ctx {args.max_ctx}')
     t_load = time.perf_counter()
     eng = Qwen4Engine(args.checkpoint, max_ctx=args.max_ctx, kv_dtype=args.kv_dtype,
-                      verbose=False, model_dir=model_dir)
+                      verbose=False, model_dir=model_dir, vision_path=vp)
     eng.reset_state(); eng.capture_graph(); eng.reset_state()
     spec = None
     if args.mtp:
@@ -143,7 +174,7 @@ def _run_cmd(args):
         mtp = Qwen4MTP(eng, mp, max_ctx=args.max_ctx, kv_mode=mtp_kv, verbose=False)
         spec = Qwen4SpecSession(eng, mtp, K=args.draft_k, verbose=False)
     load_s = time.perf_counter() - t_load
-    gen, prefill_s, decode_s = _build_and_run(args, tok, eng, spec, ids)
+    gen, prefill_s, decode_s = _build_and_run(args, tok, eng, spec, ids, mm=mm)
     response = tok.decode(gen, skip_special_tokens=True)
     prefill_tok_s = len(ids) / prefill_s if prefill_s > 0 else 0.0
     decode_tok_s = args.max_tokens / decode_s if decode_s > 0 else 0.0
@@ -191,13 +222,17 @@ def _run_cmd(args):
 
 @torch.no_grad()
 def _chat_cmd(args):
-    if not (128 <= args.max_ctx <= 262144):
-        raise SystemExit('--max-ctx must be in [128, 262144]')
+    if not (128 <= args.max_ctx <= 266240):
+        raise SystemExit('--max-ctx must be in [128, 266240]')
     from welq.engine.qwen4_engine import Qwen4Engine, resolve_model_dir
     model_dir = resolve_model_dir(Path(args.checkpoint), args.model_dir)
     tok = _load_tok(model_dir)
+    vp = args.vision_path
+    if vp is None and getattr(args, 'vision', False):
+        from welq.engine.qwen4_vision import default_vision_path
+        vp = str(default_vision_path())
     eng = Qwen4Engine(args.checkpoint, max_ctx=args.max_ctx, kv_dtype=args.kv_dtype,
-                      verbose=False, model_dir=model_dir)
+                      verbose=False, model_dir=model_dir, vision_path=vp)
     eng.reset_state(); eng.capture_graph(); eng.reset_state()
     sampler = None
     if not args.greedy:
@@ -225,11 +260,28 @@ def _chat_cmd(args):
     for line in lines:
         history.append(line)
         prompt = '\n'.join(history)
-        ids = [int(x) for x in tok.encode(prompt, add_special_tokens=False)]
+        mm = None
+        if getattr(args, 'image', None):
+            from welq.engine.qwen4_vision import (decode_image_ref, load_processor,
+                                                  processor_apply_chat_template)
+            images = [decode_image_ref(p) for p in args.image]
+            proc = load_processor(model_dir)
+            msgs = [{'role': 'user', 'content': [{'type': 'image', 'image': im} for im in images] +
+                     [{'type': 'text', 'text': prompt}]}]
+            out = processor_apply_chat_template(proc, msgs, tools=None,
+                                                add_generation_prompt=True, reasoning_effort='off')
+            ids = [int(x) for x in out['input_ids'][0].tolist()]
+            mm = dict(pixel_values=out['pixel_values'], image_grid_thw=out['image_grid_thw'],
+                      mm_token_type_ids=out['mm_token_type_ids'][0].to(torch.long))
+        else:
+            ids = [int(x) for x in tok.encode(prompt, add_special_tokens=False)]
         if len(ids) > args.max_ctx:
             raise SystemExit(f'prompt is {len(ids)} tokens > --max-ctx {args.max_ctx}')
         eng.reset_state()
-        eng.prefill_chunked(ids, chunk_size=args.chunk_size)
+        if mm is not None:
+            eng.prefill_multimodal(ids, chunk_size=args.chunk_size, **mm)
+        else:
+            eng.prefill_chunked(ids, chunk_size=args.chunk_size)
         torch.cuda.synchronize()
         out = []
         if args.greedy:

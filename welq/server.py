@@ -193,13 +193,22 @@ class WELQServer:
         from welq.engine.qwen4_engine import Qwen4Engine, PrefixStateCache, resolve_model_dir
         from welq.cli import _load_tok
         from welq.eval.qwen4_chat import _load_encoder
+        from welq.engine.qwen4_vision import default_vision_path, load_processor
         self.args = args
         self.model_dir = resolve_model_dir(Path(args.checkpoint), args.model_dir)
         self.tok = _load_tok(self.model_dir)
         self.enc, self.ignore = _load_encoder(self.tok)
+        self.vision_path = getattr(args, 'vision_path', None)
+        if self.vision_path is None and getattr(args, 'vision', False):
+            self.vision_path = str(default_vision_path())
+        self.vision_enabled = bool(self.vision_path and Path(self.vision_path).exists())
+        self.processor = load_processor(self.model_dir) if self.vision_enabled else None
         t0 = time.perf_counter()
         self.eng = Qwen4Engine(args.checkpoint, max_ctx=args.max_ctx, kv_dtype=args.kv_dtype,
-                               verbose=False, model_dir=str(self.model_dir))
+                               verbose=False, model_dir=str(self.model_dir),
+                               vision_path=(str(self.vision_path) if self.vision_enabled else None))
+        if self.vision_enabled:
+            self.eng.load_vision()
         self.eng.reset_state(); self.eng.capture_graph(); self.eng.reset_state()
         # Warm the K=0 HIP graph once before binding.
         self.eng.graph.replay(); torch.cuda.synchronize(); self.eng.reset_state()
@@ -237,7 +246,7 @@ class WELQServer:
         self.load_s = time.perf_counter() - t0
         print(f'[welq.server] ready {self.load_s:.2f}s ckpt={args.checkpoint} mtp={bool(self.mtp)} '
               f'draft_k={args.draft_k} kv={args.kv_dtype} max_ctx={args.max_ctx} '
-              f'prefix_cache={bool(self.cache)} mtp_error={self.mtp_error}', flush=True)
+              f'prefix_cache={bool(self.cache)} vision={bool(self.vision_enabled)} mtp_error={self.mtp_error}', flush=True)
 
     def _encode_chat_split(self, req):
         messages = req.get('messages') or []
@@ -274,8 +283,24 @@ class WELQServer:
         import numpy as _np
         allids = [int(x) for x in self.enc.to_tokens(segs)]
         assert allids == ids, (len(allids), len(ids))
+        from welq.engine.qwen4_vision import extract_images_from_messages, processor_expand
+        images = extract_images_from_messages(messages)
+        mm = None
+        if images:
+            if not self.vision_enabled:
+                raise ValueError('image_url/content image provided but vision tower is not enabled (use --vision/--vision-path)')
+            if self.processor is None:
+                from welq.engine.qwen4_vision import load_processor
+                self.processor = load_processor(self.model_dir)
+            ex = processor_expand(self.processor, ids, images)
+            ids = ex['ids']
+            mm = dict(pixel_values=ex['pixel_values'], image_grid_thw=ex['image_grid_thw'],
+                      mm_token_type_ids=ex['mm_token_type_ids'])
+            hist_len = len(ids)
+        else:
+            hist_len = len(hist_ids)
         initial_think = bool(ids and ids[-1] == THINK_O)
-        return ids, len(hist_ids), initial_think, tools
+        return ids, hist_len, initial_think, tools, mm
 
     def _encode_chat(self, req):
         return self._encode_chat_split(req)[0]
@@ -290,13 +315,15 @@ class WELQServer:
                                    presence_penalty, seen)
 
     def _gen_tokens(self, ids, hist_len, max_tokens, temperature, top_p, top_k,
-                    presence_penalty, seed, info, bypass_cache=False):
+                    presence_penalty, seed, info, bypass_cache=False, mm=None):
         if max_tokens <= 0:
             return
         short_fast = len(ids) <= 48
         use_mtp = (self.session is not None and presence_penalty == 0.0 and not short_fast)
+        if mm is not None:
+            bypass_cache = True
         if use_mtp:
-            cache = None if bypass_cache else self.cache
+            cache = None if (bypass_cache or mm is not None) else self.cache
             cached = 0
             if cache is not None:
                 slot = cache.find(ids, mtp=self.session.mtp)
@@ -313,7 +340,7 @@ class WELQServer:
                     ids, chunk_size=self.args.chunk_size, cache=cache,
                     snapshot_split=None, sync=True, sample=sampled,
                     temperature=temperature, top_p=top_p, top_k=top_k,
-                    generator=gen, segment_size=None))
+                    generator=gen, segment_size=None, mm=mm))
             info['cached_tokens'] = cached; info['mtp_spec'] = True
             info['prefill_s'] = time.perf_counter() - t0
             yield pending, dict(cached_tokens=cached, mtp_spec=True, first=True)
@@ -339,9 +366,9 @@ class WELQServer:
             return
         # Direct B=1 fallback (short prompt fast path, no MTP, or presence_penalty != 0).
         cached = 0
-        if not short_fast and self.session is not None and self.cache is not None:
+        if mm is None and not short_fast and self.session is not None and self.cache is not None:
             self.cache.clear()
-        if (not short_fast) and self.cache is not None and self.session is None and not bypass_cache:
+        if (not short_fast) and self.cache is not None and self.session is None and not bypass_cache and mm is None:
             slot = self.cache.find(ids, mtp=None) if 0 < hist_len < len(ids) else None
             prefix = int(slot['tokens'].shape[0]) if slot is not None else 0
             if slot is not None:
@@ -369,7 +396,10 @@ class WELQServer:
                 prev_cap_h = bool(getattr(self.eng, 'capture_h_stack', False))
                 self.eng.capture_h_stack = False
                 try:
-                    self.eng.prefill_chunked(ids, chunk_size=self.args.chunk_size)
+                    if mm is not None:
+                        self.eng.prefill_multimodal(ids, chunk_size=self.args.chunk_size, **mm)
+                    else:
+                        self.eng.prefill_chunked(ids, chunk_size=self.args.chunk_size)
                 finally:
                     self.eng.capture_h_stack = prev_cap_h
         torch.cuda.synchronize()
@@ -400,7 +430,7 @@ class WELQServer:
                 seen.add(tok)
 
     def generate(self, req):
-        ids, hist_len, initial_think, tools = self._encode_chat_split(req)
+        ids, hist_len, initial_think, tools, mm = self._encode_chat_split(req)
         if len(ids) > self.args.max_ctx:
             raise ValueError(f'prompt tokens {len(ids)} > max_ctx {self.args.max_ctx}')
         max_tokens = int(req.get('max_tokens') or req.get('max_completion_tokens') or self.args.default_max_tokens)
@@ -412,13 +442,15 @@ class WELQServer:
         presence_penalty = float(req.get('presence_penalty', 0.0) or 0.0)
         stream = bool(req.get('stream', False))
         seed = req.get('seed', None)
-        return ids, hist_len, initial_think, tools, max_tokens, stream, (temperature, top_p, top_k, presence_penalty, seed)
+        return ids, hist_len, initial_think, tools, max_tokens, stream, (temperature, top_p, top_k, presence_penalty, seed), mm
 
     def health_obj(self):
         cache = self.cache
         return dict(status='ok', checkpoint=str(self.args.checkpoint), kv_dtype=self.args.kv_dtype,
                     max_ctx=int(self.args.max_ctx), mtp_enabled=bool(self.session is not None),
                     mtp=bool(self.mtp is not None), draft_k=int(self.args.draft_k),
+                    vision_enabled=bool(self.vision_enabled),
+                    vision_loaded=bool(getattr(self.eng, 'vision', None) is not None),
                     prefix_cache_enabled=bool(cache is not None),
                     prefix_cache_hits=int(cache.hits) if cache is not None else 0,
                     prefix_cache_misses=int(cache.misses) if cache is not None else 0,
@@ -466,7 +498,7 @@ class WELQServer:
                     req = json.loads(raw.decode('utf-8'))
                     t_start = time.perf_counter()
                     bypass_cache = self.headers.get('X-Welq-Bypass-Cache', '') not in ('', '0', 'false', 'False')
-                    ids, hist_len, initial_think, tools, max_tokens, stream, params = server_self.generate(req)
+                    ids, hist_len, initial_think, tools, max_tokens, stream, params, mm = server_self.generate(req)
                     temperature, top_p, top_k, presence_penalty, seed = params
                     parse_tools = bool(tools)
                     cid = 'chatcmpl-' + uuid.uuid4().hex[:24]
@@ -476,7 +508,7 @@ class WELQServer:
                     with server_self.lock:
                         gen = server_self._gen_tokens(ids, hist_len, max_tokens, temperature, top_p,
                                                       top_k, presence_penalty, seed, info,
-                                                      bypass_cache=bypass_cache)
+                                                      bypass_cache=bypass_cache, mm=mm)
                         if not stream:
                             raw_toks = []; out_ids = []; first_t = None; cached_tokens = 0
                             mtp_spec = False
@@ -619,6 +651,8 @@ def main(argv=None):
     ap.add_argument('--port', type=int, default=8080)
     ap.add_argument('--max-ctx', type=int, default=8192)
     ap.add_argument('--kv-dtype', choices=['bf16', 'fp8', 'int4'], default='bf16')
+    ap.add_argument('--vision', action='store_true', help='Enable shared Qwen4 vision tower for image_url inputs')
+    ap.add_argument('--vision-path', default=None, help='Path to shared vision_welq.pt (default: WELQ_VISION_PATH or ./vision_welq.pt)')
     ap.add_argument('--chunk-size', type=int, default=256)
     ap.add_argument('--mtp', action='store_true', help='Enable native MTP speculative decoding')
     ap.add_argument('--mtp-path', default=None,

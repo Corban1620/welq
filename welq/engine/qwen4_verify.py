@@ -59,6 +59,10 @@ class Qwen4Verify:
         self.xrot_out_m = f((self.M, 4096))
         self.qbuf = f(4096); self.gatebuf = f(4096); self.qidx = f(512); self.qsa_scores = f(eng.max_groups)
         self.qsa_sel = torch.empty(2051, dtype=torch.int32, device=dev)
+        # exp132 batched M-query QSA select (one shared group_keys pass, M parallel select blocks)
+        self.qbuf_m = f((self.M, 4096)); self.gatebuf_m = f((self.M, 4096))
+        self.qidx_m = f((self.M, 512)); self.qsa_scores_m = f((self.M, eng.max_groups))
+        self.qsa_sel_m = torch.empty((self.M, 2051), dtype=torch.int32, device=dev)
         self.qsa_pacc = f(16 * 32 * 256); self.qsa_pm = f(16 * 32); self.qsa_pl = f(16 * 32)
         self.attn_raw = f(4096)
         # mlp
@@ -307,21 +311,26 @@ class Qwen4Verify:
                                        self.part_v, vp['su'], sg[512], self.vproj_m, 512, vp['sk'], M)
                 sqk = self.save_qk_full[qi]
                 ext.gemv_int8_mr(self.mixed_m, lay['idx_q'], lay['idx_scale'], sqk, 640, 2048, M)
+                # exp132: run all M post_fused first (KV/tail/group_keys sequential update;
+                # group_keys changes only at slot3 of a group, which is excluded from earlier
+                # tokens' G_t bound), then one batched M-query score+parallel select.
                 for t in range(M):
                     pos_t = self.pos_m[t:t + 1]
                     ext.qsa_post_fused(self.qproj_m[t], lay['q_norm_w'], self.kproj_m[t], self.vproj_m[t],
                                        lay['k_norm_w'], eng.cos_tab, eng.sin_tab, pos_t,
                                        lay['kcache'], lay['vcache'], lay['kscale'], lay['vscale'],
-                                       self.qbuf, self.gatebuf, sqk[t], lay['idx_qln'],
-                                       lay['idx_kln'], self.qidx, lay['tail'], lay['group_keys'],
+                                       self.qbuf_m[t], self.gatebuf_m[t], sqk[t], lay['idx_qln'],
+                                       lay['idx_kln'], self.qidx_m[t], lay['tail'], lay['group_keys'],
                                        eps, eng.kv_mode)
-                    ext.qsa_select(self.qidx, lay['group_keys'], self.qsa_scores, pos_t, self.qsa_sel,
-                                   eng.max_groups, eng.hc_bar_count, eng.hc_bar_gen)
-                    ext.qsa_attn_pass1(self.qbuf, lay['kcache'], lay['vcache'], lay['kscale'],
-                                       lay['vscale'], self.qsa_sel, pos_t, self.qsa_pacc,
+                ext.qsa_select_m(self.qidx_m, lay['group_keys'], self.qsa_scores_m, self.pos_m,
+                                 self.qsa_sel_m, eng.max_groups, M)
+                for t in range(M):
+                    pos_t = self.pos_m[t:t + 1]
+                    ext.qsa_attn_pass1(self.qbuf_m[t], lay['kcache'], lay['vcache'], lay['kscale'],
+                                       lay['vscale'], self.qsa_sel_m[t], pos_t, self.qsa_pacc,
                                        self.qsa_pm, self.qsa_pl, eng.kv_mode)
                     ext.qsa_attn_pass2(self.qsa_pacc, self.qsa_pm, self.qsa_pl, self.attn_raw)
-                    ext.gate_prewht4096(self.attn_raw, self.gatebuf, sg4096, self.xrot_out_m[t])
+                    ext.gate_prewht4096(self.attn_raw, self.gatebuf_m[t], sg4096, self.xrot_out_m[t])
                 ext.dense_mr(op['packed'], op['su'], self.xrot_out_m, op['sv'], self.part_buf,
                              eng.lut10, 2048, 4096, op['sk'], M)
                 ext.dense_epi_addinj_mr(self.part_buf, op['su'], sg2048, self.h_m, self.inj_m,

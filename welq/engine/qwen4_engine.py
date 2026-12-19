@@ -132,7 +132,7 @@ class EngineNgEmbedding(torch.nn.Module):
 
 class Qwen4Engine:
     def __init__(self, ckpt_dir=None, device='cuda:0', max_ctx=8192, kv_dtype='fp32', verbose=True,
-                 model_dir=None):
+                 model_dir=None, vision_path=None):
         if ckpt_dir is None:
             ckpt_dir = os.environ.get('WELQ_CHECKPOINT')
             if not ckpt_dir:
@@ -147,7 +147,7 @@ class Qwen4Engine:
         except Exception:
             pass
         self.max_ctx = int(max_ctx)
-        assert 128 <= self.max_ctx <= 262144, 'max_ctx must be in [128, 262144]'
+        assert 128 <= self.max_ctx <= 266240, 'max_ctx must be in [128, 266240]'
         self.kv_dtype = str(kv_dtype).lower()
         assert self.kv_dtype in ('fp32', 'bf16', 'fp8', 'int4'), self.kv_dtype
         self.kv_mode = {'fp32': 0, 'bf16': 1, 'fp8': 2, 'int4': 3}[self.kv_dtype]
@@ -177,11 +177,22 @@ class Qwen4Engine:
         root_cfg = AutoConfig.from_pretrained(str(self.model_dir), trust_remote_code=True)
         cfg = root_cfg.text_config if hasattr(root_cfg, 'text_config') and root_cfg.text_config is not None else root_cfg
         inv, _scale = Qwen4MoeTextRotaryEmbedding.compute_default_rope_parameters(cfg)
+        self.rope_inv_freq = inv.to(dev, dtype=torch.float32).contiguous()
+        self.rope_mrope_section = tuple(cfg.rope_parameters.get('mrope_section', [11, 11, 10]))
         freqs = (torch.arange(self.max_ctx + 8, device=dev, dtype=torch.float32)[:, None]
-                 * inv.to(dev, dtype=torch.float32)[None, :])
+                 * self.rope_inv_freq[None, :])
         cos32 = freqs.cos().to(torch.float32); sin32 = freqs.sin().to(torch.float32)
         self.cos_tab = torch.cat((cos32, cos32), dim=-1).contiguous()
         self.sin_tab = torch.cat((sin32, sin32), dim=-1).contiguous()
+        self.image_token_id = int(getattr(root_cfg, 'image_token_id', 248056))
+        vcfg = getattr(root_cfg, 'vision_config', None)
+        self.vision_spatial_merge_size = int(getattr(vcfg, 'spatial_merge_size', 2))
+        self.vision_path = Path(vision_path) if vision_path else None
+        self.vision = None
+        self.vision_error = None
+        self._rope_modified = False
+        self._mm_pending = None
+        self._mm_info = None
         # ---- embedding, lm_head, Engram ----
         emb_mm = np.memmap(str(self.ckpt_dir / 'embed_tokens.bin'), dtype=np.uint16, mode='r', shape=(248320, 2048))
         self.embed = torch.from_numpy(np.asarray(emb_mm).copy()).view(torch.int16).to(dev).contiguous()
@@ -553,6 +564,10 @@ class Qwen4Engine:
 
     # ---------------- state / pre-step ----------------
     def reset_state(self):
+        if getattr(self, '_rope_modified', False):
+            from .qwen4_vision import restore_base_rope
+            restore_base_rope(self)
+        self._mm_pending = None
         for lay in self.layers:
             if lay['type'] == 'gdn':
                 lay['ssm_state'].zero_(); lay['conv_state'].zero_()
@@ -788,6 +803,37 @@ class Qwen4Engine:
     def prefill_chunked(self, token_ids, chunk_size=128, resume=False):
         from welq.engine.qwen4_prefill import prefill_chunked as _pc
         return _pc(self, token_ids, chunk_size=chunk_size, resume=resume)
+
+    def load_vision(self, vision_path=None):
+        if self.vision is not None:
+            return self.vision
+        p = Path(vision_path) if vision_path else self.vision_path
+        if p is None:
+            from .qwen4_vision import default_vision_path
+            p = default_vision_path()
+        if not p.exists():
+            raise FileNotFoundError(f'vision_welq.pt not found: {p}')
+        from .qwen4_vision import load_vision_tower
+        self.vision = load_vision_tower(p, self.model_dir, device=self.device)
+        self.vision_path = p
+        return self.vision
+
+    def prepare_multimodal(self, token_ids, pixel_values=None, image_grid_thw=None,
+                           mm_token_type_ids=None, image_features=None, processor=None, images=None):
+        from .qwen4_vision import prepare_engine_multimodal
+        return prepare_engine_multimodal(
+            self, [int(x) for x in token_ids], pixel_values=pixel_values,
+            image_grid_thw=image_grid_thw, mm_token_type_ids=mm_token_type_ids,
+            image_features=image_features, processor=processor, images=images)
+
+    def prefill_multimodal(self, token_ids, pixel_values=None, image_grid_thw=None,
+                           mm_token_type_ids=None, image_features=None, processor=None,
+                           images=None, chunk_size=256):
+        ids = [int(x) for x in token_ids]
+        self.prepare_multimodal(ids, pixel_values=pixel_values, image_grid_thw=image_grid_thw,
+                                mm_token_type_ids=mm_token_type_ids,
+                                image_features=image_features, processor=processor, images=images)
+        return self.prefill_chunked(ids, chunk_size=chunk_size, resume=False)
 
     def get_argmax(self):
         return int(self.argmax_out.item())

@@ -1,0 +1,4 @@
+{"G": 8192, "kind": "step1_indexer132", "max_pos": 32770, "pass_all": true, "tail_match": true, "top512_match": true}
+{"G": 16384, "kind": "step1_indexer132", "max_pos": 65539, "pass_all": true, "tail_match": true, "top512_match": true}
+{"G": 32768, "kind": "step1_indexer132", "max_pos": 131075, "pass_all": true, "tail_match": true, "top512_match": true}
+{"G": 65536, "kind": "step1_indexer132", "max_pos": 262143, "pass_all": true, "tail_match": true, "top512_match": true}

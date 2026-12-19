@@ -132,7 +132,7 @@ class Qwen4SpecSession:
     def prefill_cached(self, token_ids, chunk_size=256, cache=None,
                        snapshot_split=None, sync=True, sample=False,
                        temperature=0.6, top_p=0.95, top_k=0, generator=None,
-                       segment_size=None):
+                       segment_size=None, mm=None):
         ids = [int(x) for x in token_ids]
         L = len(ids)
         if L == 0:
@@ -140,7 +140,13 @@ class Qwen4SpecSession:
         self.prompt_ids = ids
         eng = self.eng
         mtp = self.mtp
+        mm_on = mm is not None
+        if mm_on:
+            # multimodal prompt: no prefix-cache reuse (image content is not in ids)
+            cache = None
         seg = None if segment_size is None else int(segment_size)
+        if mm_on:
+            seg = None
         if seg is not None:
             assert seg > 0
         if cache is None:
@@ -172,6 +178,8 @@ class Qwen4SpecSession:
             if self._graphs_ready:
                 mtp.ensure_cache()
                 mtp.reset_state()
+            if mm_on:
+                eng.prepare_multimodal(ids, **mm)
             if seg is not None and split == L and L >= 4096:
                 self._cold_segmented_deferred(ids, chunk_size, seg, sync=sync)
                 if cache is not None:

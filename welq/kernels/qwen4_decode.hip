@@ -3215,68 +3215,94 @@ __global__ void __launch_bounds__(128) qsa_indexer_k_update_kernel(const float* 
 __global__ void __launch_bounds__(256) qsa_scores_kernel(const float* __restrict__ qidx,
         const float* __restrict__ group_keys, const int32_t* __restrict__ pos_buf,
         float* __restrict__ scores, int max_groups){
-  int g=blockIdx.x*256+threadIdx.x;
-  int pos=pos_buf[0];
-  int G=(pos+1)>>2;
-  if(G<=512) return;
-  if(G>max_groups) G=max_groups;
-  if(g>=G) return;
-  const float* kg=group_keys+(size_t)g*128;
-  float s=0.f;
-  for(int h=0;h<4;h++){
-    const float* qh=qidx+h*128;
-    float d=0.f;
-    for(int i=0;i<128;i++) d += qh[i]*kg[i];
-    if(d>0.f) s+=d;
-  }
-  scores[g]=s*0.08838834764831845f;
-}
-
-__global__ void __launch_bounds__(256) qsa_select_sort_kernel(const float* __restrict__ scores,
-        const int32_t* __restrict__ pos_buf, int32_t* __restrict__ sel_idx, int max_groups){
+  // exp132 long-context optimization: one warp per group with coalesced float4 loads.
+  // (The original thread-per-group kernel read 128-float rows with stride-512B across
+  // lanes, wasting ~8x memory bandwidth at 256K G=65,536.)
   int tid=threadIdx.x;
   int pos=pos_buf[0];
   int G=(pos+1)>>2;
   if(G<=512) return;
   if(G>max_groups) G=max_groups;
-  // exp131 long-context: read scores directly from global memory (supports G up to
-  // max_ctx/4, no fixed 8208-entry shared array); radix-select top-512 groups.
-  // Ties at the cutoff are broken by ascending group index.
+  int warp=tid>>5, lane=tid&31;
+  const float4* q0=(const float4*)(qidx+0*128);
+  const float4* q1=(const float4*)(qidx+1*128);
+  const float4* q2=(const float4*)(qidx+2*128);
+  const float4* q3=(const float4*)(qidx+3*128);
+  float4 a0=q0[lane], a1=q1[lane], a2=q2[lane], a3=q3[lane];
+  int stride=gridDim.x*8;
+  for(int g=blockIdx.x*8+warp; g<G; g+=stride){
+    const float4* kp=(const float4*)(group_keys+(size_t)g*128+lane*4);
+    float4 k=*kp;
+    float d0=a0.x*k.x+a0.y*k.y+a0.z*k.z+a0.w*k.w;
+    float d1=a1.x*k.x+a1.y*k.y+a1.z*k.z+a1.w*k.w;
+    float d2=a2.x*k.x+a2.y*k.y+a2.z*k.z+a2.w*k.w;
+    float d3=a3.x*k.x+a3.y*k.y+a3.z*k.z+a3.w*k.w;
+    d0=warp_all_sum(d0); d1=warp_all_sum(d1); d2=warp_all_sum(d2); d3=warp_all_sum(d3);
+    if(lane==0){
+      float sc=(d0>0.f?d0:0.f)+(d1>0.f?d1:0.f)+(d2>0.f?d2:0.f)+(d3>0.f?d3:0.f);
+      scores[g]=sc*0.08838834764831845f;
+    }
+  }
+}
+
+__global__ void __launch_bounds__(1024) qsa_select_sort_kernel(const float* __restrict__ scores_in,
+        const int32_t* __restrict__ pos_in, int32_t* __restrict__ sel_out, int max_groups, int qstride){
+  int tid=threadIdx.x;
+  const int NT=1024;
+  int q=blockIdx.x;
+  const float* scores=scores_in+(size_t)q*(size_t)qstride;
+  const int32_t* pos_buf=pos_in+q;
+  int32_t* sel_idx=sel_out+(size_t)q*2051;
+  int pos=pos_buf[0];
+  int G=(pos+1)>>2;
+  if(G<=512) return;
+  if(G>max_groups) G=max_groups;
+  // exp131/132 long-context: global scores + 1024-thread warp-private radix select.
+  __shared__ uint32_t wh[32][256];
   __shared__ uint32_t hist[256];
-  __shared__ uint32_t warp_tot[8];
+  __shared__ uint32_t warp_gt[32];
+  __shared__ uint32_t warp_eq[32];
   __shared__ uint32_t s_total_gt;
   __shared__ int s_bin;
   __shared__ uint32_t s_above;
+  int mywarp=tid>>5, lane=tid&31;
   uint32_t prefix=0u, krem=512u;
   for(int pass=0;pass<4;pass++){
     int shift=24-pass*8;
-    for(int i=tid;i<256;i+=256){ hist[i]=0u; }
+    for(int i=tid;i<32*256;i+=NT){ ((uint32_t*)wh)[i]=0u; }
     __syncthreads();
     uint32_t match_hi=(pass==0)?0u:(0xFFFFFFFFu << (shift+8));
-    for(int i=tid;i<G;i+=256){
+    for(int i=tid;i<G;i+=NT){
       uint32_t u=__float_as_uint(scores[i]);
       uint32_t key=(u & 0x80000000u) ? ~u : (u | 0x80000000u);
       if(pass==0 || (key & match_hi)==prefix){
-        atomicAdd(&hist[(key>>shift)&255u],1u);
+        atomicAdd(&wh[mywarp][(key>>shift)&255u],1u);
       }
     }
     __syncthreads();
+    if(tid<256){
+      uint32_t s0=0u;
+      #pragma unroll
+      for(int w=0;w<32;w++) s0+=wh[w][tid];
+      hist[tid]=s0;
+    }
+    __syncthreads();
     if(tid<32){
-      int lane=tid;
+      int ln=tid;
       uint32_t loc=0u;
       #pragma unroll
-      for(int j=0;j<8;j++){ loc += hist[255-(lane*8+j)]; }
+      for(int j=0;j<8;j++){ loc += hist[255-(ln*8+j)]; }
       uint32_t scan=loc;
       #pragma unroll
       for(int off=1;off<32;off<<=1){
         uint32_t v=__shfl_up(scan,off);
-        if(lane>=off) scan+=v;
+        if(ln>=off) scan+=v;
       }
       uint32_t prev=scan-loc;
       if(prev<krem && prev+loc>=krem){
         uint32_t cum=prev;
         for(int j=0;j<8;j++){
-          int bin=255-(lane*8+j);
+          int bin=255-(ln*8+j);
           uint32_t c=hist[bin];
           if(cum+c>=krem){ s_bin=bin; s_above=cum; break; }
           cum+=c;
@@ -3288,8 +3314,7 @@ __global__ void __launch_bounds__(256) qsa_select_sort_kernel(const float* __res
     krem -= s_above;
   }
   uint32_t cutoff=prefix;
-  // Count >cutoff (all selected) and ==cutoff (lowest indices fill remaining) per contiguous chunk.
-  int chunk=(G+255)/256;
+  int chunk=(G+NT-1)/NT;
   int lo=tid*chunk;
   int hi=lo+chunk; if(hi>G) hi=G;
   uint32_t ngt=0u, neq=0u;
@@ -3299,31 +3324,31 @@ __global__ void __launch_bounds__(256) qsa_select_sort_kernel(const float* __res
     if(key>cutoff) ngt++;
     else if(key==cutoff) neq++;
   }
-  uint32_t packed=ngt + (neq<<16);
-  uint32_t wscan=packed;
+  uint32_t wg=ngt, we=neq;
   #pragma unroll
   for(int off=1;off<32;off<<=1){
-    uint32_t v=__shfl_up(wscan,off);
-    if((tid&31)>=off) wscan+=v;
+    uint32_t vg=__shfl_up(wg,off);
+    uint32_t ve=__shfl_up(we,off);
+    if((tid&31)>=off){ wg+=vg; we+=ve; }
   }
-  if((tid&31)==31) warp_tot[tid>>5]=wscan;
+  if(lane==31){ warp_gt[mywarp]=wg; warp_eq[mywarp]=we; }
   __syncthreads();
   if(tid<32){
-    uint32_t v=(tid<8)?warp_tot[tid]:0u;
-    uint32_t sc=v;
+    uint32_t sg=warp_gt[tid], se=warp_eq[tid];
     #pragma unroll
     for(int off=1;off<32;off<<=1){
-      uint32_t vv=__shfl_up(sc,off);
-      if(tid>=off) sc+=vv;
+      uint32_t vv=__shfl_up(sg,off);
+      uint32_t vve=__shfl_up(se,off);
+      if(tid>=off){ sg+=vv; se+=vve; }
     }
-    if(tid<8) warp_tot[tid]=sc;
+    warp_gt[tid]=sg; warp_eq[tid]=se;
   }
   __syncthreads();
-  uint32_t base_w=(tid>=32)?warp_tot[(tid>>5)-1]:0u;
-  uint32_t excl=base_w + wscan - packed;
-  uint32_t gt_before=excl & 0xFFFFu;
-  uint32_t eq_before=excl>>16;
-  if(tid==255) s_total_gt=gt_before+ngt;
+  uint32_t base_g=(tid>=32)?warp_gt[(tid>>5)-1]:0u;
+  uint32_t base_e=(tid>=32)?warp_eq[(tid>>5)-1]:0u;
+  uint32_t gt_before=base_g + wg - ngt;
+  uint32_t eq_before=base_e + we - neq;
+  if(tid==NT-1) s_total_gt=gt_before+ngt;
   __syncthreads();
   uint32_t need=512u-s_total_gt;
   uint32_t out_pos=gt_before + (eq_before<need?eq_before:need);
@@ -3343,6 +3368,46 @@ __global__ void __launch_bounds__(256) qsa_select_sort_kernel(const float* __res
   }
   int tail=(pos+1)&3;
   if(tid<tail) sel_idx[2048+tid]=G*4+tid;
+}
+
+template<int M>
+__global__ void __launch_bounds__(256) qsa_scores_m_kernel(const float* __restrict__ qidx,
+        const float* __restrict__ group_keys, const int32_t* __restrict__ pos_buf,
+        float* __restrict__ scores, int max_groups){
+  int tid=threadIdx.x;
+  int warp=tid>>5, lane=tid&31;
+  int Gt[M]; int Gmax=0;
+  #pragma unroll
+  for(int t=0;t<M;t++){ Gt[t]=(pos_buf[t]+1)>>2; if(Gt[t]>Gmax) Gmax=Gt[t]; }
+  if(Gmax<=512) return;
+  if(Gmax>max_groups) Gmax=max_groups;
+  for(int t=0;t<M;t++){ if(Gt[t]>max_groups) Gt[t]=max_groups; }
+  float4 q[M][4];
+  #pragma unroll
+  for(int t=0;t<M;t++){
+    const float4* qb=(const float4*)(qidx+t*512);
+    #pragma unroll
+    for(int h=0;h<4;h++) q[t][h]=qb[h*32+lane];
+  }
+  int stride=gridDim.x*8;
+  for(int g=blockIdx.x*8+warp; g<Gmax; g+=stride){
+    const float4* kp=(const float4*)(group_keys+(size_t)g*128+lane*4);
+    float4 k=*kp;
+    #pragma unroll
+    for(int t=0;t<M;t++){
+      if(g<Gt[t]){
+        float d0=q[t][0].x*k.x+q[t][0].y*k.y+q[t][0].z*k.z+q[t][0].w*k.w;
+        float d1=q[t][1].x*k.x+q[t][1].y*k.y+q[t][1].z*k.z+q[t][1].w*k.w;
+        float d2=q[t][2].x*k.x+q[t][2].y*k.y+q[t][2].z*k.z+q[t][2].w*k.w;
+        float d3=q[t][3].x*k.x+q[t][3].y*k.y+q[t][3].z*k.z+q[t][3].w*k.w;
+        d0=warp_all_sum(d0); d1=warp_all_sum(d1); d2=warp_all_sum(d2); d3=warp_all_sum(d3);
+        if(lane==0){
+          float sc=(d0>0.f?d0:0.f)+(d1>0.f?d1:0.f)+(d2>0.f?d2:0.f)+(d3>0.f?d3:0.f);
+          scores[(size_t)t*max_groups+g]=sc*0.08838834764831845f;
+        }
+      }
+    }
+  }
 }
 
 __global__ void __launch_bounds__(256) qsa_select_fused_kernel(const float* __restrict__ scores,
@@ -3379,7 +3444,8 @@ __global__ void __launch_bounds__(256) qsa_select_fused_kernel(const float* __re
   // ascending group index (matching the prior bitonic/torch-topk selected set for relu zeros).
   __shared__ uint32_t keys[8208];
   __shared__ uint32_t hist[256];
-  __shared__ uint32_t warp_tot[8];
+  __shared__ uint32_t warp_gt[8];
+  __shared__ uint32_t warp_eq[8];
   __shared__ uint32_t s_total_gt;
   __shared__ int s_bin;
   __shared__ uint32_t s_above;
@@ -3438,30 +3504,34 @@ __global__ void __launch_bounds__(256) qsa_select_fused_kernel(const float* __re
     if(key>cutoff) ngt++;
     else if(key==cutoff) neq++;
   }
-  uint32_t packed=ngt + (neq<<16);
-  uint32_t wscan=packed;
+  // exp132: 32-bit gt/eq scans (supports G up to 65536 at 256K context without
+  // 16-bit packing overflow).
+  uint32_t wg=ngt, we=neq;
   #pragma unroll
   for(int off=1;off<32;off<<=1){
-    uint32_t v=__shfl_up(wscan,off);
-    if((tid&31)>=off) wscan+=v;
+    uint32_t vg=__shfl_up(wg,off);
+    uint32_t ve=__shfl_up(we,off);
+    if((tid&31)>=off){ wg+=vg; we+=ve; }
   }
-  if((tid&31)==31) warp_tot[tid>>5]=wscan;
+  if((tid&31)==31){ warp_gt[tid>>5]=wg; warp_eq[tid>>5]=we; }
   __syncthreads();
   if(tid<32){
-    uint32_t v=(tid<8)?warp_tot[tid]:0u;
-    uint32_t sc=v;
+    uint32_t vg=(tid<8)?warp_gt[tid]:0u;
+    uint32_t ve=(tid<8)?warp_eq[tid]:0u;
+    uint32_t sg=vg, se=ve;
     #pragma unroll
     for(int off=1;off<32;off<<=1){
-      uint32_t vv=__shfl_up(sc,off);
-      if(tid>=off) sc+=vv;
+      uint32_t vv=__shfl_up(sg,off);
+      uint32_t vve=__shfl_up(se,off);
+      if(tid>=off){ sg+=vv; se+=vve; }
     }
-    if(tid<8) warp_tot[tid]=sc;
+    if(tid<8){ warp_gt[tid]=sg; warp_eq[tid]=se; }
   }
   __syncthreads();
-  uint32_t base_w=(tid>=32)?warp_tot[(tid>>5)-1]:0u;
-  uint32_t excl=base_w + wscan - packed;
-  uint32_t gt_before=excl & 0xFFFFu;
-  uint32_t eq_before=excl>>16;
+  uint32_t base_g=(tid>=32)?warp_gt[(tid>>5)-1]:0u;
+  uint32_t base_e=(tid>=32)?warp_eq[(tid>>5)-1]:0u;
+  uint32_t gt_before=base_g + wg - ngt;
+  uint32_t eq_before=base_e + we - neq;
   if(tid==255) s_total_gt=gt_before+ngt;
   __syncthreads();
   uint32_t need=512u-s_total_gt;
@@ -5108,9 +5178,24 @@ void launch_qsa_select(torch::Tensor qidx, torch::Tensor gk, torch::Tensor score
       gk.data_ptr<float>(),pos.data_ptr<int32_t>(),sel.data_ptr<int32_t>(),(int)maxg,
       bc.data_ptr<int>(),bg.data_ptr<int>());
   } else {
-    qsa_scores_kernel<<<ns,256,0,st>>>(qidx.data_ptr<float>(),gk.data_ptr<float>(),pos.data_ptr<int32_t>(),scores.data_ptr<float>(),(int)maxg);
-    qsa_select_sort_kernel<<<1,256,0,st>>>(scores.data_ptr<float>(),pos.data_ptr<int32_t>(),sel.data_ptr<int32_t>(),(int)maxg);
+    int nsw=(int)((maxg+7)/8); if(nsw<1) nsw=1; if(nsw>2048) nsw=2048;
+    qsa_scores_kernel<<<nsw,256,0,st>>>(qidx.data_ptr<float>(),gk.data_ptr<float>(),pos.data_ptr<int32_t>(),scores.data_ptr<float>(),(int)maxg);
+    qsa_select_sort_kernel<<<1,1024,0,st>>>(scores.data_ptr<float>(),pos.data_ptr<int32_t>(),sel.data_ptr<int32_t>(),(int)maxg,(int)maxg);
   }
+}
+void launch_qsa_select_m(torch::Tensor qidx, torch::Tensor gk, torch::Tensor scores, torch::Tensor pos,
+    torch::Tensor sel, int64_t maxg, int64_t M){
+  hipStream_t st=cur_stream();
+  int nsw=(int)((maxg+7)/8); if(nsw<1) nsw=1; if(nsw>2048) nsw=2048;
+  int mm=(int)M;
+  if(mm==2){
+    qsa_scores_m_kernel<2><<<nsw,256,0,st>>>(qidx.data_ptr<float>(),gk.data_ptr<float>(),pos.data_ptr<int32_t>(),scores.data_ptr<float>(),(int)maxg);
+  } else if(mm==3){
+    qsa_scores_m_kernel<3><<<nsw,256,0,st>>>(qidx.data_ptr<float>(),gk.data_ptr<float>(),pos.data_ptr<int32_t>(),scores.data_ptr<float>(),(int)maxg);
+  } else {
+    qsa_scores_m_kernel<4><<<nsw,256,0,st>>>(qidx.data_ptr<float>(),gk.data_ptr<float>(),pos.data_ptr<int32_t>(),scores.data_ptr<float>(),(int)maxg);
+  }
+  qsa_select_sort_kernel<<<mm,1024,0,st>>>(scores.data_ptr<float>(),pos.data_ptr<int32_t>(),sel.data_ptr<int32_t>(),(int)maxg,(int)maxg);
 }
 void launch_qsa_attn_pass1(torch::Tensor qbuf, torch::Tensor kc, torch::Tensor vc, torch::Tensor ks, torch::Tensor vs,
     torch::Tensor sel, torch::Tensor pos, torch::Tensor pacc, torch::Tensor pm, torch::Tensor pl, int64_t kv_mode){
@@ -7125,6 +7210,7 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m){
   m.def("qsa_indexer_q",&launch_qsa_indexer_q);
   m.def("qsa_indexer_k_update",&launch_qsa_indexer_k_update);
   m.def("qsa_select",&launch_qsa_select);
+  m.def("qsa_select_m",&launch_qsa_select_m);
   m.def("qsa_epi3_idx",&launch_qsa_epi3_idx);
   m.def("qsa_post_fused",&launch_qsa_post_fused);
   m.def("qsa_tail_replay",&launch_qsa_tail_replay);

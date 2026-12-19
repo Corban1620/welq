@@ -1,0 +1,1 @@
+{"budget_bytes": 912680550, "budget_gib": 0.85, "dtype": "bfloat16", "file_bytes": 893244337, "file_gib": 0.831899, "kind": "vision_build132", "n_params": 446571248, "n_tensors": 333, "pass_size": true, "path": "exp_opt/exp_opt132/work/vision_welq.pt", "raw_visual_bytes": 893142496, "shared_across": ["v127", "v128"], "zero_backbone_changes": true}
