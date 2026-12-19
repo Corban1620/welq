@@ -19,3 +19,7 @@ welq = "welq.cli:entry"
 
 [tool.setuptools.packages.find]
 include = ["welq*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["gpu: live RX 9070 XT / CUDA-RDNA4 integration test"]

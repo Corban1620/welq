@@ -48,9 +48,20 @@ def _load_tok(model_dir):
     return load_qwen4_tokenizer(model_dir)
 
 
-def _resolve_mtp_path(arg):
-    p = arg or os.environ.get('WELQ_MTP_PATH') or str(ROOT / 'mtp_welq.pt')
-    return Path(p)
+def _resolve_mtp_path(arg, ckpt_dir=None):
+    if arg:
+        return Path(arg)
+    env = os.environ.get('WELQ_MTP_PATH')
+    if env:
+        return Path(env)
+    if ckpt_dir is not None:
+        sp = Path(ckpt_dir) / 'mtp_welq.safetensors'
+        if sp.exists():
+            return sp
+        pp = Path(ckpt_dir) / 'mtp_welq.pt'
+        if pp.exists():
+            return pp
+    return ROOT / 'mtp_welq.pt'
 
 
 def _add_engine_args(ap, include_prompt=True, include_bench=False):
@@ -76,7 +87,9 @@ def _add_engine_args(ap, include_prompt=True, include_bench=False):
                     help='Local image path for multimodal prompt (repeatable)')
     ap.add_argument('--vision', action='store_true', help='Enable shared Qwen4 vision tower for --image')
     ap.add_argument('--vision-path', default=None,
-                    help='Path to shared vision_welq.pt (default: $WELQ_VISION_PATH or ./vision_welq.pt)')
+                    help='Path to shared vision_welq.pt or vision_welq.safetensors')
+    ap.add_argument('--vision-cpu-offload', action='store_true',
+                    help='Keep vision tower in pinned host RAM and stage to GPU only during image encode')
 
 
 def _build_and_run(args, tok, eng, spec, ids, decode_sampled=False, mm=None):
@@ -162,12 +175,14 @@ def _run_cmd(args):
     t_load = time.perf_counter()
     eng = Qwen4Engine(args.checkpoint, max_ctx=args.max_ctx, kv_dtype=args.kv_dtype,
                       verbose=False, model_dir=model_dir, vision_path=vp)
+    if getattr(args, 'vision_cpu_offload', False) and (getattr(args, 'image', None) or getattr(args, 'vision', False)):
+        eng.load_vision(cpu_offload=True)
     eng.reset_state(); eng.capture_graph(); eng.reset_state()
     spec = None
     if args.mtp:
         from welq.engine.qwen4_mtp import Qwen4MTP
         from welq.engine.qwen4_spec import Qwen4SpecSession
-        mp = _resolve_mtp_path(args.mtp_path)
+        mp = _resolve_mtp_path(args.mtp_path, args.checkpoint)
         if not mp.exists():
             raise SystemExit(f'MTP checkpoint not found: {mp} (pass --mtp-path or set WELQ_MTP_PATH)')
         mtp_kv = 3 if args.kv_dtype == 'int4' else 1
@@ -233,6 +248,8 @@ def _chat_cmd(args):
         vp = str(default_vision_path())
     eng = Qwen4Engine(args.checkpoint, max_ctx=args.max_ctx, kv_dtype=args.kv_dtype,
                       verbose=False, model_dir=model_dir, vision_path=vp)
+    if getattr(args, 'vision_cpu_offload', False) and (getattr(args, 'image', None) or getattr(args, 'vision', False)):
+        eng.load_vision(cpu_offload=True)
     eng.reset_state(); eng.capture_graph(); eng.reset_state()
     sampler = None
     if not args.greedy:
@@ -314,22 +331,60 @@ def _chat_cmd(args):
     return 0
 
 
+def _convert_cmd(args):
+    from welq.io.checkpoint import convert_checkpoint
+    summary = convert_checkpoint(args.src, args.dst, verify=args.verify,
+                                in_place_stream=args.in_place_stream,
+                                mtp_src=args.mtp_src, vision_src=args.vision_src,
+                                progress=True)
+    print(f"converted {summary['n_layers']} layers, {summary['n_files']} files, "
+          f"{summary['total_bytes'] / 2**30:.2f} GiB -> {summary['dst']} "
+          f"({summary['elapsed_s']:.1f}s, verify={summary['verify']})", flush=True)
+    return 0
+
+
+def _pull_cmd(args):
+    from welq.io.checkpoint import pull_hf_checkpoint
+    res = pull_hf_checkpoint(args.repo_id, args.dst, revision=args.revision, token=args.token)
+    print(f"pulled {res['repo_id']} -> {res['dst']} verified={res['verified']}", flush=True)
+    return 0 if res['verified'] or res['verify'] is None else 2
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv or argv[0] in ('-h', '--help'):
         ap = argparse.ArgumentParser(
             prog='welq', description='Native WELQ Qwen4-35B-A3B engine CLI',
-            epilog='Subcommands: welq run | bench | chat | serve  (use <cmd> --help for options)')
-        ap.add_argument('subcommand', choices=['run', 'bench', 'chat', 'serve'],
-                        help='run=one-shot decode, bench=decode+benchmark, chat=interactive, serve=OpenAI HTTP server')
+            epilog='Subcommands: welq run | bench | chat | serve | convert | pull')
+        ap.add_argument('subcommand', choices=['run', 'bench', 'chat', 'serve', 'convert', 'pull'],
+                        help='run=decode, bench=decode+benchmark, chat=interactive, serve=OpenAI server, convert=pt->safetensors, pull=HF download')
         print(ap.format_help(), end='')
         return 0
-    if argv[0] in ('run', 'bench', 'chat', 'serve'):
+    if argv[0] in ('run', 'bench', 'chat', 'serve', 'convert', 'pull'):
         cmd = argv[0]; rest = argv[1:]
     elif not argv[0].startswith('-'):
-        raise SystemExit(f"unknown command {argv[0]!r}; choose from run, bench, chat, serve")
+        raise SystemExit(f"unknown command {argv[0]!r}; choose from run, bench, chat, serve, convert, pull")
     else:
         cmd = 'run'; rest = argv
+    if cmd == 'convert':
+        ap = argparse.ArgumentParser(prog='welq convert', description='Stream legacy .pt checkpoint to zero-pickle safetensors directory')
+        ap.add_argument('--src', required=True)
+        ap.add_argument('--dst', required=True)
+        ap.add_argument('--in-place-stream', action='store_true',
+                        help='Explicit low-memory chunked streaming mode (source is never mutated)')
+        ap.add_argument('--verify', action='store_true', help='Reload every written safetensors and assert bit-exactness')
+        ap.add_argument('--mtp-src', default=None, help='Optional mtp_welq.pt to embed as mtp_welq.safetensors')
+        ap.add_argument('--vision-src', default=None, help='Optional vision_welq.pt to embed as vision_welq.safetensors')
+        args = ap.parse_args(rest)
+        return _convert_cmd(args)
+    if cmd == 'pull':
+        ap = argparse.ArgumentParser(prog='welq pull', description='Download a WELQ safetensors checkpoint from HuggingFace Hub')
+        ap.add_argument('repo_id')
+        ap.add_argument('--dst', required=True)
+        ap.add_argument('--revision', default=None)
+        ap.add_argument('--token', default=None)
+        args = ap.parse_args(rest)
+        return _pull_cmd(args)
     if cmd == 'serve':
         from welq.server import main as server_main
         return server_main(rest)

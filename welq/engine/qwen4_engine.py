@@ -17,6 +17,8 @@ from pathlib import Path
 import numpy as np
 import torch
 from torch.utils.cpp_extension import load as _cpp_load
+from welq.io.checkpoint import (is_safetensors_dir, load_struct_safetensors,
+                                load_lm_head_safe, load_any_struct)
 
 ROOT = Path(__file__).resolve().parents[2]
 EOS = 248044
@@ -193,22 +195,42 @@ class Qwen4Engine:
         self._rope_modified = False
         self._mm_pending = None
         self._mm_info = None
-        # ---- embedding, lm_head, Engram ----
-        emb_mm = np.memmap(str(self.ckpt_dir / 'embed_tokens.bin'), dtype=np.uint16, mode='r', shape=(248320, 2048))
-        self.embed = torch.from_numpy(np.asarray(emb_mm).copy()).view(torch.int16).to(dev).contiguous()
-        del emb_mm
-        lm_meta = json.load(open(self.ckpt_dir / 'lm_head_meta.json'))
-        self.V = int(lm_meta['rows']); self.Hdim = int(lm_meta['cols'])
-        lm_path = Path(lm_meta['file']) if Path(lm_meta['file']).exists() else (self.ckpt_dir / 'lm_head_int6.bin')
-        raw_mm = np.memmap(str(lm_path), dtype=np.uint8, mode='r')
-        pb = int(lm_meta['payload_bytes']); so = int(lm_meta['scales_offset'])
-        self.lm_payload = torch.from_numpy(np.asarray(raw_mm[:pb]).reshape(self.V, self.Hdim * 6 // 8).copy()).to(dev).contiguous()
-        self.lm_scales = torch.from_numpy(np.asarray(raw_mm[so:so + self.V * 2]).copy()).view(torch.float16).reshape(self.V).to(dev).contiguous()
-        del raw_mm
+        # ---- embedding, lm_head, Engram (legacy .pt dir OR zero-pickle safetensors dir) ----
+        self.safe_format = is_safetensors_dir(self.ckpt_dir)
+        self._non_layer_cache = None
+        if self.safe_format:
+            nl = load_struct_safetensors(self.ckpt_dir / 'non_layer.safetensors')
+            self._non_layer_cache = nl
+            embed_t = nl['embed_tokens']
+            self.embed = embed_t.view(torch.int16).to(dev).contiguous()
+            lm_meta, lm_payload, lm_scales = load_lm_head_safe(self.ckpt_dir)
+            self.V = int(lm_meta['rows']); self.Hdim = int(lm_meta['cols'])
+            self.lm_payload = lm_payload.to(dev).contiguous()
+            self.lm_scales = lm_scales.to(torch.float16).to(dev).contiguous()
+        else:
+            emb_mm = np.memmap(str(self.ckpt_dir / 'embed_tokens.bin'), dtype=np.uint16, mode='r', shape=(248320, 2048))
+            self.embed = torch.from_numpy(np.asarray(emb_mm).copy()).view(torch.int16).to(dev).contiguous()
+            del emb_mm
+            lm_meta = json.load(open(self.ckpt_dir / 'lm_head_meta.json'))
+            self.V = int(lm_meta['rows']); self.Hdim = int(lm_meta['cols'])
+            lm_path = Path(lm_meta['file']) if Path(lm_meta['file']).exists() else (self.ckpt_dir / 'lm_head_int6.bin')
+            raw_mm = np.memmap(str(lm_path), dtype=np.uint8, mode='r')
+            pb = int(lm_meta['payload_bytes']); so = int(lm_meta['scales_offset'])
+            self.lm_payload = torch.from_numpy(np.asarray(raw_mm[:pb]).reshape(self.V, self.Hdim * 6 // 8).copy()).to(dev).contiguous()
+            self.lm_scales = torch.from_numpy(np.asarray(raw_mm[so:so + self.V * 2]).copy()).view(torch.float16).reshape(self.V).to(dev).contiguous()
+            del raw_mm
         self.lm_xrot = torch.empty(self.Hdim, dtype=torch.float32, device=dev)
         self.logits = torch.empty(self.V, dtype=torch.float32, device=dev)
-        # WELQ-Engram-v2: v125 checkpoint has no NF4 LUT file (66B/row V2-Trellis-4bpw L5 TB_circ)
-        self.engram_v2 = not (self.ckpt_dir / 'engram_nf4_lut.bin').exists()
+        # WELQ-Engram-v2: v125+ has no NF4 LUT file (66B/row V2-Trellis-4bpw L5 TB_circ)
+        if self.safe_format:
+            ep = self.ckpt_dir / 'engram_v2.bin'
+            if not ep.exists():
+                ep = self.ckpt_dir / 'engram_had128_nf4.bin'
+            engram_path = ep.resolve()
+            self.engram_v2 = not (self.ckpt_dir / 'engram_nf4_lut.bin').exists()
+        else:
+            engram_path = None
+            self.engram_v2 = not (self.ckpt_dir / 'engram_nf4_lut.bin').exists()
         if self.engram_v2:
             from welq.codebooks.col256 import make_emit
             from welq.quant.engram_codec_v2 import had128_np
@@ -230,16 +252,23 @@ class Qwen4Engine:
             self.engram_levels = torch.from_numpy(np.ascontiguousarray(levels)).to(dev).contiguous()
             from welq.quant.engram_codec import had128_matrix
             self.engram_H = had128_matrix(dev, torch.float32).contiguous()
-        engram_path = (self.ckpt_dir / 'engram_had128_nf4.bin').resolve()
+        if engram_path is None:
+            engram_path = (self.ckpt_dir / 'engram_had128_nf4.bin').resolve()
         self.engram_path = engram_path
         # ---- fixed final mixer ----
-        fixed = torch.load(str(self.ckpt_dir / 'fixed_text.pt'), map_location='cpu', weights_only=False)['tensors']
+        if self.safe_format:
+            fixed = self._non_layer_cache['fixed_text']['tensors']
+        else:
+            fixed = torch.load(str(self.ckpt_dir / 'fixed_text.pt'), map_location='cpu', weights_only=False)['tensors']
         self.fixed = {
             'norm': fixed['hc_norm.weight'].to(dev).contiguous(),
             'down': fixed['input_mix_weight_down.weight'].to(dev).contiguous(),
             'up': fixed['input_mix_weight_up.weight'].to(dev).contiguous(),
         }
         del fixed
+        if self._non_layer_cache is not None:
+            del self._non_layer_cache
+            self._non_layer_cache = None
         # ---- layers ----
         self.layers = []
         meta_keys = ('ple.ple_embedding.layer_multipliers', 'ple.ple_embedding.ngram_heads_offsets',
@@ -247,9 +276,18 @@ class Qwen4Engine:
         self.ple_meta = None
         self.n_gdn = 0; self.n_qsa = 0
         self.tb_mode = None
-        for L in range(40):
+        if self.safe_format:
+            _cfg = json.load(open(self.ckpt_dir / 'welq_config.json'))
+            layer_indices = [int(x) for x in _cfg.get('layers') or []]
+            assert layer_indices, 'safe checkpoint config has no layers'
+        else:
+            layer_indices = list(range(40))
+        for L in layer_indices:
             tlay = time.time()
-            ld = torch.load(str(self.ckpt_dir / f'layer_{L:02d}.pt'), map_location='cpu', weights_only=False)
+            if self.safe_format:
+                ld = load_struct_safetensors(self.ckpt_dir / f'layer_{L:02d}.safetensors')
+            else:
+                ld = torch.load(str(self.ckpt_dir / f'layer_{L:02d}.pt'), map_location='cpu', weights_only=False)
             ltb = int((ld.get('meta') or {}).get('tb_mode', 0))
             if self.tb_mode is None: self.tb_mode = ltb
             else: assert self.tb_mode == ltb, (L, self.tb_mode, ltb)
@@ -485,7 +523,10 @@ class Qwen4Engine:
         # first prefill_chunked call measures pure prefill, not one-time extension loading.
         from welq.kernels.col256_gemv import get_gemv_ext
         self._prefill_ext = get_gemv_ext(n_lut=1024)
-        self._w_scratch = torch.empty(33_600_000, dtype=torch.float16, device=dev)
+        # exp133: 67.2 MB prefill scratch is allocated lazily by _PrefillCtx so idle
+        # decode/vision-offload VRAM stays lower (freed again before vision staging).
+        if hasattr(self, '_w_scratch'):
+            del self._w_scratch
         self.load_s = round(time.time() - self.t0, 2)
         self.reset_state()
         if verbose:
@@ -804,17 +845,20 @@ class Qwen4Engine:
         from welq.engine.qwen4_prefill import prefill_chunked as _pc
         return _pc(self, token_ids, chunk_size=chunk_size, resume=resume)
 
-    def load_vision(self, vision_path=None):
+    def load_vision(self, vision_path=None, cpu_offload=False):
         if self.vision is not None:
             return self.vision
         p = Path(vision_path) if vision_path else self.vision_path
         if p is None:
             from .qwen4_vision import default_vision_path
             p = default_vision_path()
+            if (self.ckpt_dir / 'vision_welq.safetensors').exists():
+                p = self.ckpt_dir / 'vision_welq.safetensors'
         if not p.exists():
-            raise FileNotFoundError(f'vision_welq.pt not found: {p}')
+            raise FileNotFoundError(f'vision_welq.pt/.safetensors not found: {p}')
         from .qwen4_vision import load_vision_tower
-        self.vision = load_vision_tower(p, self.model_dir, device=self.device)
+        self.vision = load_vision_tower(p, self.model_dir, device=self.device,
+                                        cpu_offload=bool(cpu_offload))
         self.vision_path = p
         return self.vision
 
@@ -864,6 +908,11 @@ class PrefixStateCache:
         self.hits = 0
         self.misses = 0
         self.saves = 0
+        self.anchor_hits = 0
+        self.latest_hits = 0
+        self.last_hit_kind = None
+        self.last_hit_tokens = 0
+        self.events = []
         self.gdn_layers = [lay for lay in eng.layers if lay['type'] == 'gdn']
         self.qsa_layers = [lay for lay in eng.layers if lay['type'] == 'qsa']
         self.ple_layers = [lay for lay in eng.layers if lay.get('has_ple')]
@@ -886,6 +935,7 @@ class PrefixStateCache:
         slot['mtp_pos'] = 0
         slot['mtp_kv_len'] = 0
         slot['has_mtp'] = False
+        slot['kind'] = 'latest'
         total = 0
         for k in ('ssm', 'conv', 'ple', 'qsa_tail'):
             for t in slot[k]:
@@ -898,9 +948,11 @@ class PrefixStateCache:
         return slot
 
     def find(self, token_ids, mtp=None):
+        """Return the longest valid cached prefix (system+tools anchor or latest turn)."""
         ids = np.asarray([int(x) for x in token_ids], dtype=np.int64)
         cur = np.asarray([int(x) for x in self.eng.hist[2:]], dtype=np.int64)
-        for slot in reversed(self._slots):
+        best = None; best_n = -1; best_rank = -1
+        for slot in self._slots:
             st = slot['tokens']
             n = int(st.shape[0])
             if n <= 0:
@@ -908,10 +960,17 @@ class PrefixStateCache:
             if n > ids.shape[0] or n > cur.shape[0]:
                 continue
             if np.array_equal(ids[:n], st) and np.array_equal(cur[:n], st):
-                if slot['has_mtp'] and mtp is not None:
-                    pass
-                return slot
-        return None
+                rank = 1 if slot.get('kind') == 'latest' else 0
+                if n > best_n or (n == best_n and rank > best_rank):
+                    best = slot; best_n = n; best_rank = rank
+        if best is not None:
+            self.last_hit_kind = best.get('kind')
+            self.last_hit_tokens = int(best['tokens'].shape[0])
+            if best.get('kind') == 'anchor':
+                self.anchor_hits += 1
+            else:
+                self.latest_hits += 1
+        return best
 
     def restore(self, slot, mtp=None):
         eng = self.eng
@@ -943,7 +1002,7 @@ class PrefixStateCache:
             mtp.kv_len.fill_(int(slot['mtp_kv_len']))
         return slot
 
-    def save(self, token_ids=None, mtp=None):
+    def save(self, token_ids=None, mtp=None, kind='latest'):
         eng = self.eng
         if token_ids is None:
             tokens = [int(x) for x in eng.hist[2:]]
@@ -952,6 +1011,7 @@ class PrefixStateCache:
         p = int(eng.pos.item())
         if len(tokens) != p:
             raise RuntimeError(f'prefix save mismatch tokens {len(tokens)} pos {p}')
+        kind = str(kind)
         st = np.asarray(tokens, dtype=np.int64)
         slot = None
         for i, s in enumerate(self._slots):
@@ -960,7 +1020,13 @@ class PrefixStateCache:
                 break
         if slot is None:
             if len(self._slots) >= self.max_slots:
-                self._slots.pop(0)
+                # dual-anchor policy: keep one anchor (system+tools) + one latest end-state
+                ev = next((i for i, s in enumerate(self._slots)
+                           if s.get('kind') == kind), None)
+                if ev is None:
+                    ev = next((i for i, s in enumerate(self._slots)
+                               if s.get('kind') != 'anchor'), 0) if kind == 'latest' else 0
+                self._slots.pop(ev)
             slot = self._alloc_slot()
         for buf, lay in zip(slot['ssm'], self.gdn_layers):
             buf.copy_(lay['ssm_state'])
@@ -983,8 +1049,11 @@ class PrefixStateCache:
             slot['has_mtp'] = True
         else:
             slot['has_mtp'] = False
+        slot['kind'] = kind
+        slot['kind'] = kind
         self._slots.append(slot)
         self.saves += 1
+        self.events.append(('save', kind, int(len(tokens)), [(s.get('kind'), int(s['tokens'].shape[0])) for s in self._slots]))
         return slot
 
     def clear(self):

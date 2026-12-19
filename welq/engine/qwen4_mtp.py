@@ -15,6 +15,7 @@ from __future__ import annotations
 import os, json, math, time
 from pathlib import Path
 import torch
+from welq.io.checkpoint import load_any_struct
 
 ROOT = Path(__file__).resolve().parents[2]
 HIDDEN = 2048
@@ -37,7 +38,7 @@ class Qwen4MTP:
         self.kv_mode = int(kv_mode)  # 0=fp32, 1=bf16, 3=int4 (small own cache)
         assert self.kv_mode in (0, 1, 3)
         self.max_groups = self.max_ctx // 4 + 8
-        ld = torch.load(str(self.ckpt_path), map_location='cpu', weights_only=False)
+        ld = load_any_struct(self.ckpt_path)
         assert ld.get('format') == 'welq_qwen4_mtp_v1', ld.get('format')
         self.meta = ld['meta']
         T = ld['tensors']; E = ld['experts']

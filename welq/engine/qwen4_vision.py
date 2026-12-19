@@ -7,9 +7,10 @@ in the native engine for multimodal prefill.  Text-only paths never touch this
 module's heavy weights unless an image is actually supplied.
 """
 from __future__ import annotations
-import base64, io, json
+import base64, io, json, gc, time
 from pathlib import Path
 import torch
+from welq.io.checkpoint import load_any_struct
 
 IMAGE_TOKEN_ID = 248056
 VISION_START_ID = 248053
@@ -32,11 +33,13 @@ def load_processor(model_dir):
     return AutoProcessor.from_pretrained(str(model_dir), trust_remote_code=True)
 
 
-def load_vision_tower(vision_path, model_dir, device='cuda:0'):
+def load_vision_tower(vision_path, model_dir=None, device='cuda:0', cpu_offload=False):
     from transformers.models.qwen4_moe.configuration_qwen4_moe import Qwen4MoeVisionConfig
     from transformers.models.qwen4_moe.modeling_qwen4_moe import Qwen4MoeVisionModel
-    obj = torch.load(str(vision_path), map_location='cpu', weights_only=False)
+    obj = load_any_struct(Path(vision_path))
     assert obj.get('format') == 'welq_qwen4_vision_v1', obj.get('format')
+    if cpu_offload:
+        return OffloadedVisionEncoder(obj, device)
     cfg = Qwen4MoeVisionConfig(**obj['config'])
     model = Qwen4MoeVisionModel(cfg)
     missing, unexpected = model.load_state_dict(obj['state_dict'], strict=True)
@@ -66,6 +69,114 @@ class VisionEncoder:
         """Return projected vision embeddings [N_image_tokens, 2048] float32."""
         return self.encode_raw(pixel_values, image_grid_thw).to(torch.float32).contiguous()
 
+
+class OffloadedVisionEncoder:
+    """CPU-offloaded Qwen4 vision tower (exp133).
+
+    Full BF16 weights live in pinned host RAM; per-submodule hooks stage only the
+    executing patch/embed/block/merger to GPU during image encoding and return it
+    to host RAM immediately.  The 0.83 GiB full tower VRAM footprint is never
+    resident after encoding.
+    """
+    def __init__(self, obj, device='cuda:0'):
+        from transformers.models.qwen4_moe.configuration_qwen4_moe import Qwen4MoeVisionConfig
+        from transformers.models.qwen4_moe.modeling_qwen4_moe import Qwen4MoeVisionModel
+        self.config_dict = obj['config']
+        self.cfg = Qwen4MoeVisionConfig(**self.config_dict)
+        self.spatial_merge_size = int(self.cfg.spatial_merge_size)
+        self.device = torch.device(device)
+        state = {}
+        total_bytes = 0
+        for k, v in obj['state_dict'].items():
+            t = v.detach().to('cpu', dtype=torch.bfloat16).contiguous()
+            if self.device.type == 'cuda':
+                try:
+                    t = t.pin_memory()
+                except Exception:
+                    pass
+            state[k] = t
+            total_bytes += t.numel() * t.element_size()
+        self._state_pinned = state
+        self.weight_gib = total_bytes / 2**30
+        old_dtype = torch.get_default_dtype()
+        torch.set_default_dtype(torch.bfloat16)
+        try:
+            model = Qwen4MoeVisionModel(self.cfg)
+        finally:
+            torch.set_default_dtype(old_dtype)
+        missing, unexpected = model.load_state_dict(state, strict=True)
+        assert not missing and not unexpected, (missing, unexpected)
+        model.eval()
+        for prm in model.parameters():
+            prm.requires_grad_(False)
+        for k, buf in list(model.named_buffers()):
+            try:
+                buf.data = buf.data.pin_memory()
+            except Exception:
+                pass
+        self._model_cpu = model
+        self.cpu_offload = True
+        self.loaded_on_gpu = False
+        self.staged_submodules = []
+        for name, child in [('patch_embed', model.patch_embed), ('pos_embed', model.pos_embed),
+                            ('rotary_emb', model.rotary_emb), ('merger', model.merger)] + \
+                           [(f'block_{i}', b) for i, b in enumerate(model.blocks)]:
+            self.staged_submodules.append(name)
+            child.register_forward_pre_hook(self._hook_to_gpu)
+            child.register_forward_hook(self._hook_to_cpu)
+        self.last_stats = dict(load_ms=0.0, encode_ms=0.0, free_ms=0.0,
+                               alloc_before_gib=0.0, alloc_during_gib=0.0,
+                               alloc_after_gib=0.0, max_during_gib=0.0,
+                               freed_gib=round(self.weight_gib, 4),
+                               staging_peak_delta_gib=0.0)
+
+    def _hook_to_gpu(self, module, args):
+        module.to(device=self.device, dtype=torch.bfloat16)
+
+    def _hook_to_cpu(self, module, args, output):
+        module.to(device='cpu', dtype=torch.bfloat16)
+
+    @torch.no_grad()
+    def _encode_once(self, pixel_values, image_grid_thw):
+        dev = self.device
+        t0 = time.perf_counter()
+        before = torch.cuda.memory_allocated() / 2**30 if dev.type == 'cuda' else 0.0
+        if dev.type == 'cuda':
+            torch.cuda.empty_cache()
+            torch.cuda.reset_peak_memory_stats()
+        pv = pixel_values.to(device=dev, dtype=torch.bfloat16)
+        g = image_grid_thw.to(device=dev, dtype=torch.long)
+        out = self._model_cpu(pv, grid_thw=g)
+        res = out.pooler_output
+        if dev.type == 'cuda':
+            torch.cuda.synchronize()
+        enc_ms = (time.perf_counter() - t0) * 1000.0
+        max_during = torch.cuda.max_memory_allocated() / 2**30 if dev.type == 'cuda' else 0.0
+        during = torch.cuda.memory_allocated() / 2**30 if dev.type == 'cuda' else 0.0
+        t1 = time.perf_counter()
+        gc.collect()
+        if dev.type == 'cuda':
+            torch.cuda.empty_cache()
+            torch.cuda.synchronize()
+        after = torch.cuda.memory_allocated() / 2**30 if dev.type == 'cuda' else 0.0
+        free_ms = (time.perf_counter() - t1) * 1000.0
+        self.last_stats = dict(load_ms=0.0, encode_ms=round(enc_ms, 3),
+                               free_ms=round(free_ms, 3),
+                               alloc_before_gib=round(before, 4),
+                               alloc_during_gib=round(during, 4),
+                               alloc_after_gib=round(after, 4),
+                               max_during_gib=round(max_during, 4),
+                               freed_gib=round(self.weight_gib, 4),
+                               staging_peak_delta_gib=round(max(max_during - after, 0.0), 4))
+        return res
+
+    @torch.no_grad()
+    def encode_raw(self, pixel_values, image_grid_thw):
+        return self._encode_once(pixel_values, image_grid_thw)
+
+    @torch.no_grad()
+    def encode_images(self, pixel_values, image_grid_thw):
+        return self._encode_once(pixel_values, image_grid_thw).to(torch.float32).contiguous()
 
 
 # ---------------- image loading / processor glue ----------------
@@ -267,6 +378,13 @@ def prepare_engine_multimodal(engine, ids, pixel_values=None, image_grid_thw=Non
             image_grid_thw = out['image_grid_thw']
         assert pixel_values is not None and image_grid_thw is not None, 'need pixel_values + image_grid_thw'
         vision = engine.load_vision()
+        if getattr(vision, 'cpu_offload', False):
+            if hasattr(engine, '_w_scratch'):
+                del engine._w_scratch
+            try:
+                torch.cuda.empty_cache()
+            except Exception:
+                pass
         image_features = vision.encode_images(pixel_values, image_grid_thw)
     image_features = image_features.to(device=engine.device, dtype=torch.float32).contiguous()
     if mm_token_type_ids is None:

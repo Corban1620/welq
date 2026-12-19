@@ -50,7 +50,8 @@ class Qwen4SpecSession:
 
     @torch.no_grad()
     def _ensure_mtp_graphs(self):
-        self.ver.ensure_backup_buffers()
+        # exp133: verify backup buffers are ensured in step()/prewarm only, so
+        # prefill (and vision-offload staging) does not carry ~63 MB of dead backups.
         if not self._graphs_ready:
             self.mtp.prepare_graphs((self.K,))
             self._graphs_ready = True
@@ -183,7 +184,7 @@ class Qwen4SpecSession:
             if seg is not None and split == L and L >= 4096:
                 self._cold_segmented_deferred(ids, chunk_size, seg, sync=sync)
                 if cache is not None:
-                    cache.save(ids[:L], mtp=mtp)
+                    cache.save(ids[:L], mtp=mtp, kind='latest')
             else:
                 first_end = split if seg is None else min(split, seg)
                 self._cold_segment(ids[:first_end], chunk_size, sync=sync)
@@ -191,23 +192,28 @@ class Qwen4SpecSession:
                 if cur < split:
                     cur = resume_range(cur, split)
                 if cache is not None:
-                    cache.save(ids[:split], mtp=mtp)
+                    cache.save(ids[:split], mtp=mtp,
+                               kind=('anchor' if split < L else 'latest'))
                 if split < L:
                     resume_range(split, L)
+                    if cache is not None:
+                        cache.save(ids[:L], mtp=mtp, kind='latest')
         else:
             cur = prefix_len
             if split < L:
                 if cur < split:
                     cur = resume_range(cur, split)
                 if cur == split and cache is not None:
-                    cache.save(ids[:split], mtp=mtp)
+                    cache.save(ids[:split], mtp=mtp, kind='anchor')
                 if cur < L:
                     resume_range(cur, L)
+                if cache is not None:
+                    cache.save(ids[:L], mtp=mtp, kind='latest')
             else:
                 if cur < L:
                     resume_range(cur, L)
                 if cache is not None:
-                    cache.save(ids[:L], mtp=mtp)
+                    cache.save(ids[:L], mtp=mtp, kind='latest')
         if sample:
             tok = None
             if self.sampler is not None:

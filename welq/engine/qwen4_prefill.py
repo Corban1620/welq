@@ -99,6 +99,7 @@ class _PrefillCtx:
         if not hasattr(eng, '_prefill_ext'):
             from welq.kernels.col256_gemv import get_gemv_ext
             eng._prefill_ext = get_gemv_ext(n_lut=1024)
+        if not hasattr(eng, '_w_scratch'):
             # 33.6M fp16 elements = 67.2 MB scratchpad (<=128 MB); enough to hold all
             # attention WELQ matrices of one layer simultaneously (GDN 67.1 MB max).
             eng._w_scratch = torch.empty(33_600_000, dtype=torch.float16, device=self.dev)

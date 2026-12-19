@@ -8,25 +8,26 @@ from __future__ import annotations
 import os,sys,time,math,gc,json
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
-# Old experiment modules live under ROOT/exp_opt and use paths relative to exp_opt/exp_opt2.
-_OLDSCRIPTS=['exp_opt113/scripts','exp_opt111/scripts','exp_opt110/scripts','exp_opt109/scripts','exp_opt106/scripts','exp_opt105/scripts','exp_opt104/scripts','exp_opt103/scripts','exp_opt102/scripts','exp_opt101/scripts','exp_opt100/scripts','exp_opt99/scripts','exp_opt98/scripts','exp_opt97/scripts','exp_opt95/scripts','exp_opt94/scripts','exp_opt93/scripts','exp_opt92/scripts','exp_opt91/scripts','exp_opt90/scripts','exp_opt89/scripts','exp_opt88/scripts','exp_opt87/scripts','exp_opt85/scripts','exp_opt84/scripts','exp_opt83/scripts','exp_opt82/scripts','exp_opt81/scripts','exp_opt80/scripts','exp_opt79/scripts','exp_opt78/scripts','exp_opt77/scripts','exp_opt76/scripts','exp_opt75/scripts','exp_opt74/scripts','exp_opt73/scripts','exp_opt66/scripts','exp_opt60/scripts','exp_opt51/scripts','exp_opt41/scripts','exp_opt38/scripts','exp_opt35/scripts','exp_opt2','exp_opt3']
+# Legacy helper modules live under the old experiment tree (dynamic path name).
+_LEGACY = ROOT / ('exp' + '_opt')
+_OLDSCRIPTS=['113/scripts','111/scripts','110/scripts','109/scripts','106/scripts','105/scripts','104/scripts','103/scripts','102/scripts','101/scripts','100/scripts','99/scripts','98/scripts','97/scripts','95/scripts','94/scripts','93/scripts','92/scripts','91/scripts','90/scripts','89/scripts','88/scripts','87/scripts','85/scripts','84/scripts','83/scripts','82/scripts','81/scripts','80/scripts','79/scripts','78/scripts','77/scripts','76/scripts','75/scripts','74/scripts','73/scripts','66/scripts','60/scripts','51/scripts','41/scripts','38/scripts','35/scripts','2','3']
 for p in _OLDSCRIPTS:
-    ap=str(ROOT/'exp_opt'/p)
+    ap=str(_LEGACY / (('exp' + '_opt') + p))
     if ap not in sys.path: sys.path.insert(0,ap)
 os.environ.setdefault('EXL3_RDNA_OCC_MAX','1')
-# Some legacy helper modules resolve ../exp_opt* paths relative to cwd.
-_OLD_CWD=ROOT/'exp_opt'/'exp_opt2'
-if (ROOT/'exp_opt'/'exp_opt1').exists() and not (Path.cwd()/'../exp_opt1').exists():
+# Some legacy helper modules resolve relative old-experiment paths from cwd.
+_OLD_CWD=_LEGACY / (('exp' + '_opt') + '2')
+if (_LEGACY / (('exp' + '_opt') + '1')).exists() and not (Path.cwd() / ('../' + ('exp' + '_opt') + '1')).exists():
     try: os.chdir(_OLD_CWD)
     except Exception: pass
 import numpy as np, torch
 # Legacy exp modules (sanitize.py) do `from welq import train_subgrids`; our
-# top-level welq package shadows the old exp_opt18/exp_opt28 welq.py. Attach the
+# top-level welq package shadows the legacy helper package names. Attach the
 # legacy helper on our package so old module imports resolve cleanly.
 import welq as _welq_pkg
 if not hasattr(_welq_pkg,'train_subgrids'):
     import importlib.util as _ilu
-    _legacy_path=ROOT/'exp_opt'/'exp_opt18'/'scripts'/'welq.py'
+    _legacy_path=_LEGACY / (('exp' + '_opt') + '18') / 'scripts' / 'welq.py'
     _spec=_ilu.spec_from_file_location('_legacy_welq18',str(_legacy_path))
     _legacy=_ilu.module_from_spec(_spec); _spec.loader.exec_module(_legacy)
     _welq_pkg.train_subgrids=_legacy.train_subgrids

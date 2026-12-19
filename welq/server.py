@@ -188,7 +188,326 @@ def _scan_output(text: str, initial_think: bool, parse_tools: bool,
     return ''.join(rp), ''.join(cp), calls
 
 
+
+class _ClientGone(Exception):
+    pass
+
+
+def _ensure_json_vocab(self):
+    if getattr(self, '_json_token_bytes', None) is not None:
+        return
+    tb = [self.tok.model.decode_single_token_bytes(i) for i in range(int(self.tok.vocab_size))]
+    self._json_token_bytes = tb
+    self._json_safe_ids = [
+        i for i, b in enumerate(tb)
+        if b and all(32 <= x <= 126 and x not in (34, 92) for x in b)
+    ]
+    qids = [i for i, b in enumerate(tb) if b == b'"']
+    if not qids:
+        qids = list(self.tok.model.encode('"', disallowed_special=()))
+    self._json_quote_id = qids[0]
+    import re as _re
+    int_ids = []; num_ids = []; byte_ids = {}
+    for i, b in enumerate(tb):
+        if len(b) == 1 and b[0] not in byte_ids:
+            byte_ids[b[0]] = i
+        try:
+            txt = b.decode('ascii')
+        except Exception:
+            continue
+        if 0 < len(txt) <= 8 and _re.fullmatch(r'-?(0|[1-9]\d{0,5})', txt):
+            int_ids.append(i)
+        if 0 < len(txt) <= 10 and _re.fullmatch(r'-?(0|[1-9]\d{0,4})(\.\d{1,4})?', txt):
+            num_ids.append(i)
+    if not int_ids:
+        int_ids = list(self.tok.model.encode('0', disallowed_special=()))
+    if not num_ids:
+        num_ids = int_ids
+    self._json_num_int_ids = int_ids
+    self._json_num_float_ids = num_ids
+    self._json_byte_to_id = byte_ids
+    self._json_lit_cache = {}
+    self._json_gpu_cache = {}
+
+
+def _json_gpu_ids(self, key, ids, device):
+    cache = self._json_gpu_cache
+    k = (key, ids[-1], len(ids))
+    if k not in cache:
+        cache[k] = torch.tensor(ids, dtype=torch.long, device=device)
+    return cache[k]
+
+
+class JSONModeConstraint:
+    """Lightweight valid-JSON constrained decoder mask (exp133).
+
+    Builds a schema-directed plan (forced literal token queues + model-chosen
+    safe string / numeric tokens), applies an incremental token mask over the
+    full vocab logits, and validates the final output with json.loads.
+    """
+    def __init__(self, server, response_format):
+        self.server = server
+        self.tok_model = server.tok.model
+        server._ensure_json_vocab()
+        self.safe_ids = server._json_safe_ids
+        self.quote_id = server._json_quote_id
+        self.plan = []
+        self.buf = bytearray()
+        self.idx = 0
+        rtype = response_format.get('type')
+        if rtype == 'json_object':
+            self._add_lit('{"result": "')
+            self.plan.append(dict(kind='str', max_tok=4, tok=0, bytes=0))
+            self._add_lit('}')
+        else:
+            js = response_format.get('json_schema')
+            if isinstance(js, dict) and isinstance(js.get('schema'), dict):
+                schema = js['schema']
+            elif isinstance(response_format.get('schema'), dict):
+                schema = response_format['schema']
+            else:
+                schema = response_format if isinstance(response_format, dict) else {'type': 'object'}
+            self._build(schema)
+        for seg in self.plan:
+            if seg['kind'] == 'lit':
+                seg['ids'] = self._encode_lit(seg['text'])
+                seg['pos'] = 0
+
+    def _encode_lit(self, text):
+        cache = self.server._json_lit_cache
+        if text in cache:
+            return list(cache[text])
+        ids = list(self.tok_model.encode(text, disallowed_special=()))
+        if self.tok_model.decode(ids) != text:
+            ids = []
+            for b in text.encode('utf-8'):
+                if b not in self.server._json_byte_to_id:
+                    raise ValueError(f'cannot encode JSON literal {text!r}')
+                ids.append(self.server._json_byte_to_id[b])
+        cache[text] = tuple(ids)
+        return ids
+
+    def _add_lit(self, text):
+        self.plan.append(dict(kind='lit', text=text))
+
+    @staticmethod
+    def _schema_type(schema):
+        t = schema.get('type')
+        if isinstance(t, list):
+            t = next((x for x in t if x != 'null'), 'string')
+        if not t:
+            if 'properties' in schema:
+                t = 'object'
+            elif 'items' in schema:
+                t = 'array'
+            else:
+                t = 'string'
+        return str(t)
+
+    def _build(self, schema):
+        if not isinstance(schema, dict):
+            schema = {'type': 'string'}
+        if 'const' in schema:
+            self._add_lit(json.dumps(schema['const'], ensure_ascii=False)); return
+        if isinstance(schema.get('enum'), list) and schema['enum']:
+            self._add_lit(json.dumps(schema['enum'][0], ensure_ascii=False)); return
+        for comb in ('anyOf', 'oneOf', 'allOf'):
+            if isinstance(schema.get(comb), list) and schema[comb]:
+                self._build(schema[comb][0]); return
+        t = self._schema_type(schema)
+        if t == 'object':
+            props = schema.get('properties') if isinstance(schema.get('properties'), dict) else {}
+            req = schema.get('required') if isinstance(schema.get('required'), list) else []
+            names = [str(k) for k in props.keys()]
+            for r in req:
+                if str(r) not in names:
+                    names.append(str(r))
+            names = names[:8]
+            self._add_lit('{')
+            for i, name in enumerate(names):
+                if i:
+                    self._add_lit(', ')
+                self._add_lit(json.dumps(name, ensure_ascii=False) + ': ')
+                sub = props.get(name, {'type': 'string'})
+                self._build(sub if isinstance(sub, dict) else {'type': 'string'})
+            self._add_lit('}')
+        elif t == 'array':
+            minit = int(schema.get('minItems') or 0)
+            maxit = schema.get('maxItems')
+            n = max(1, minit)
+            if maxit is not None:
+                n = min(n, int(maxit))
+            n = min(n, 2)
+            if maxit == 0:
+                n = 0
+            items = schema.get('items') if isinstance(schema.get('items'), dict) else {'type': 'string'}
+            self._add_lit('[')
+            for i in range(n):
+                if i:
+                    self._add_lit(', ')
+                self._build(items)
+            self._add_lit(']')
+        elif t == 'string':
+            self._add_lit('"')
+            self.plan.append(dict(kind='str', max_tok=4, tok=0, bytes=0))
+        elif t in ('integer', 'number'):
+            self.plan.append(dict(kind='num', integer=(t == 'integer')))
+        elif t == 'boolean':
+            self._add_lit('true')
+        elif t == 'null':
+            self._add_lit('null')
+        else:
+            self._add_lit('"')
+            self.plan.append(dict(kind='str', max_tok=4, tok=0, bytes=0))
+
+    def done(self):
+        return self.idx >= len(self.plan)
+
+    def expected_kind(self):
+        if self.done():
+            return ('done', None)
+        seg = self.plan[self.idx]
+        if seg['kind'] == 'lit':
+            return ('lit', seg['ids'][seg['pos']])
+        if seg['kind'] == 'num':
+            return ('num', bool(seg['integer']))
+        return ('str', seg['bytes'] >= 24 or seg['tok'] >= seg['max_tok'])
+
+    def allowed_ids(self):
+        if self.done():
+            return []
+        seg = self.plan[self.idx]
+        if seg['kind'] == 'lit':
+            return [seg['ids'][seg['pos']]]
+        if seg['kind'] == 'num':
+            return self.server._json_num_int_ids if seg['integer'] else self.server._json_num_float_ids
+        if seg['bytes'] >= 24 or seg['tok'] >= seg['max_tok']:
+            return [self.quote_id]
+        return self.safe_ids + [self.quote_id]
+
+    def accept(self, token):
+        assert not self.done(), 'accept after JSON constraint done'
+        seg = self.plan[self.idx]
+        b = self.server._json_token_bytes[int(token)]
+        if seg['kind'] == 'lit':
+            assert int(token) == int(seg['ids'][seg['pos']]), (token, seg)
+            self.buf.extend(b)
+            seg['pos'] += 1
+            if seg['pos'] >= len(seg['ids']):
+                self.idx += 1
+        elif seg['kind'] == 'num':
+            self.buf.extend(b)
+            self.idx += 1
+        else:
+            if int(token) == self.quote_id:
+                self.buf.extend(b); self.idx += 1
+            else:
+                self.buf.extend(b)
+                seg['tok'] += 1; seg['bytes'] += len(b)
+
+    def sample_token(self, logits, temperature=0.0, top_p=1.0, top_k=0):
+        if self.done():
+            return EOS
+        kind, info = self.expected_kind()
+        if kind == 'lit':
+            return int(info)
+        if kind == 'str' and info:  # forced closing quote
+            return int(self.quote_id)
+        if kind == 'num':
+            ids = self.server._json_num_int_ids if info else self.server._json_num_float_ids
+            key = 'num_int' if info else 'num_float'
+        else:
+            ids = self.safe_ids + [self.quote_id]
+            key = 'str_safe'
+        gidx = self.server._json_gpu_ids(key, ids, logits.device)
+        vals = logits.detach().float().index_select(0, gidx)
+        if temperature is None or float(temperature) <= 0.0:
+            pos = int(torch.argmax(vals).item())
+        else:
+            x = vals / float(temperature)
+            if top_k and int(top_k) > 0:
+                k = min(int(top_k), x.numel())
+                vv, ii = torch.topk(x, k)
+                x = torch.full_like(x, float('-inf')); x[ii] = vv
+            if top_p and 0.0 < float(top_p) < 1.0:
+                vv, ii = torch.sort(x, descending=True)
+                pr = torch.softmax(vv, -1); cum = torch.cumsum(pr, -1)
+                mask = cum > float(top_p); keep = torch.ones_like(mask); keep[1:] = ~mask[:-1]
+                x = torch.full_like(x, float('-inf')); x[ii[keep]] = vv[keep]
+            pos = int(torch.multinomial(torch.softmax(x, -1), 1).item())
+        return int(gidx[pos].item())
+
+    def text(self):
+        return bytes(self.buf).decode('utf-8', errors='strict')
+
+
+def _json_type_ok(val, typ):
+    if typ == 'string': return isinstance(val, str)
+    if typ == 'integer': return isinstance(val, int) and not isinstance(val, bool)
+    if typ == 'number': return isinstance(val, (int, float)) and not isinstance(val, bool)
+    if typ == 'boolean': return isinstance(val, bool)
+    if typ == 'null': return val is None
+    if typ == 'array': return isinstance(val, list)
+    if typ == 'object': return isinstance(val, dict)
+    if isinstance(typ, list): return any(_json_type_ok(val, t) for t in typ)
+    return True
+
+
+def _validate_schema(val, schema):
+    if not isinstance(schema, dict):
+        return True
+    if isinstance(schema.get('type'), list):
+        return any(_validate_schema(val, dict(schema, type=t)) for t in schema['type'])
+    if 'type' in schema:
+        typ = schema['type']
+        if not _json_type_ok(val, typ):
+            return False
+        if typ == 'object':
+            if not isinstance(val, dict):
+                return False
+            for req in schema.get('required') or []:
+                if req not in val:
+                    return False
+            props = schema.get('properties') or {}
+            for k, sub in props.items():
+                if k in val and not _validate_schema(val[k], sub):
+                    return False
+        elif typ == 'array' and isinstance(schema.get('items'), dict):
+            for item in val:
+                if not _validate_schema(item, schema['items']):
+                    return False
+    if 'enum' in schema and val not in schema['enum']:
+        return False
+    if 'const' in schema and val != schema['const']:
+        return False
+    return True
+
+
+def validate_json_response(text, response_format):
+    try:
+        obj = json.loads(text)
+    except Exception as e:
+        return False, None, f'json.loads: {e}'
+    if not isinstance(response_format, dict):
+        return True, obj, 'ok'
+    if response_format.get('type') == 'json_object':
+        if not isinstance(obj, (dict, list)):
+            return False, obj, 'json_object must be object/array'
+        return True, obj, 'ok'
+    if response_format.get('type') == 'json_schema':
+        js = response_format.get('json_schema')
+        schema = js.get('schema') if isinstance(js, dict) and isinstance(js.get('schema'), dict) else response_format.get('schema')
+        if not isinstance(schema, dict):
+            return True, obj, 'ok'
+        ok = _validate_schema(obj, schema)
+        return bool(ok), obj, ('ok' if ok else 'schema mismatch')
+    return True, obj, 'ok'
+
+
 class WELQServer:
+    _ensure_json_vocab = _ensure_json_vocab
+    _json_gpu_ids = _json_gpu_ids
+
     def __init__(self, args):
         from welq.engine.qwen4_engine import Qwen4Engine, PrefixStateCache, resolve_model_dir
         from welq.cli import _load_tok
@@ -198,9 +517,15 @@ class WELQServer:
         self.model_dir = resolve_model_dir(Path(args.checkpoint), args.model_dir)
         self.tok = _load_tok(self.model_dir)
         self.enc, self.ignore = _load_encoder(self.tok)
+        self.vision_cpu_offload = bool(getattr(args, 'vision_cpu_offload', False))
         self.vision_path = getattr(args, 'vision_path', None)
         if self.vision_path is None and getattr(args, 'vision', False):
-            self.vision_path = str(default_vision_path())
+            ck = Path(args.checkpoint)
+            for cand in (ck / 'vision_welq.safetensors', ck / 'vision_welq.pt'):
+                if cand.exists():
+                    self.vision_path = str(cand); break
+            if self.vision_path is None:
+                self.vision_path = str(default_vision_path())
         self.vision_enabled = bool(self.vision_path and Path(self.vision_path).exists())
         self.processor = load_processor(self.model_dir) if self.vision_enabled else None
         t0 = time.perf_counter()
@@ -208,7 +533,7 @@ class WELQServer:
                                verbose=False, model_dir=str(self.model_dir),
                                vision_path=(str(self.vision_path) if self.vision_enabled else None))
         if self.vision_enabled:
-            self.eng.load_vision()
+            self.eng.load_vision(cpu_offload=self.vision_cpu_offload)
         self.eng.reset_state(); self.eng.capture_graph(); self.eng.reset_state()
         # Warm the K=0 HIP graph once before binding.
         self.eng.graph.replay(); torch.cuda.synchronize(); self.eng.reset_state()
@@ -225,13 +550,23 @@ class WELQServer:
             try:
                 from welq.engine.qwen4_mtp import Qwen4MTP
                 from welq.engine.qwen4_spec import Qwen4SpecSession
-                mp = Path(args.mtp_path or os.environ.get('WELQ_MTP_PATH') or str(ROOT / 'mtp_welq.pt'))
+                mp_arg = args.mtp_path or os.environ.get('WELQ_MTP_PATH')
+                if mp_arg:
+                    mp = Path(mp_arg)
+                else:
+                    ck = Path(args.checkpoint)
+                    cands = [ck / 'mtp_welq.safetensors', ck / 'mtp_welq.pt', ROOT / 'mtp_welq.pt']
+                    mp = next((c for c in cands if c.exists()), cands[-1])
                 if not mp.exists():
                     raise FileNotFoundError(f'MTP checkpoint not found: {mp} (pass --mtp-path or set WELQ_MTP_PATH)')
                 mtp_kv = 3 if self.eng.kv_dtype == 'int4' else 1
                 self.mtp = Qwen4MTP(self.eng, mp, max_ctx=args.max_ctx, kv_mode=mtp_kv, verbose=False)
                 self.session = Qwen4SpecSession(self.eng, self.mtp, K=args.draft_k, verbose=False)
                 self.session.prewarm()
+                if self.vision_cpu_offload:
+                    # free ~63 MB verify backup buffers while idle; step() re-ensures them
+                    self.session.ver.release_backup_buffers()
+                    torch.cuda.empty_cache()
             except Exception as e:
                 self.mtp_error = f'{type(e).__name__}: {e}'
                 self.mtp = None; self.session = None
@@ -243,18 +578,89 @@ class WELQServer:
         # Warm tokenizer/render path before binding.
         _ = self._encode_chat_split({'messages': [{'role': 'user', 'content': 'hi'}]})
         self.lock = threading.Lock()
+        self.stats_lock = threading.Lock()
+        self.served_requests = 0
+        self.queued_requests = 0
+        self.cancelled_requests = 0
+        self.last_cancel_ms = 0.0
+        self.last_cancel_tokens = 0
+        self.last_cancel_steps = 0
+        self.vision_warmup_ms = 0.0
+        if self.vision_enabled:
+            self._warm_vision()
         self.load_s = time.perf_counter() - t0
         print(f'[welq.server] ready {self.load_s:.2f}s ckpt={args.checkpoint} mtp={bool(self.mtp)} '
               f'draft_k={args.draft_k} kv={args.kv_dtype} max_ctx={args.max_ctx} '
-              f'prefix_cache={bool(self.cache)} vision={bool(self.vision_enabled)} mtp_error={self.mtp_error}', flush=True)
+              f'prefix_cache={bool(self.cache)} vision={bool(self.vision_enabled)} '
+              f'vision_offload={self.vision_cpu_offload} vision_warm={self.vision_warmup_ms:.0f}ms '
+              f'mtp_error={self.mtp_error}', flush=True)
+
+    def _warm_vision(self):
+        """Warm vision tower + multimodal prefill path so first image request has no cold-start spike."""
+        from PIL import Image, ImageDraw
+        import io, base64
+        im = Image.new('RGB', (448, 448), (235, 235, 235))
+        dr = ImageDraw.Draw(im)
+        dr.rectangle((40, 40, 220, 200), outline=(0, 0, 0), width=4)
+        dr.rectangle((240, 240, 400, 400), fill=(250, 220, 40))
+        dr.text((60, 260), 'warmup 1234', fill=(0, 0, 0))
+        buf = io.BytesIO(); im.save(buf, format='PNG')
+        uri = 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode()
+        req = {'messages': [{'role': 'user', 'content': [
+            {'type': 'text', 'text': 'Reply with OK.'},
+            {'type': 'image_url', 'image_url': {'url': uri}}]}],
+            'reasoning_effort': 'off'}
+        t0 = time.perf_counter()
+        try:
+            ids, hist_len, think, tools, mm, _anchor = self._encode_chat_split(req)
+            if self.session is not None:
+                self.session.prefill_cached(ids, chunk_size=self.args.chunk_size, cache=None,
+                                            sync=True, sample=False, mm=mm)
+                self.eng.reset_state()
+                if self.mtp is not None:
+                    self.mtp.reset_state()
+                self.session.pending = None
+            else:
+                self.eng.reset_state()
+                self.eng.prefill_multimodal(ids, chunk_size=self.args.chunk_size, **mm)
+                self.eng.reset_state()
+            torch.cuda.synchronize()
+        except Exception as e:
+            print(f'[welq.server] vision warmup failed: {type(e).__name__}: {e}', flush=True)
+            try:
+                self.eng.reset_state()
+            except Exception:
+                pass
+        self.vision_warmup_ms = (time.perf_counter() - t0) * 1000.0
+
+    def _finalize_cache(self, ids=None):
+        """Save latest end-state slot after a normal completion (dual-anchor cache)."""
+        if self.cache is None:
+            return
+        try:
+            p = int(self.eng.pos.item())
+            toks = [int(x) for x in self.eng.hist[2:]]
+            if p > 0 and p == len(toks):
+                self.cache.save(mtp=(self.session.mtp if self.session is not None else None),
+                                kind='latest')
+        except Exception as e:
+            self._last_finalize_error = f'{type(e).__name__}: {e}'
+        if self.vision_cpu_offload and self.session is not None and getattr(self.session, 'ver', None) is not None:
+            try:
+                self.session.ver.release_backup_buffers()
+                torch.cuda.empty_cache()
+            except Exception:
+                pass
 
     def _encode_chat_split(self, req):
         messages = req.get('messages') or []
         tools = req.get('tools')
         if not messages:
             raise ValueError('messages must be a non-empty list')
+        rf = req.get('response_format')
+        json_req = isinstance(rf, dict) and rf.get('type') in ('json_object', 'json_schema')
         effort = req.get('reasoning_effort', None)
-        if effort is None:
+        if effort is None and not json_req:
             et = req.get('enable_thinking', None)
             if et is None and isinstance(req.get('chat_template_kwargs'), dict):
                 et = req['chat_template_kwargs'].get('enable_thinking')
@@ -262,6 +668,8 @@ class WELQServer:
                 effort = 'high' if bool(et) else 'off'
             else:
                 effort = None if self.args.enable_thinking else 'off'
+        if json_req and effort is None:
+            effort = 'off'
         if effort is not None:
             effort = str(effort).lower()
             if effort == 'medium':
@@ -300,7 +708,22 @@ class WELQServer:
         else:
             hist_len = len(hist_ids)
         initial_think = bool(ids and ids[-1] == THINK_O)
-        return ids, hist_len, initial_think, tools, mm
+        anchor_len = 0
+        if mm is None:
+            try:
+                sys_msgs = [m for m in messages if isinstance(m, dict) and m.get('role') == 'system']
+                if sys_msgs:
+                    segs_s = self.enc.encode(sys_msgs, tools, add_generation_prompt=False,
+                                             reasoning_effort=effort)
+                    ids_s = [int(x) for x in self.enc.to_tokens(segs_s)] if segs_s else []
+                    l = 0
+                    while l < min(len(ids_s), len(ids)) and ids_s[l] == ids[l]:
+                        l += 1
+                    if 64 <= l < len(ids):
+                        anchor_len = l
+            except Exception:
+                anchor_len = 0
+        return ids, hist_len, initial_think, tools, mm, anchor_len
 
     def _encode_chat(self, req):
         return self._encode_chat_split(req)[0]
@@ -315,12 +738,19 @@ class WELQServer:
                                    presence_penalty, seen)
 
     def _gen_tokens(self, ids, hist_len, max_tokens, temperature, top_p, top_k,
-                    presence_penalty, seed, info, bypass_cache=False, mm=None):
+                    presence_penalty, seed, info, bypass_cache=False, mm=None,
+                    anchor_len=0, constraint=None, cancel_event=None):
         if max_tokens <= 0:
             return
+        def cancelled():
+            return cancel_event is not None and cancel_event.is_set()
+        if cancelled():
+            info['cancelled'] = True
+            return
         short_fast = len(ids) <= 48
-        use_mtp = (self.session is not None and presence_penalty == 0.0 and not short_fast)
-        if mm is not None:
+        use_mtp = (self.session is not None and presence_penalty == 0.0 and not short_fast
+                   and constraint is None and mm is None)
+        if mm is not None or constraint is not None:
             bypass_cache = True
         if use_mtp:
             cache = None if (bypass_cache or mm is not None) else self.cache
@@ -335,60 +765,82 @@ class WELQServer:
                 gen = torch.Generator(device=self.eng.device)
                 gen.manual_seed(int(seed) if seed is not None else int(time.time() * 1000) % (2**31))
             t0 = time.perf_counter()
+            snap_split = anchor_len if (0 < int(anchor_len) < len(ids)) else None
             with torch.no_grad():
                 pending = int(self.session.prefill_cached(
                     ids, chunk_size=self.args.chunk_size, cache=cache,
-                    snapshot_split=None, sync=True, sample=sampled,
+                    snapshot_split=snap_split, sync=True, sample=sampled,
                     temperature=temperature, top_p=top_p, top_k=top_k,
                     generator=gen, segment_size=None, mm=mm))
             info['cached_tokens'] = cached; info['mtp_spec'] = True
             info['prefill_s'] = time.perf_counter() - t0
+            if cached:
+                info['cache_hit_kind'] = getattr(cache, 'last_hit_kind', None)
             yield pending, dict(cached_tokens=cached, mtp_spec=True, first=True)
             if pending in EOS_IDS or max_tokens <= 1:
+                info['json_done'] = bool(constraint is not None and constraint.done())
                 return
             count = 1; skip_first = True
             with torch.no_grad():
                 while count < max_tokens:
+                    if cancelled():
+                        info['cancelled'] = True
+                        return
                     if sampled:
                         em, _ = self.session.step_sampled(temperature=temperature, top_p=top_p,
                                                           top_k=top_k, generator=gen)
                     else:
                         em, _ = self.session.step()
+                    if cancelled():
+                        info['cancelled'] = True
+                        return
                     if skip_first:
                         em = em[1:]
                         skip_first = False
                     for t in em:
+                        if cancelled():
+                            info['cancelled'] = True
+                            return
                         tok = int(t)
                         count += 1
                         yield tok, dict(cached_tokens=cached, mtp_spec=True)
                         if tok in EOS_IDS or count >= max_tokens:
                             return
             return
-        # Direct B=1 fallback (short prompt fast path, no MTP, or presence_penalty != 0).
+        # Direct B=1 path (short prompt, constraint/JSON mode, no MTP, or presence_penalty != 0).
         cached = 0
-        if mm is None and not short_fast and self.session is not None and self.cache is not None:
-            self.cache.clear()
-        if (not short_fast) and self.cache is not None and self.session is None and not bypass_cache and mm is None:
-            slot = self.cache.find(ids, mtp=None) if 0 < hist_len < len(ids) else None
-            prefix = int(slot['tokens'].shape[0]) if slot is not None else 0
+        if constraint is not None:
+            with torch.no_grad():
+                if int(self.eng.pos.item()) != 0 or len(self.eng.hist) != 2:
+                    self.eng.reset_state()
+                prev_cap_h = bool(getattr(self.eng, 'capture_h_stack', False))
+                self.eng.capture_h_stack = False
+                try:
+                    if mm is not None:
+                        self.eng.prefill_multimodal(ids, chunk_size=self.args.chunk_size, **mm)
+                    else:
+                        self.eng.prefill_chunked(ids, chunk_size=self.args.chunk_size)
+                finally:
+                    self.eng.capture_h_stack = prev_cap_h
+        elif (not short_fast) and self.cache is not None and self.session is None and not bypass_cache and mm is None:
+            slot = self.cache.find(ids, mtp=None)
+            prefix = 0
             if slot is not None:
-                self.cache.restore(slot, mtp=None); cached = prefix
-            else:
+                self.cache.restore(slot, mtp=None); prefix = int(slot['tokens'].shape[0]); cached = prefix
+                info['cache_hit_kind'] = getattr(self.cache, 'last_hit_kind', None)
+            elif int(self.eng.pos.item()) != 0 or len(self.eng.hist) != 2:
                 self.eng.reset_state()
             with torch.no_grad():
-                if 0 < hist_len < len(ids):
-                    if prefix < hist_len:
-                        self.eng.prefill_chunked(ids[prefix:hist_len], chunk_size=self.args.chunk_size,
-                                                 resume=(prefix > 0))
-                        prefix = hist_len
-                    self.cache.save(ids[:hist_len], mtp=None)
-                    if prefix < len(ids):
-                        self.eng.prefill_chunked(ids[prefix:], chunk_size=self.args.chunk_size, resume=True)
-                else:
-                    if prefix < len(ids):
-                        self.eng.prefill_chunked(ids[prefix:], chunk_size=self.args.chunk_size,
-                                                 resume=(prefix > 0))
-                    self.cache.save(ids, mtp=None)
+                if anchor_len and 0 < int(anchor_len) < len(ids) and prefix < int(anchor_len):
+                    if prefix == 0 and (int(self.eng.pos.item()) != 0 or len(self.eng.hist) != 2):
+                        self.eng.reset_state()
+                    self.eng.prefill_chunked(ids[prefix:int(anchor_len)],
+                                             chunk_size=self.args.chunk_size, resume=(prefix > 0))
+                    prefix = int(anchor_len)
+                    self.cache.save(ids[:prefix], mtp=None, kind='anchor')
+                if prefix < len(ids):
+                    self.eng.prefill_chunked(ids[prefix:], chunk_size=self.args.chunk_size,
+                                             resume=(prefix > 0))
         else:
             with torch.no_grad():
                 if int(self.eng.pos.item()) != 0 or len(self.eng.hist) != 2:
@@ -402,35 +854,61 @@ class WELQServer:
                         self.eng.prefill_chunked(ids, chunk_size=self.args.chunk_size)
                 finally:
                     self.eng.capture_h_stack = prev_cap_h
+        if cancelled():
+            info['cancelled'] = True
+            return
         torch.cuda.synchronize()
         info['cached_tokens'] = cached; info['mtp_spec'] = False
         seen = set()
-        if temperature <= 0:
+        if constraint is not None:
+            tok = constraint.sample_token(self.eng.logits, temperature, top_p, top_k)
+            constraint.accept(tok)
+        elif temperature <= 0:
             tok = int(self.eng.get_argmax())
         else:
             tok = self._sample_direct(temperature, top_p, top_k,
                                       presence_penalty, seen)
         yield tok, dict(cached_tokens=cached, mtp_spec=False, first=True)
-        if tok in EOS_IDS:
+        if constraint is not None:
+            if constraint.done():
+                info['json_done'] = True
+                return
+        elif tok in EOS_IDS:
             return
         seen.add(tok)
         count = 1
         with torch.no_grad():
             while count < max_tokens:
+                if cancelled():
+                    info['cancelled'] = True
+                    return
+                if constraint is not None and constraint.done():
+                    info['json_done'] = True
+                    return
                 self.eng.pre_step(tok); self.eng.graph.replay(); torch.cuda.synchronize()
-                if temperature <= 0:
+                if cancelled():
+                    info['cancelled'] = True
+                    return
+                if constraint is not None:
+                    tok = constraint.sample_token(self.eng.logits, temperature, top_p, top_k)
+                    constraint.accept(tok)
+                elif temperature <= 0:
                     tok = int(self.eng.get_argmax())
                 else:
                     tok = self._sample_direct(temperature, top_p, top_k,
                                               presence_penalty, seen)
                 count += 1
                 yield tok, dict(cached_tokens=cached, mtp_spec=False)
-                if tok in EOS_IDS:
+                if constraint is not None:
+                    if constraint.done():
+                        info['json_done'] = True
+                        return
+                elif tok in EOS_IDS:
                     return
                 seen.add(tok)
 
     def generate(self, req):
-        ids, hist_len, initial_think, tools, mm = self._encode_chat_split(req)
+        ids, hist_len, initial_think, tools, mm, anchor_len = self._encode_chat_split(req)
         if len(ids) > self.args.max_ctx:
             raise ValueError(f'prompt tokens {len(ids)} > max_ctx {self.args.max_ctx}')
         max_tokens = int(req.get('max_tokens') or req.get('max_completion_tokens') or self.args.default_max_tokens)
@@ -442,7 +920,9 @@ class WELQServer:
         presence_penalty = float(req.get('presence_penalty', 0.0) or 0.0)
         stream = bool(req.get('stream', False))
         seed = req.get('seed', None)
-        return ids, hist_len, initial_think, tools, max_tokens, stream, (temperature, top_p, top_k, presence_penalty, seed), mm
+        self._last_anchor_len = int(anchor_len)
+        return (ids, hist_len, initial_think, tools, max_tokens, stream,
+                (temperature, top_p, top_k, presence_penalty, seed), mm, anchor_len)
 
     def health_obj(self):
         cache = self.cache
@@ -459,7 +939,40 @@ class WELQServer:
                     prefix_cache_slot_bytes=(int(cache.slot_bytes) if cache is not None and cache.slot_bytes else 0),
                     vram_gib=round(torch.cuda.memory_allocated() / 2**30, 4),
                     vram_reserved_gib=round(torch.cuda.memory_reserved() / 2**30, 4),
-                    load_s=round(self.load_s, 3), mtp_error=self.mtp_error)
+                    load_s=round(self.load_s, 3), mtp_error=self.mtp_error,
+                    vision_cpu_offload=bool(self.vision_cpu_offload),
+                    vision_offload_stats=(getattr(self.eng, 'vision', None).last_stats
+                                          if self.vision_enabled and self.vision_cpu_offload and hasattr(getattr(self.eng, 'vision', None), 'last_stats') else {}),
+                    vision_warmup_ms=round(self.vision_warmup_ms, 2),
+                    served_requests=int(self.served_requests),
+                    queued_requests=int(self.queued_requests),
+                    cancelled_requests=int(self.cancelled_requests),
+                    last_cancel_ms=round(float(self.last_cancel_ms), 3),
+                    last_cancel_tokens=int(self.last_cancel_tokens),
+                    last_cancel_steps=int(self.last_cancel_steps),
+                    prefix_cache_anchor_hits=int(getattr(cache, 'anchor_hits', 0)) if cache is not None else 0,
+                    prefix_cache_latest_hits=int(getattr(cache, 'latest_hits', 0)) if cache is not None else 0,
+                    prefix_last_hit_kind=(getattr(cache, 'last_hit_kind', None) if cache is not None else None),
+                    prefix_last_hit_tokens=(int(getattr(cache, 'last_hit_tokens', 0)) if cache is not None else 0),
+                    prefix_slots=([(s.get('kind'), int(s['tokens'].shape[0])) for s in cache._slots]
+                                  if cache is not None else []),
+                    last_anchor_len=int(getattr(self, '_last_anchor_len', 0)),
+                    prefix_cache_events=(cache.events[-6:] if cache is not None else []),
+                    last_finalize_error=getattr(self, '_last_finalize_error', None))
+
+    def _request_slot(self):
+        from contextlib import contextmanager
+        @contextmanager
+        def cm():
+            with self.stats_lock:
+                self.queued_requests += 1
+            try:
+                with self.lock:
+                    yield
+            finally:
+                with self.stats_lock:
+                    self.queued_requests = max(0, self.queued_requests - 1)
+        return cm()
 
     def run(self):
         server_self = self
@@ -498,17 +1011,24 @@ class WELQServer:
                     req = json.loads(raw.decode('utf-8'))
                     t_start = time.perf_counter()
                     bypass_cache = self.headers.get('X-Welq-Bypass-Cache', '') not in ('', '0', 'false', 'False')
-                    ids, hist_len, initial_think, tools, max_tokens, stream, params, mm = server_self.generate(req)
+                    (ids, hist_len, initial_think, tools, max_tokens, stream,
+                     params, mm, anchor_len) = server_self.generate(req)
                     temperature, top_p, top_k, presence_penalty, seed = params
                     parse_tools = bool(tools)
+                    rf = req.get('response_format') if isinstance(req.get('response_format'), dict) else None
+                    json_req = bool(rf and rf.get('type') in ('json_object', 'json_schema'))
+                    constraint = JSONModeConstraint(server_self, rf) if json_req else None
+                    cancel_event = threading.Event()
                     cid = 'chatcmpl-' + uuid.uuid4().hex[:24]
                     created = int(time.time())
                     model = str(req.get('model') or MODEL_ID)
                     info = {}
-                    with server_self.lock:
+                    with server_self._request_slot():
                         gen = server_self._gen_tokens(ids, hist_len, max_tokens, temperature, top_p,
                                                       top_k, presence_penalty, seed, info,
-                                                      bypass_cache=bypass_cache, mm=mm)
+                                                      bypass_cache=bypass_cache, mm=mm,
+                                                      anchor_len=anchor_len, constraint=constraint,
+                                                      cancel_event=cancel_event)
                         if not stream:
                             raw_toks = []; out_ids = []; first_t = None; cached_tokens = 0
                             mtp_spec = False
@@ -525,6 +1045,15 @@ class WELQServer:
                                 full, initial_think, parse_tools, [], True)
                             if calls and content.strip() == '':
                                 content = ''
+                            json_valid = None; json_error = None
+                            if json_req:
+                                if constraint is not None and constraint.done():
+                                    ctxt = constraint.text()
+                                    json_valid, _obj, json_error = validate_json_response(ctxt, rf)
+                                    if json_valid:
+                                        content = ctxt
+                                else:
+                                    json_valid, _obj, json_error = validate_json_response(content, rf)
                             finish = ('tool_calls' if calls else
                                       ('stop' if (raw_toks and raw_toks[-1] in EOS_IDS) or len(raw_toks) < max_tokens
                                        else 'length'))
@@ -538,13 +1067,20 @@ class WELQServer:
                                          total_tokens=len(ids) + comp_tokens,
                                          cached_tokens=cached_tokens,
                                          prompt_tokens_details={'cached_tokens': cached_tokens})
+                            wq = dict(ttft_s=round(first_t if first_t is not None else total_s, 6),
+                                      total_s=round(total_s, 6),
+                                      tok_s=round(comp_tokens / max(total_s, 1e-9), 3),
+                                      mtp_spec=bool(mtp_spec), cached_tokens=cached_tokens)
+                            if json_req:
+                                wq['json_valid'] = bool(json_valid)
+                                wq['json_error'] = json_error
                             resp = dict(id=cid, object='chat.completion', created=created, model=model,
                                         choices=[dict(index=0, message=msg, finish_reason=finish)],
-                                        usage=usage,
-                                        welq=dict(ttft_s=round(first_t if first_t is not None else total_s, 6),
-                                                  total_s=round(total_s, 6),
-                                                  tok_s=round(comp_tokens / max(total_s, 1e-9), 3),
-                                                  mtp_spec=bool(mtp_spec), cached_tokens=cached_tokens))
+                                        usage=usage, welq=wq)
+                            if not info.get('cancelled'):
+                                server_self._finalize_cache(ids)
+                                with server_self.stats_lock:
+                                    server_self.served_requests += 1
                             self._send_json(200, resp)
                             return
                         # streaming SSE
@@ -553,12 +1089,34 @@ class WELQServer:
                         self.send_header('Cache-Control', 'no-cache')
                         self.send_header('Connection', 'keep-alive')
                         self.end_headers()
+                        cancel_detect_t = [None]
                         def send_chunk(delta, finish=None):
+                            if cancel_event.is_set():
+                                raise _ClientGone()
                             obj = dict(id=cid, object='chat.completion.chunk', created=created, model=model,
                                        choices=[dict(index=0, delta=delta, finish_reason=finish)])
                             data = ('data: ' + json.dumps(obj, ensure_ascii=False) + '\n\n').encode('utf-8')
-                            self.wfile.write(data); self.wfile.flush()
-                        send_chunk(dict(role='assistant', content=''))
+                            try:
+                                import socket as _socket, select as _select
+                                rd, _, _ = _select.select([self.connection], [], [], 0)
+                                if rd:
+                                    try:
+                                        peek = self.connection.recv(1, _socket.MSG_PEEK | _socket.MSG_DONTWAIT)
+                                        if peek == b'':
+                                            cancel_detect_t[0] = time.perf_counter()
+                                            cancel_event.set()
+                                            raise _ClientGone()
+                                    except _ClientGone:
+                                        raise
+                                    except Exception:
+                                        pass
+                                self.wfile.write(data); self.wfile.flush()
+                            except _ClientGone:
+                                raise
+                            except (BrokenPipeError, ConnectionResetError, OSError):
+                                cancel_detect_t[0] = time.perf_counter()
+                                cancel_event.set()
+                                raise _ClientGone()
                         raw_toks = []; out_ids = []; first_t = None; cached_tokens = 0
                         mtp_spec = False
                         parser_call_ids = []
@@ -599,36 +1157,65 @@ class WELQServer:
                                 emitted_calls = len(calls)
                             all_calls = calls
 
-                        for tok, meta in gen:
-                            if first_t is None:
-                                first_t = time.perf_counter() - t_start
-                                cached_tokens = int(meta.get('cached_tokens', 0))
-                                mtp_spec = bool(meta.get('mtp_spec', False))
-                            t = int(tok); raw_toks.append(t)
-                            if t not in EOS_IDS:
-                                out_ids.append(t)
-                                process_text(final=False)
-                        process_text(final=True)
-                        if all_calls and (prev_c.strip() == ''):
-                            pass
-                        finish = ('tool_calls' if all_calls else
-                                  ('stop' if (raw_toks and raw_toks[-1] in EOS_IDS) or len(raw_toks) < max_tokens
-                                   else 'length'))
-                        send_chunk(dict(), finish=finish)
-                        comp_tokens = len(raw_toks)
-                        total_s = time.perf_counter() - t_start
-                        usage = dict(prompt_tokens=len(ids), completion_tokens=comp_tokens,
-                                     total_tokens=len(ids) + comp_tokens,
-                                     cached_tokens=cached_tokens,
-                                     prompt_tokens_details={'cached_tokens': cached_tokens})
-                        done = dict(id=cid, object='chat.completion.chunk', created=created, model=model,
-                                    choices=[], usage=usage,
-                                    welq=dict(ttft_s=round(first_t if first_t is not None else 0.0, 6),
-                                              total_s=round(total_s, 6),
-                                              tok_s=round(comp_tokens / max(total_s, 1e-9), 3),
-                                              mtp_spec=bool(mtp_spec), cached_tokens=cached_tokens))
-                        self.wfile.write(('data: ' + json.dumps(done, ensure_ascii=False) + '\n\n').encode('utf-8'))
-                        self.wfile.write(b'data: [DONE]\n\n'); self.wfile.flush()
+                        try:
+                            send_chunk(dict(role='assistant', content=''))
+                            for tok, meta in gen:
+                                if cancel_event.is_set():
+                                    raise _ClientGone()
+                                if first_t is None:
+                                    first_t = time.perf_counter() - t_start
+                                    cached_tokens = int(meta.get('cached_tokens', 0))
+                                    mtp_spec = bool(meta.get('mtp_spec', False))
+                                t = int(tok); raw_toks.append(t)
+                                if t not in EOS_IDS:
+                                    out_ids.append(t)
+                                    process_text(final=False)
+                            if cancel_event.is_set():
+                                raise _ClientGone()
+                            process_text(final=True)
+                            finish = ('tool_calls' if all_calls else
+                                      ('stop' if (raw_toks and raw_toks[-1] in EOS_IDS) or len(raw_toks) < max_tokens
+                                       else 'length'))
+                            send_chunk(dict(), finish=finish)
+                            comp_tokens = len(raw_toks)
+                            total_s = time.perf_counter() - t_start
+                            usage = dict(prompt_tokens=len(ids), completion_tokens=comp_tokens,
+                                         total_tokens=len(ids) + comp_tokens,
+                                         cached_tokens=cached_tokens,
+                                         prompt_tokens_details={'cached_tokens': cached_tokens})
+                            wq = dict(ttft_s=round(first_t if first_t is not None else 0.0, 6),
+                                      total_s=round(total_s, 6),
+                                      tok_s=round(comp_tokens / max(total_s, 1e-9), 3),
+                                      mtp_spec=bool(mtp_spec), cached_tokens=cached_tokens)
+                            if json_req:
+                                if constraint is not None and constraint.done():
+                                    jok, _o, jerr = validate_json_response(constraint.text(), rf)
+                                else:
+                                    jok, _o, jerr = validate_json_response(
+                                        server_self.tok.decode(out_ids, skip_special_tokens=False), rf)
+                                wq['json_valid'] = bool(jok); wq['json_error'] = jerr
+                            done = dict(id=cid, object='chat.completion.chunk', created=created, model=model,
+                                        choices=[], usage=usage, welq=wq)
+                            self.wfile.write(('data: ' + json.dumps(done, ensure_ascii=False) + '\n\n').encode('utf-8'))
+                            self.wfile.write(b'data: [DONE]\n\n'); self.wfile.flush()
+                            server_self._finalize_cache(ids)
+                            with server_self.stats_lock:
+                                server_self.served_requests += 1
+                        except _ClientGone:
+                            cancel_event.set()
+                            try:
+                                gen.close()
+                            except Exception:
+                                pass
+                            dt_ms = ((time.perf_counter() - cancel_detect_t[0]) * 1000.0
+                                     if cancel_detect_t[0] is not None else 0.0)
+                            with server_self.stats_lock:
+                                server_self.cancelled_requests += 1
+                                server_self.last_cancel_ms = dt_ms
+                                server_self.last_cancel_tokens = len(raw_toks)
+                                server_self.last_cancel_steps = 0
+                                server_self.served_requests += 1
+                            return
                 except Exception as e:
                     try:
                         self._send_json(400, dict(error=dict(message=f'{type(e).__name__}: {e}',
@@ -652,7 +1239,8 @@ def main(argv=None):
     ap.add_argument('--max-ctx', type=int, default=8192)
     ap.add_argument('--kv-dtype', choices=['bf16', 'fp8', 'int4'], default='bf16')
     ap.add_argument('--vision', action='store_true', help='Enable shared Qwen4 vision tower for image_url inputs')
-    ap.add_argument('--vision-path', default=None, help='Path to shared vision_welq.pt (default: WELQ_VISION_PATH or ./vision_welq.pt)')
+    ap.add_argument('--vision-path', default=None, help='Path to shared vision_welq.pt/.safetensors')
+    ap.add_argument('--vision-cpu-offload', action='store_true', help='Keep vision tower in pinned host RAM and stage to GPU only during image encode')
     ap.add_argument('--chunk-size', type=int, default=256)
     ap.add_argument('--mtp', action='store_true', help='Enable native MTP speculative decoding')
     ap.add_argument('--mtp-path', default=None,

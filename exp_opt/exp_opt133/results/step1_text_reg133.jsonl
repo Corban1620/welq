@@ -1,0 +1,5 @@
+{"K": 0, "acceptance_pct": 0.0, "ckpt": "v127", "delta_pct": -0.027, "exp132_tok_s": 121.924, "exp133_tok_s": 121.891, "fallbacks_total": 0, "kind": "text_regression133", "max_regression_pct": 1.0, "n_prompts": 24, "pass_all": true, "tau": 1.0}
+{"K": 2, "acceptance_pct": 72.91, "ckpt": "v127", "delta_pct": -0.159, "exp132_tok_s": 157.977, "exp133_tok_s": 157.725, "fallbacks_total": 2, "kind": "text_regression133", "max_regression_pct": 1.0, "n_prompts": 24, "pass_all": true, "tau": 2.4582}
+{"K": 0, "acceptance_pct": 0.0, "ckpt": "v128", "delta_pct": 0.186, "exp132_tok_s": 123.841, "exp133_tok_s": 124.072, "fallbacks_total": 0, "kind": "text_regression133", "max_regression_pct": 1.0, "n_prompts": 24, "pass_all": true, "tau": 1.0}
+{"K": 2, "acceptance_pct": 72.17, "ckpt": "v128", "delta_pct": -0.73, "exp132_tok_s": 165.066, "exp133_tok_s": 163.86, "fallbacks_total": 4, "kind": "text_regression133", "max_regression_pct": 1.0, "n_prompts": 24, "pass_all": true, "tau": 2.4435}
+{"kind": "text_regression_gate133", "pass_all": true}

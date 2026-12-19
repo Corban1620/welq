@@ -1,0 +1,1 @@
+{"forbidden_imports": [], "forbidden_literals": [], "import_audit": {"bad_modules": [], "bad_paths": [], "nmods": 1324}, "import_rc": 0, "kind": "source_audit133", "n_test_files": 5, "n_welq_files": 34, "pass_all": true, "tests_or_engine_sys_path_patches": []}
