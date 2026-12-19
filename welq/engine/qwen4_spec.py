@@ -1,7 +1,14 @@
-"""Speculative decode session: native MTP drafting + small-M fused verify + exact rollback."""
+"""Speculative decode session: native MTP drafting + small-M fused verify + exact rollback.
+
+exp130 adds lossless stochastic speculative sampling (Leviathan-Chen) at any
+(temperature>0, top_p, top_k), an optional PrefixStateCache path with split
+history/generation-prompt prefill, and startup prewarm support.
+"""
 from __future__ import annotations
 import time, torch
 from .qwen4_verify import Qwen4Verify
+from .spec_sampling import (filter_probs_logits, spec_accept_and_sample,
+                            spec_accept_and_sample_fast, sample_next_token)
 
 
 class Qwen4SpecSession:
@@ -13,43 +20,193 @@ class Qwen4SpecSession:
         self.M = self.K + 1
         self.verbose = verbose
         self.eng.capture_h_stack = True
-        # capture fixed-M verify graph + MTP front/chain graphs on a reset engine
         self.verify = {}
         v = Qwen4Verify(engine, self.M, verbose=verbose)
         v.capture_graph()
         v.release_backup_buffers()
         self.ver = v
         self.verify[self.M] = v
-        # MTP KV-cache allocation and MTP graph preparation are deferred until after
-        # the engine prefill; the verify backup slot is also reallocated post-prefill.
+        self._graphs_ready = False
         engine.reset_state()
         self.prompt_ids = []
         self.pending = None
         self.stats = []
 
     @torch.no_grad()
-    def prefill(self, token_ids, chunk_size=256, sync=True):
-        ids = [int(x) for x in token_ids]
-        self.prompt_ids = ids
+    def prewarm(self):
+        """Allocate verify backup and capture/prepare MTP graphs (no engine state change)."""
+        self.ver.ensure_backup_buffers()
+        self.mtp.ensure_cache()
+        self.mtp.prepare_graphs((self.K,))
+        self._graphs_ready = True
+        self.eng.reset_state()
+        self.mtp.reset_state()
+        return self
+
+    @torch.no_grad()
+    def _ensure_mtp_graphs(self):
+        self.ver.ensure_backup_buffers()
+        if not self._graphs_ready:
+            self.mtp.prepare_graphs((self.K,))
+            self._graphs_ready = True
+        else:
+            self.mtp.ensure_cache()
+        return self
+
+    @torch.no_grad()
+    def _cold_segment(self, seg, chunk_size, sync=True):
         eng = self.eng
-        offload_mtp = len(ids) >= 4096 and hasattr(self.mtp, 'offload_weights')
-        if offload_mtp:
-            self.mtp.offload_weights()
-        eng.reset_state()
-        eng.prefill_chunked(ids, chunk_size=chunk_size)
+        mtp = self.mtp
+        offload = len(seg) >= 4096 and hasattr(mtp, 'offload_weights')
+        if offload:
+            mtp.offload_weights()
+        eng.prefill_chunked(seg, chunk_size=chunk_size, resume=False)
         if sync:
             torch.cuda.synchronize()
-        if offload_mtp:
-            self.mtp.reload_weights()
-        self.ver.ensure_backup_buffers()
-        self.mtp.prepare_graphs((self.K,))
-        # MTP cache rows 0..L-2 via front-only graph
+        if offload:
+            mtp.reload_weights()
+        self._ensure_mtp_graphs()
         assert hasattr(eng, 'last_h_stack') and eng.last_h_stack is not None
-        self.mtp.prefill_prompt(eng.last_h_stack, ids, sync=sync)
-        # prompt prefill consumed the trunk stacks; release the large [L,8192] bf16 buffer
+        mtp.prefill_prompt(eng.last_h_stack, seg, sync=sync)
         eng.last_h_stack = None
-        self.pending = int(eng.get_argmax())
+        return self
+
+    @torch.no_grad()
+    def _resume_segment(self, seg, chunk_size, sync=True):
+        if len(seg) == 0:
+            return self
+        eng = self.eng
+        mtp = self.mtp
+        assert self._graphs_ready, 'graphs not ready for cache-hit prefill'
+        pos0 = int(eng.pos.item())
+        h_prev = eng.h.detach().to(torch.bfloat16).clone()
+        eng.prefill_chunked(seg, chunk_size=chunk_size, resume=True)
+        if sync:
+            torch.cuda.synchronize()
+        assert eng.last_h_stack is not None
+        mtp.extend_prompt(h_prev, eng.last_h_stack, seg, base_pos=pos0, sync=sync)
+        eng.last_h_stack = None
+        return self
+
+    @torch.no_grad()
+    def _cold_segmented_deferred(self, ids, chunk_size, seg, sync=True):
+        """Cold segmented engine prefill with MTP weights offloaded, capturing the full
+        trunk h_stack in pinned CPU memory, then one MTP prompt-context prefill pass."""
+        eng = self.eng; mtp = self.mtp; L = len(ids)
+        offload = L >= 4096 and hasattr(mtp, 'offload_weights')
+        if offload:
+            mtp.offload_weights()
+        h_all = torch.empty((L, 8192), dtype=torch.bfloat16, pin_memory=True)
+        pos = 0
+        while pos < L:
+            end = min(L, pos + seg)
+            eng.prefill_chunked(ids[pos:end], chunk_size=chunk_size, resume=(pos > 0))
+            hs = eng.last_h_stack
+            assert hs is not None
+            if hs.device.type == 'cpu':
+                h_all[pos:end].copy_(hs)
+            else:
+                h_all[pos:end].copy_(hs.detach().to('cpu'))
+            eng.last_h_stack = None
+            del hs
+            torch.cuda.synchronize()
+            pos = end
+        if offload:
+            mtp.reload_weights()
+            self._ensure_mtp_graphs()
+            if hasattr(mtp, 'rebuild_graphs'):
+                mtp.rebuild_graphs((self.K,))
+        else:
+            self._ensure_mtp_graphs()
+        mtp.prefill_prompt(h_all, ids, sync=sync)
+        eng.last_h_stack = None
+        del h_all
+        return self
+
+    @torch.no_grad()
+    def prefill_cached(self, token_ids, chunk_size=256, cache=None,
+                       snapshot_split=None, sync=True, sample=False,
+                       temperature=0.6, top_p=0.95, top_k=0, generator=None,
+                       segment_size=None):
+        ids = [int(x) for x in token_ids]
+        L = len(ids)
+        if L == 0:
+            raise ValueError('empty prompt')
+        self.prompt_ids = ids
+        eng = self.eng
+        mtp = self.mtp
+        seg = None if segment_size is None else int(segment_size)
+        if seg is not None:
+            assert seg > 0
+        if cache is None:
+            split = L
+        else:
+            split = L if snapshot_split is None or int(snapshot_split) <= 0 else int(snapshot_split)
+            assert 1 <= split <= L, (split, L)
+
+        def resume_range(start, end):
+            pos = start
+            while pos < end:
+                nxt = end if seg is None else min(end, pos + seg)
+                self._resume_segment(ids[pos:nxt], chunk_size, sync=sync)
+                pos = nxt
+            return pos
+
+        slot = None
+        prefix_len = 0
+        if cache is not None:
+            slot = cache.find(ids, mtp=mtp)
+            if slot is not None:
+                prefix_len = int(slot['tokens'].shape[0])
+                cache.restore(slot, mtp=mtp)
+                cache.hits += 1
+            else:
+                cache.misses += 1
+        if prefix_len == 0:
+            eng.reset_state()
+            if self._graphs_ready:
+                mtp.ensure_cache()
+                mtp.reset_state()
+            if seg is not None and split == L and L >= 4096:
+                self._cold_segmented_deferred(ids, chunk_size, seg, sync=sync)
+                if cache is not None:
+                    cache.save(ids[:L], mtp=mtp)
+            else:
+                first_end = split if seg is None else min(split, seg)
+                self._cold_segment(ids[:first_end], chunk_size, sync=sync)
+                cur = first_end
+                if cur < split:
+                    cur = resume_range(cur, split)
+                if cache is not None:
+                    cache.save(ids[:split], mtp=mtp)
+                if split < L:
+                    resume_range(split, L)
+        else:
+            cur = prefix_len
+            if split < L:
+                if cur < split:
+                    cur = resume_range(cur, split)
+                if cur == split and cache is not None:
+                    cache.save(ids[:split], mtp=mtp)
+                if cur < L:
+                    resume_range(cur, L)
+            else:
+                if cur < L:
+                    resume_range(cur, L)
+                if cache is not None:
+                    cache.save(ids[:L], mtp=mtp)
+        if sample:
+            self.pending = int(sample_next_token(
+                eng.logits, temperature=temperature, top_p=top_p, top_k=top_k,
+                generator=generator))
+        else:
+            self.pending = int(eng.get_argmax())
         return self.pending
+
+    @torch.no_grad()
+    def prefill(self, token_ids, chunk_size=256, sync=True):
+        return self.prefill_cached(token_ids, chunk_size=chunk_size, cache=None,
+                                   snapshot_split=None, sync=sync, sample=False)
 
     @torch.no_grad()
     def step(self):
@@ -57,7 +214,6 @@ class Qwen4SpecSession:
         self.ver.ensure_backup_buffers()
         mtp.ensure_cache()
         t0 = time.perf_counter()
-        # draft K tokens from current base (last committed hidden + pending token)
         mtp.stack.copy_(eng.h.reshape(8192))
         mtp.tok_id.fill_(int(self.pending))
         drafts = mtp.draft_chain(K, sync=True)
@@ -68,7 +224,6 @@ class Qwen4SpecSession:
         verify_ms = (time.perf_counter() - t1) * 1000.0
         emitted = r['committed']
         bonus = int(r['bonus'])
-        # update MTP cache/tail to committed history
         t2 = time.perf_counter()
         mtp.post_verify_update(r['accepted_drafts'], K, eng.h, bonus, tokens,
                                verify_h_m=self.ver.h_m, sync=True)
@@ -83,6 +238,41 @@ class Qwen4SpecSession:
         return emitted, rec
 
     @torch.no_grad()
+    def step_sampled(self, temperature=0.6, top_p=0.95, top_k=0,
+                     generator=None, sync=True):
+        eng = self.eng; mtp = self.mtp; K = self.K
+        self.ver.ensure_backup_buffers()
+        mtp.ensure_cache()
+        t0 = time.perf_counter()
+        mtp.stack.copy_(eng.h.reshape(8192))
+        mtp.tok_id.fill_(int(self.pending))
+        drafts = mtp.draft_sampled_chain(K, temperature=temperature, top_p=top_p,
+                                         top_k=top_k, generator=generator, sync=True)
+        draft_ms = (time.perf_counter() - t0) * 1000.0
+        tokens = [int(self.pending)] + [int(x) for x in drafts]
+        t1 = time.perf_counter()
+        pre_us = self.ver.replay(tokens, sync=True)
+        r, bonus = spec_accept_and_sample_fast(
+            self.ver.logits_m, mtp.q_logits[:K], drafts, temperature=temperature,
+            top_p=top_p, top_k=top_k, generator=generator)
+        commit_res = self.ver.commit(tokens, r, bonus, sync=sync)
+        verify_ms = (time.perf_counter() - t1) * 1000.0
+        emitted = commit_res['committed']
+        t2 = time.perf_counter()
+        mtp.post_verify_update(r, K, eng.h, bonus, tokens,
+                               verify_h_m=self.ver.h_m, sync=True)
+        mtp_ms = (time.perf_counter() - t2) * 1000.0
+        self.pending = bonus
+        rec = dict(accepted_drafts=int(r), emitted=len(emitted), bonus=bonus,
+                   rollback=bool(commit_res['rollback']), sampled=True,
+                   draft_ms=round(draft_ms, 4), verify_ms=round(verify_ms, 4),
+                   mtp_update_ms=round(mtp_ms, 4), pre_us=round(pre_us, 3),
+                   rollback_us=commit_res['rollback_us'],
+                   step_ms=round((time.perf_counter() - t0) * 1000.0, 4))
+        self.stats.append(rec)
+        return emitted, rec
+
+    @torch.no_grad()
     def generate(self, n_tokens, max_tokens=None):
         n_target = int(n_tokens) if max_tokens is None else int(max_tokens)
         out = []
@@ -90,3 +280,13 @@ class Qwen4SpecSession:
             emitted, rec = self.step()
             out.extend(emitted)
         return out[:n_target], self.stats
+
+    @torch.no_grad()
+    def generate_sampled(self, n_tokens, temperature=0.6, top_p=0.95, top_k=0,
+                         generator=None):
+        out = []
+        while len(out) < int(n_tokens):
+            emitted, rec = self.step_sampled(temperature=temperature, top_p=top_p,
+                                             top_k=top_k, generator=generator)
+            out.extend(emitted)
+        return out[:int(n_tokens)], self.stats

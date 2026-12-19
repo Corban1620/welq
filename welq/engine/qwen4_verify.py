@@ -389,44 +389,36 @@ class Qwen4Verify:
 
     # ---------------- speculative verify step with exact rollback ----------------
     @torch.no_grad()
-    def verify(self, tokens, sync=True):
-        """Run verify on M tokens [pending, d1..dK] and commit the accepted prefix.
-
-        Returns dict(accepted_drafts r, committed tokens prefix, bonus token, rollback(bool),
-        argmax_m list, pre_us, rollback_us).
-        """
+    def replay(self, tokens, sync=True):
+        """Stage and replay the fixed-M verify graph (no host-side commit)."""
         assert len(tokens) == self.M
-        eng = self.eng
         pre_us = self.pre_step(tokens)
-        t0 = time.perf_counter()
         if self.graph is None:
             self.capture_graph()
-            # capture_graph reset engine state; restore input state is NOT possible after reset.
             raise RuntimeError('capture_graph() must be called before processing a prompt')
         self.graph.replay()
         if sync:
             torch.cuda.synchronize()
-        arg = self.argmax_m.detach().to('cpu', non_blocking=False).tolist()
-        r = 0
-        for j in range(self.K):
-            if arg[j] == int(tokens[j + 1]):
-                r += 1
-            else:
-                break
+        return pre_us
+
+    @torch.no_grad()
+    def commit(self, tokens, r, bonus, sync=True):
+        """Commit accepted prefix tokens[:r+1] and a chosen next-token bonus."""
+        assert len(tokens) == self.M
+        eng = self.eng
+        r = int(r)
+        bonus = int(bonus)
         c = r + 1
         rolled = r < self.K
         rb_us = 0.0
         if rolled:
             tr0 = time.perf_counter()
             self._restore_state()
-            # PLE conv state: exact snapshot after accepted token c-1
             for L, snaps in self.ple_snaps.items():
                 eng.layers[L]['ple_conv_state'].copy_(snaps[c - 1])
-            # QSA tail/group-key replay for accepted tokens (eng.pos is restored base P)
             for qi_, (L, lay) in enumerate(self.qsa_layers):
                 self.ext.qsa_tail_replay(self.save_qk_full[qi_], lay['tail'], lay['group_keys'],
                                          lay['idx_kln'], eng.cos_tab, eng.sin_tab, eng.pos, c, self.eps)
-            # GDN conv + ssm state replay from pre-verify backup using saved token inputs
             for gi_, (L, lay) in enumerate(self.gdn_layers):
                 for t in range(c):
                     self.ext.gdn_conv(self.save_qkv[gi_][t], lay['conv_w'], lay['conv_state'],
@@ -435,25 +427,40 @@ class Qwen4Verify:
                     self.ext.gdn_recurrent2(self.gdn_conv_tmp, self.dummy_z, ba_t[:32], ba_t[32:],
                                             lay['A_log'], lay['dt_bias'], lay['norm_w'],
                                             lay['ssm_state'], self.gdn_norm_tmp, self.eps)
-            # commit verify's exact accepted-prefix hidden/logits/argmax
             eng.h.copy_(self.h_m[c - 1])
             eng.logits.copy_(self.logits_m[c - 1])
-            eng.argmax_out.copy_(self.argmax_m[c - 1:c])
+            eng.argmax_out.fill_(bonus)
             eng.hist = list(self.hist_before) + [int(x) for x in tokens[:c]]
             self.ext.vadvance_pos(eng.pos, eng.kv_len, c)
             if sync:
                 torch.cuda.synchronize()
-            bonus = int(arg[c - 1])
             rb_us = (time.perf_counter() - tr0) * 1e6
         else:
-            bonus = int(arg[self.K])
-            # keep engine B=1-facing state coherent for next step
             eng.hist = list(self.hist_before) + [int(x) for x in tokens]
             eng.h.copy_(self.h_m[self.K])
             eng.logits.copy_(self.logits_m[self.K])
-            eng.argmax_out.copy_(self.argmax_m[self.K:self.K + 1])
-            torch.cuda.synchronize()
-        return dict(accepted_drafts=int(r), committed=[int(x) for x in tokens[:c]],
-                    bonus=int(bonus), rollback=bool(rolled), logits_argmax=arg,
-                    pre_us=round(pre_us, 3), rollback_us=round(rb_us, 3),
-                    step_ms=round((time.perf_counter() - t0) * 1000.0, 4))
+            eng.argmax_out.fill_(bonus)
+            if sync:
+                torch.cuda.synchronize()
+        return dict(accepted_drafts=r, committed=[int(x) for x in tokens[:c]],
+                    bonus=bonus, rollback=bool(rolled), rollback_us=round(rb_us, 3))
+
+    @torch.no_grad()
+    def verify(self, tokens, sync=True):
+        """Run greedy verify on M tokens [pending, d1..dK] and commit accepted prefix."""
+        assert len(tokens) == self.M
+        t0 = time.perf_counter()
+        pre_us = self.replay(tokens, sync=sync)
+        arg = self.argmax_m.detach().to('cpu', non_blocking=False).tolist()
+        r = 0
+        for j in range(self.K):
+            if arg[j] == int(tokens[j + 1]):
+                r += 1
+            else:
+                break
+        bonus = arg[r]
+        res = self.commit(tokens, r, bonus, sync=sync)
+        res['logits_argmax'] = arg
+        res['pre_us'] = round(pre_us, 3)
+        res['step_ms'] = round((time.perf_counter() - t0) * 1000.0, 4)
+        return res

@@ -183,6 +183,8 @@ class Qwen4MTP:
         self.last_ms = None
         self.draft_ids = torch.zeros(4, dtype=torch.int32, device=dev)
         self.tail_snaps = torch.zeros((4, 4, 128), dtype=torch.float32, device=dev)
+        self.q_probs = torch.empty((4, self.V), dtype=torch.float32, device=dev)
+        self.q_logits = torch.empty((4, self.V), dtype=torch.float32, device=dev)
         self.reset_state()
         # owned GPU weight tensors (exclude shared backbone embed/lm_head/LUTs/RoPE)
         self._offload_specs = []
@@ -467,6 +469,68 @@ class Qwen4MTP:
         return self
 
     @torch.no_grad()
+    def snapshot_prefix(self):
+        """Cheap copy of MTP prefix state (no KV copy; prefix KV rows stay valid)."""
+        self.ensure_cache()
+        return dict(tail=self.tail.clone(),
+                    pos=int(self.pos.item()), kv_len=int(self.kv_len.item()))
+
+    @torch.no_grad()
+    def restore_prefix(self, snap):
+        self.ensure_cache()
+        self.tail.copy_(snap['tail'])
+        self.pos.fill_(int(snap['pos']))
+        self.kv_len.fill_(int(snap['kv_len']))
+        return self
+
+    @torch.no_grad()
+    def extend_prompt(self, h_prefix_last, h_suffix_stack, suffix_ids, base_pos, sync=True):
+        """Extend MTP KV rows from a restored boundary at base_pos (processed tokens).
+
+        h_prefix_last: hidden of token base_pos-1 (engine hidden before suffix).
+        h_suffix_stack: [S,8192] trunk stacks of suffix tokens base_pos..base_pos+S-1.
+        suffix_ids: tokens of suffix.
+        """
+        self.ensure_cache()
+        if self.front_graph is None:
+            self.capture_front_graph()
+        S = len(suffix_ids)
+        if S <= 0:
+            return self
+        dev = self.stack.device
+
+        def _put(h, idx):
+            x = h[idx] if h.ndim == 2 else h
+            if x.device != dev:
+                self.stack.copy_(x.to(dev))
+            else:
+                self.stack.copy_(x)
+
+        _put(h_prefix_last, 0)
+        self.tok_id.fill_(int(suffix_ids[0]))
+        self.front_graph.replay()
+        if S >= 2:
+            if h_suffix_stack.device.type == 'cpu':
+                CH = 1024
+                buf = torch.empty((min(CH, S - 1), 8192), dtype=h_suffix_stack.dtype, device=dev)
+                for c0 in range(0, S - 1, CH):
+                    c1 = min(S - 1, c0 + CH)
+                    buf[:c1 - c0].copy_(h_suffix_stack[c0:c1])
+                    for j in range(c0, c1):
+                        self.stack.copy_(buf[j - c0])
+                        self.tok_id.fill_(int(suffix_ids[j + 1]))
+                        self.front_graph.replay()
+                del buf
+            else:
+                for j in range(S - 1):
+                    self.stack.copy_(h_suffix_stack[j])
+                    self.tok_id.fill_(int(suffix_ids[j + 1]))
+                    self.front_graph.replay()
+        if sync:
+            torch.cuda.synchronize()
+        return self
+
+    @torch.no_grad()
     def prepare_graphs(self, Ks=(1, 2, 3)):
         self.ensure_cache()
         if self.front_graph is None:
@@ -474,8 +538,41 @@ class Qwen4MTP:
         for K in Ks:
             if int(K) not in self.chain_graphs:
                 self.capture_chain_graph(int(K))
+        if self.graph is None:
+            self.capture_graph()
         self.reset_state()
         return self
+
+    @torch.no_grad()
+    def rebuild_graphs(self, Ks=(1, 2, 3)):
+        """Recapture MTP graphs after weight offload/reload changed device pointers.
+        Only call when MTP prefix state is disposable (before prompt-context prefill)."""
+        self.front_graph = None
+        self.chain_graphs = {}
+        self.graph = None
+        self.prepare_graphs(Ks)
+        return self
+
+    @torch.no_grad()
+    def draft_sampled_chain(self, K, temperature, top_p, top_k, generator=None, sync=True):
+        """Sample K draft tokens from filtered MTP distributions, storing q_logits[0:K]."""
+        from .spec_sampling import sample_filtered_logits_tensor
+        self.ensure_cache()
+        assert self.graph is not None, 'call prepare_graphs() before sampled drafting'
+        K = int(K)
+        for j in range(K):
+            self.graph.replay()
+            self.tail_snaps[j].copy_(self.tail)
+            self.q_logits[j].copy_(self.logits)
+            tok = sample_filtered_logits_tensor(
+                self.logits, temperature=temperature, top_p=top_p, top_k=top_k,
+                generator=generator).to(torch.int32).reshape(1)
+            self.draft_ids[j:j + 1].copy_(tok)
+            if j < K - 1:
+                self.tok_id.copy_(tok)
+        if sync:
+            torch.cuda.synchronize()
+        return [int(x) for x in self.draft_ids[:K].detach().cpu().tolist()]
 
     @torch.no_grad()
     def draft_chain(self, K, sync=True):

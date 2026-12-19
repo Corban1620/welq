@@ -566,14 +566,19 @@ class _PrefillCtx:
 
 
 @torch.no_grad()
-def prefill_chunked(eng, token_ids, chunk_size=128):
+def prefill_chunked(eng, token_ids, chunk_size=128, resume=False):
     ids = [int(t) for t in token_ids]
     L = len(ids)
     if L == 0:
         return eng.logits
-    if int(eng.pos.item()) != 0:
-        raise RuntimeError('prefill_chunked expects fresh reset state (pos==0)')
-    assert L <= eng.max_ctx, (L, eng.max_ctx)
+    base_pos = int(eng.pos.item())
+    if not resume:
+        if base_pos != 0:
+            raise RuntimeError('prefill_chunked expects fresh reset state (pos==0)')
+    else:
+        if len(eng.hist) - 2 != base_pos:
+            raise RuntimeError(f'resume state mismatch hist {len(eng.hist)-2} pos {base_pos}')
+    assert base_pos + L <= eng.max_ctx, (base_pos + L, eng.max_ctx)
     # exp129 Step0: automatic short-prompt fast path via the native single-token decode graph.
     # Avoids first-call chunked-prefill setup/scratch overhead for <=48-token prompts while
     # producing the exact same state (pos/kv_len/hist/h/logits) as sequential decode.
@@ -581,15 +586,23 @@ def prefill_chunked(eng, token_ids, chunk_size=128):
         cap_h = bool(getattr(eng, 'capture_h_stack', False))
         if cap_h:
             hs = torch.empty((L, HC_DIM), dtype=torch.bfloat16, device=eng.device)
+        stages = getattr(eng, '_short_stage_bufs', None)
+        if stages is None or len(stages) < 48:
+            stages = [torch.empty(eng._stage_t.numel(), dtype=torch.uint8, pin_memory=True)
+                      for _ in range(48)]
+            eng._short_stage_bufs = stages
+        g_nolm = getattr(eng, 'graph_nolm', None)
+        g_full = eng.graph
         for i, tid in enumerate(ids):
-            eng.pre_step(int(tid))
-            if eng.graph is not None:
-                eng.graph.replay()
+            eng.pre_step_into(int(tid), stages[i])
+            if g_full is not None:
+                g = g_nolm if (i < L - 1 and g_nolm is not None) else g_full
+                g.replay()
             else:
-                eng._forward_ops()
+                eng._forward_ops(skip_lm=(i < L - 1))
             if cap_h:
-                hs[i].copy_(eng.h.to(torch.bfloat16))
-            torch.cuda.synchronize()
+                hs[i].copy_(eng.h)
+        torch.cuda.synchronize()
         if cap_h:
             eng.last_h_stack = hs
         return eng.logits
@@ -652,7 +665,7 @@ def prefill_chunked(eng, token_ids, chunk_size=128):
             Widx = lay['idx_q'].float() * lay['idx_scale'].float().unsqueeze(1)
             for c0 in range(0, L, cs):
                 c1 = min(L, c0 + cs)
-                ctx.qsa_chunk(lay, h[c0:c1], c0, c1 - c0, U_q, U_k, U_v, U_o, Widx,
+                ctx.qsa_chunk(lay, h[c0:c1], base_pos + c0, c1 - c0, U_q, U_k, U_v, U_o, Widx,
                               mixed_all[c0:c1], inj_all[c0:c1])
             del U_o, U_q, U_k, U_v, Widx
         # MLP stage: tiled tokenwise HC2 mixed/inj, then shared + token-grouped MoE
@@ -679,7 +692,7 @@ def prefill_chunked(eng, token_ids, chunk_size=128):
     eng.ext.lmhead_int6_fast(eng.lm_payload, eng.lm_scales, eng.lm_xrot, eng.logits, eng.V, 1024,
                              eng.argmax_pv, eng.argmax_pi)
     eng.ext.argmax_warps_fin(eng.argmax_pv, eng.argmax_pi, 8192, eng.argmax_out)
-    eng.pos.fill_(L); eng.kv_len.fill_(L)
+    eng.pos.fill_(base_pos + L); eng.kv_len.fill_(base_pos + L)
     eng.h.copy_(h[-1])
     eng.hist.extend(ids)
     torch.cuda.synchronize()

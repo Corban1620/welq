@@ -3,35 +3,31 @@
 Strictly-packed ~2.0 bpw weight quantization for LLMs on a single AMD RX 9070 XT
 (gfx1201, 16 GB VRAM): native gfx1201 HIP decode kernels, multi-BPW Col256 trellis
 codecs, and full Qwen3-8B (2.0 bpw) / Qwen4-35B-A3B (12GB and 16GB tiers) packed
-checkpoints with a live `B=1` decode engine. Across **129 experiments**, all under
-`exp_opt/` (`exp_opt/exp_opt1` … `exp_opt/exp_opt129`).
+checkpoints with a live `B=1` decode engine. Across **130 experiments**, all under
+`exp_opt/` (`exp_opt/exp_opt1` … `exp_opt/exp_opt130`).
 
-## Latest result — Phase 7A (exp129, engine & serving only)
+## Latest result — Phase 7B (exp130, serving & real-world MTP)
 
-No backbone re-quantisation; protected checkpoints `v113`/`v95` and snapshots
-`v127/v128/v125/v121/v118/v123` unchanged. All tables are generated from
-`exp_opt/exp_opt129/results/*.jsonl` with exact cell-parity assertions.
+No backbone/quantization changes; protected v113/v95 MD5s, v127/v128/v125/v121/v118/v123
+snapshots and `mtp_welq.pt` unchanged. All tables are generated from
+`exp_opt/exp_opt130/results/*.jsonl` with exact cell-parity assertions.
 
-- **Step 0 fixes:** direct BF16/FP8 QSA KV writes (FP8 smoke |ΔKL| 0.000644 ≤0.001),
-  exact 2.75 bpw `ri==3` dequant parity (min cos 0.9999985), short-prompt (`T<=48`)
-  native-decode path: 22-token TTFT **183.0/178.7 ms** (v127/v128, ≤220; max|diff| 0.0);
-  K=0 ctx128 **121.11/123.97 tok/s**; chunk256 prefill **1572/1594 tok/s** (v127
-  2K/8K; v128 1588/1657); v127 32K fp8 peak **13.9834 GiB**.
-- **Step 1 shared MTP:** `work/mtp_welq.pt` **452,803,836 B** ≤455,178,792 B,
-  `bit_error==0.0`, repack/zero-leakage PASS; 4.0 bpw TB_circ experts+spine, exact
-  BF16 fc/router/norms, INT8 HC/indexer; 32-step parity logit cos **0.99866 mean /
-  0.99500 min**, top-1 **32/32**. **Honest miss:** full draft graph **0.8793 ms/draft**
-  vs ≤0.85 target (shared INT6 lm_head alone ~0.62 ms at ~617 GB/s; block ~0.25 ms).
-- **Step 2 verify + rollback:** fused M=2/3/4 path, on-GPU expert dedup, 1-slot backup
-  **66,179,080 B (63.11 MiB ≤65 MiB)** + fast exact state replay (rejection rollback
-  **1.02 ms** vs 16.57 ms old K=0 rerun; pre-step 12.4 µs). **Lossless 384/384 for
-  K=1/2/3 on BOTH v127 and v128 (6/6)**; v127+MTP 32K fp8 **14.748/14.807 GiB**;
-  535 HIP functions audited **0 private / 0 spills**.
-- **Release speed gate PASS:** best-K Coding/JSON ≥145 tok/s on every ckpt/ctx (up to
-  **224.85 tok/s**, ≥1.20× K=0, ≥1.75× Mia); best K=3 average beats K=0 on all 3 workloads.
-- **Step 3 server:** `welq/server.py` OpenAI `/v1/models` + streaming/non-stream
-  `/v1/chat/completions` PASS (tools/reasoning_effort/sampling), loopback TTFT 0.515 s,
-  decode 188.2 tok/s; full tables in `exp_opt/exp_opt129/README.md`.
+- **Step 1 lossless sampling:** exact Leviathan–Chen sampler for any T>0/top_p/top_k,
+  T=0 greedy fast path preserved: **384/384** exact K=1/2/3 on BOTH v127 & v128;
+  N=2000 T=0.6/top_p=0.95 TV **0.0105** ≤0.03, top-5 max error **0.0105** ≤0.015.
+  HIP audit: **535** compiled functions, **0 private / 0 VGPR / 0 SGPR spills**.
+- **Step 2 24-prompt Mia-11 smoke benchmark (128 tok/prompt):** v127 best T=0 **K2 156.2 tok/s** / T=0.6
+  **K2 141.5 tok/s**; v128 best T=0 **K2 167.6 tok/s** /
+  T=0.6 **K2 147.8 tok/s**; MTP beats K=0 in every category;
+  EMA adaptive K3→K2→K0 controller unit + forced live transition tests PASS.
+- **Step 3 PrefixStateCache:** 3-turn 2K→+256→+256 and 8K→+128 on v127 bf16 & fp8:
+  cold-vs-cached logits **max_abs=0.0 / cos>=0.99999988**, **32/32** exact greedy;
+  8K+128 cached TTFT **bf16 352 ms (29.3×)**, **fp8 353 ms (28.2×)**;
+  32K fp8 v127+MTP+PrefixCache peak **13.699 GiB** alloc / **13.709 GiB** reserved ≤15.2.
+- **Step 4 production server:** startup pre-warm K=0+MTP graphs+tokenizer; short SSE TTFT
+  **202.2 ms** ≤220; Turn2 cached_tokens **1948**, cached TTFT **323.6 ms** ≤350
+  vs cold **1617.7 ms** (speedup 5.0×), cached/cold content exact=True;
+  streaming+non-stream `reasoning_content`/`tool_calls` schema PASS, usage includes cached_tokens.
 
 ### Prior quality record — Phase 6C (exp128, 12GB tier)
 
@@ -96,7 +92,7 @@ engine parity 128/128, graph max|diff| 0.0, **ALL-GREEN PASS** (`exp_opt/exp_opt
 
 ## Repository layout
 
-- `exp_opt/exp_opt1` … `exp_opt/exp_opt129/` — all experiments (`scripts/`, `results/`,
+- `exp_opt/exp_opt1` … `exp_opt/exp_opt130/` — all experiments (`scripts/`, `results/`,
   generated `README.md`); `exp_opt/exp_opt2/fastcore/` shared speed infrastructure.
 - `welq/` — production package (`quant/`, `codebooks/`, `kernels/`, `models/`, `eval/`,
   `engine/`, `cli.py`, `server.py`).
@@ -133,14 +129,14 @@ engine parity 128/128, graph max|diff| 0.0, **ALL-GREEN PASS** (`exp_opt/exp_opt
 | Phase 6A–6B | exp126–127 | Engine fusion, chunked prefill, FP8 32K KV, CLI; zero-leakage 4-bucket cal_bal + fairness L25; 16GB v127 ALL-GREEN. | `exp_opt/exp_opt127/README.md` |
 | Phase 6C | exp128 | 12GB backport of cal_bal fairness + 32-step TB_circ + WELQ-Engram-v2 -> v128 KL 0.072341 / Top-1 93.612%; engine unchanged; **ALL-GREEN PASS** (Mia v3-12GB disk-skipped). | `exp_opt/exp_opt128/README.md` |
 | Phase 7A | exp129 | Engine & serving only: Step0 fixes, shared 452.8 MB MTP drafter (cos ≥0.995 PASS; 0.879 ms/draft honest miss vs 0.85), fused M=2/3/4 verify + 1.02 ms exact rollback, lossless 384/384 v127&v128 K1/2/3, K3 up to 224.9 tok/s, v127+MTP 32K fp8 14.75 GiB, OpenAI SSE server PASS. | `exp_opt/exp_opt129/README.md` |
+| Phase 7B | exp130 | Serving & real-world MTP: lossless T>0/top_p/top_k sampler, 24-prompt v127/v128 benchmark, PrefixStateCache exact 32/32 + 8K TTFT, 32K fp8 15.2 GiB gate, production OpenAI server SSE/thinking/tools/health/usage. | `exp_opt/exp_opt130/README.md` |
 
 ## Status and honest limitations
 
-- Latest quality gates: exp128 v128 **PASS** (KL target ≤0.0760,
-  beats v121 and Mia v2-12GB, domain wins ≥10/11); engine/structural gates
-  **PASS**; overall **ALL-GREEN PASS**. Exp129 Phase 7A release gates **PASS**
-  (lossless 384/384 v127&v128, speed, VRAM 14.75 GiB, server), with an honest
-  **MISS** on the MTP ≤0.85 ms/draft speed target (0.879 ms; shared lm_head bound).
+- Latest results: exp128 v128 quality **ALL-GREEN PASS**; exp129 Phase 7A release
+  gates **PASS** (0.879 ms/draft honest miss vs 0.85); exp130 Phase 7B release gates
+  **PASS** (sampling TV/top5, 384/384 v127&v128, 24-prompt speed all categories,
+  PrefixStateCache 32/32 + cos 1.0 + 8K cached TTFT, 32K fp8 VRAM, server loopback).
 - Mia v3-12GB full eval and live decode remain unmeasured by the explicit Step 0.1
   ≥40 GiB free-disk rule; its metadata ceilings equal Mia v2-12GB.
 - Calibration-domain balance is zero-sum (WT2 ↔ C4 ↔ LAMBADA); H_cal SQNR wins do not

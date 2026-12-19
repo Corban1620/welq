@@ -613,6 +613,34 @@ class Qwen4Engine:
         # One contiguous H2D copy ships the token id and both Engram row formats.
         self._stage_dev.copy_(self._stage_t, non_blocking=True)
 
+    def pre_step_into(self, token_id, stage_t):
+        """Async-safe pre-step using a caller-owned pinned staging buffer."""
+        tok = int(token_id)
+        h = self.hist
+        h.append(tok)
+        h0, h1, h2 = h[-3], h[-2], h[-1]
+        e0 = 0 if h0 == EOS else -1
+        e1 = 1 if h1 == EOS else -1
+        maxs = 1 - (e0 if e0 > e1 else e1)
+        s0 = h2 if maxs >= 0 else EOS
+        s1 = h1 if maxs >= 1 else EOS
+        s2 = h0 if maxs >= 2 else EOS
+        MASK = 0xFFFFFFFFFFFFFFFF
+        m = self._ple_mult
+        mix2 = (((s0 & MASK) * m[0]) & MASK) ^ (((s1 & MASK) * m[1]) & MASK)
+        mix3 = (mix2 ^ (((s2 & MASK) * m[2]) & MASK)) & MASK
+        sgn2 = mix2 - (1 << 64) if (mix2 >> 63) else mix2
+        sgn3 = mix3 - (1 << 64) if (mix3 >> 63) else mix3
+        v = self._ple_vocab; o = self._ple_offs
+        offs = self._engram_offs_np
+        for i in range(8):
+            offs[i] = sgn2 % v[i] + o[i]
+            offs[i + 8] = sgn3 % v[i + 8] + o[i + 8]
+        snp = stage_t.numpy()
+        snp[:4].view(np.int32)[0] = tok
+        self.ext.gather_rows_host(self._engram_table_ptr, int(snp[4:].ctypes.data), self._engram_offs_t)
+        self._stage_dev.copy_(stage_t, non_blocking=True)
+
     # ---------------- forward kernels ----------------
     def _hc_prep(self, hc, out_mixed, out_inj):
         ext = self.ext; h = self.h; eps = self.eps
@@ -624,7 +652,7 @@ class Qwen4Engine:
         self.ext.dense_kernel(dm['packed'], dm['su'], xrot, dm['sv'], self.signs[dm['M']], y,
                               part, dm['M'], dm['N'], dm['sk'], self.lut10, self.tb_mode)
 
-    def _forward_ops(self):
+    def _forward_ops(self, skip_lm=False):
         ext = self.ext; sg = self.signs; eps = self.eps
         # Fused embedding repeat (h) + Engram NF4/v2 decode (ngram_emb) in one launch
         if self.engram_v2:
@@ -709,33 +737,39 @@ class Qwen4Engine:
                               self.lut7, self.lut10, self.tb_mode)
             ext.moe_shared_epi_combine(self.part_views['shared_down'], lay['shared_down']['su'], sg[2048],
                                        self.y_part, self.shared_gate_logit, self.h, self.inj, 2048, lay['shared_down']['sk'])
-        # final mixer (no combine) + lm_head pre-rotation
-        ext.hc_norm_down_fused(self.h, self.fixed['norm'], self.fixed['down'], self.hc_normed,
-                               self.hc_w, self.inj, 0, eps)
-        ext.gemv_bf16(self.hc_w, self.fixed['up'], self.hc_up, 8192, 256, 0, 0)
-        ext.hc_mix_prewht(self.hc_normed, self.hc_up, self.empty_f32, self.final_mixed, self.lm_xrot)
-        # INT6 lm_head + argmax + position increment
-        ext.lmhead_int6_fast(self.lm_payload, self.lm_scales, self.lm_xrot, self.logits, self.V, 1024,
-                             self.argmax_pv, self.argmax_pi)
-        ext.argmax_warps_fin(self.argmax_pv, self.argmax_pi, 8192, self.argmax_out)
+        if not skip_lm:
+            # final mixer (no combine) + lm_head pre-rotation
+            ext.hc_norm_down_fused(self.h, self.fixed['norm'], self.fixed['down'], self.hc_normed,
+                                   self.hc_w, self.inj, 0, eps)
+            ext.gemv_bf16(self.hc_w, self.fixed['up'], self.hc_up, 8192, 256, 0, 0)
+            ext.hc_mix_prewht(self.hc_normed, self.hc_up, self.empty_f32, self.final_mixed, self.lm_xrot)
+            # INT6 lm_head + argmax
+            ext.lmhead_int6_fast(self.lm_payload, self.lm_scales, self.lm_xrot, self.logits, self.V, 1024,
+                                 self.argmax_pv, self.argmax_pi)
+            ext.argmax_warps_fin(self.argmax_pv, self.argmax_pi, 8192, self.argmax_out)
         ext.step_end(self.pos, self.kv_len)
 
-    def capture_graph(self):
-        assert self.graph is None
-        # warmup on side stream
+    def _capture_one_graph(self, skip_lm):
         self.reset_state()
         s = torch.cuda.Stream()
         s.wait_stream(torch.cuda.current_stream())
         with torch.cuda.stream(s):
-            self._forward_ops()
+            self._forward_ops(skip_lm=skip_lm)
         torch.cuda.current_stream().wait_stream(s)
         self.reset_state()
         g = torch.cuda.CUDAGraph()
         with torch.cuda.graph(g):
-            self._forward_ops()
-        self.graph = g
+            self._forward_ops(skip_lm=skip_lm)
         self.reset_state()
         return g
+
+    def capture_graph(self):
+        assert self.graph is None
+        self.graph = self._capture_one_graph(False)
+        if getattr(self, 'graph_nolm', None) is None:
+            self.graph_nolm = self._capture_one_graph(True)
+        self.reset_state()
+        return self.graph
 
     def run_token(self, token_id, use_graph=True, sync=True):
         self.pre_step(token_id)
@@ -749,9 +783,9 @@ class Qwen4Engine:
             torch.cuda.synchronize()
         return self
 
-    def prefill_chunked(self, token_ids, chunk_size=128):
+    def prefill_chunked(self, token_ids, chunk_size=128, resume=False):
         from welq.engine.qwen4_prefill import prefill_chunked as _pc
-        return _pc(self, token_ids, chunk_size=chunk_size)
+        return _pc(self, token_ids, chunk_size=chunk_size, resume=resume)
 
     def get_argmax(self):
         return int(self.argmax_out.item())
@@ -761,3 +795,154 @@ class Qwen4Engine:
 
     def get_h_cpu(self):
         return self.h.detach().float().cpu()
+
+
+class PrefixStateCache:
+    """LRU cache of prefix states for exact continuation (exp130 Step 3).
+
+    Each slot stores token_ids_prefix + pos + all 30 GDN ssm_state/conv_state
+    tensors + PLE conv_state + QSA tails + engine h/logits/argmax + MTP tail/pos.
+    QSA/MTP KV byte caches are not copied: the current engine history must start
+    with the slot's token prefix (and does when match() succeeds), so KV rows
+    < prefix_len remain valid and suffix prefill overwrites rows >= prefix_len.
+    A slot is <=80 MB of GPU tensors (30x GDN ssm 60 MiB dominates).
+    """
+    def __init__(self, eng, max_slots=2, budget_bytes=80 * 1024 * 1024):
+        self.eng = eng
+        self.max_slots = int(max_slots)
+        assert 1 <= self.max_slots <= 2
+        self.budget_bytes = int(budget_bytes)
+        self._slots = []
+        self.hits = 0
+        self.misses = 0
+        self.saves = 0
+        self.gdn_layers = [lay for lay in eng.layers if lay['type'] == 'gdn']
+        self.qsa_layers = [lay for lay in eng.layers if lay['type'] == 'qsa']
+        self.ple_layers = [lay for lay in eng.layers if lay.get('has_ple')]
+        self.slot_bytes = None
+
+    def _alloc_slot(self):
+        eng = self.eng
+        dev = eng.device
+        slot = {}
+        slot['ssm'] = [torch.empty_like(lay['ssm_state']) for lay in self.gdn_layers]
+        slot['conv'] = [torch.empty_like(lay['conv_state']) for lay in self.gdn_layers]
+        slot['ple'] = [torch.empty_like(lay['ple_conv_state']) for lay in self.ple_layers]
+        slot['qsa_tail'] = [torch.empty_like(lay['tail']) for lay in self.qsa_layers]
+        slot['h'] = torch.empty_like(eng.h)
+        slot['logits'] = torch.empty_like(eng.logits)
+        slot['mtp_tail'] = torch.empty((4, 128), dtype=torch.float32, device=dev)
+        slot['tokens'] = np.zeros(0, dtype=np.int64)
+        slot['pos'] = 0
+        slot['argmax'] = 0
+        slot['mtp_pos'] = 0
+        slot['mtp_kv_len'] = 0
+        slot['has_mtp'] = False
+        total = 0
+        for k in ('ssm', 'conv', 'ple', 'qsa_tail'):
+            for t in slot[k]:
+                total += t.numel() * t.element_size()
+        for k in ('h', 'logits', 'mtp_tail'):
+            total += slot[k].numel() * slot[k].element_size()
+        self.slot_bytes = int(total)
+        if total > self.budget_bytes:
+            raise RuntimeError(f'PrefixStateCache slot {total} > budget {self.budget_bytes}')
+        return slot
+
+    def find(self, token_ids, mtp=None):
+        ids = np.asarray([int(x) for x in token_ids], dtype=np.int64)
+        cur = np.asarray([int(x) for x in self.eng.hist[2:]], dtype=np.int64)
+        for slot in reversed(self._slots):
+            st = slot['tokens']
+            n = int(st.shape[0])
+            if n <= 0:
+                continue
+            if n > ids.shape[0] or n > cur.shape[0]:
+                continue
+            if np.array_equal(ids[:n], st) and np.array_equal(cur[:n], st):
+                if slot['has_mtp'] and mtp is not None:
+                    pass
+                return slot
+        return None
+
+    def restore(self, slot, mtp=None):
+        eng = self.eng
+        for i, s in enumerate(self._slots):
+            if s is slot:
+                self._slots.pop(i)
+                self._slots.append(slot)
+                break
+        for buf, lay in zip(slot['ssm'], self.gdn_layers):
+            lay['ssm_state'].copy_(buf)
+        for buf, lay in zip(slot['conv'], self.gdn_layers):
+            lay['conv_state'].copy_(buf)
+        for buf, lay in zip(slot['ple'], self.ple_layers):
+            lay['ple_conv_state'].copy_(buf)
+        for buf, lay in zip(slot['qsa_tail'], self.qsa_layers):
+            lay['tail'].copy_(buf)
+        p = int(slot['pos'])
+        eng.h.copy_(slot['h'])
+        eng.logits.copy_(slot['logits'])
+        eng.argmax_out.fill_(int(slot['argmax']))
+        eng.pos.fill_(p)
+        eng.kv_len.fill_(p)
+        eng.hist = [EOS, EOS] + [int(x) for x in slot['tokens'].tolist()]
+        eng.last_h_stack = None
+        if mtp is not None and slot['has_mtp']:
+            mtp.ensure_cache()
+            mtp.tail.copy_(slot['mtp_tail'])
+            mtp.pos.fill_(int(slot['mtp_pos']))
+            mtp.kv_len.fill_(int(slot['mtp_kv_len']))
+        return slot
+
+    def save(self, token_ids=None, mtp=None):
+        eng = self.eng
+        if token_ids is None:
+            tokens = [int(x) for x in eng.hist[2:]]
+        else:
+            tokens = [int(x) for x in token_ids]
+        p = int(eng.pos.item())
+        if len(tokens) != p:
+            raise RuntimeError(f'prefix save mismatch tokens {len(tokens)} pos {p}')
+        st = np.asarray(tokens, dtype=np.int64)
+        slot = None
+        for i, s in enumerate(self._slots):
+            if s['tokens'].shape == st.shape and np.array_equal(s['tokens'], st):
+                slot = self._slots.pop(i)
+                break
+        if slot is None:
+            if len(self._slots) >= self.max_slots:
+                self._slots.pop(0)
+            slot = self._alloc_slot()
+        for buf, lay in zip(slot['ssm'], self.gdn_layers):
+            buf.copy_(lay['ssm_state'])
+        for buf, lay in zip(slot['conv'], self.gdn_layers):
+            buf.copy_(lay['conv_state'])
+        for buf, lay in zip(slot['ple'], self.ple_layers):
+            buf.copy_(lay['ple_conv_state'])
+        for buf, lay in zip(slot['qsa_tail'], self.qsa_layers):
+            buf.copy_(lay['tail'])
+        slot['h'].copy_(eng.h)
+        slot['logits'].copy_(eng.logits)
+        slot['argmax'] = int(eng.argmax_out.item())
+        slot['tokens'] = st
+        slot['pos'] = p
+        if mtp is not None:
+            snap = mtp.snapshot_prefix()
+            slot['mtp_tail'].copy_(snap['tail'])
+            slot['mtp_pos'] = int(snap['pos'])
+            slot['mtp_kv_len'] = int(snap['kv_len'])
+            slot['has_mtp'] = True
+        else:
+            slot['has_mtp'] = False
+        self._slots.append(slot)
+        self.saves += 1
+        return slot
+
+    def clear(self):
+        self._slots.clear()
+
+    def total_alloc_bytes(self):
+        if self.slot_bytes is None:
+            return 0
+        return self.slot_bytes * len(self._slots)
