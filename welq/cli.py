@@ -415,6 +415,22 @@ def main(argv=None):
         raise SystemExit(f"unknown command {argv[0]!r}; choose from run, bench, chat, serve, convert, pull")
     else:
         cmd = 'run'; rest = argv
+    # multi-architecture dispatch (exp139 Nemotron-Cascade-3)
+    if cmd in ('run', 'bench', 'chat', 'serve'):
+        ck = None
+        for _i, _a in enumerate(rest):
+            if _a == '--checkpoint' and _i + 1 < len(rest):
+                ck = rest[_i + 1]
+            elif _a.startswith('--checkpoint='):
+                ck = _a.split('=', 1)[1]
+        if ck and Path(ck).exists():
+            try:
+                from welq.models.registry import detect_model_family
+                if detect_model_family(ck) == 'nemotron_h':
+                    from welq.engine.nemotron_cli import run_main, serve_main
+                    return serve_main(rest) if cmd == 'serve' else run_main(rest)
+            except Exception:
+                pass
     if cmd == 'convert':
         ap = argparse.ArgumentParser(prog='welq convert', description='Stream legacy .pt checkpoint to zero-pickle safetensors directory')
         ap.add_argument('--src', required=True)

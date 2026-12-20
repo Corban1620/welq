@@ -1,0 +1,291 @@
+"""Native gfx1201 Nemotron-Cascade-3-30B-A3B decode engine (single-graph, FP32 activations)."""
+from __future__ import annotations
+import os, json, time, math, gc
+from pathlib import Path
+import numpy as np
+import torch
+import torch.nn.functional as F
+
+from welq.io.checkpoint import load_struct_safetensors
+from welq.models.nemotron_h import (NemotronConfig, HIDDEN, MAMBA_DIM, SHARED_INTER, MOE_INTER,
+                                    VOCAB, N_EXPERTS, DT_ROWS)
+from welq.codebooks.col256 import make_emit, emit_to_half2_u32
+from welq.quant.col128_quant import deterministic_signs
+from welq.quant.nemotron_packed import pack_int5_rows, unpack_int5_rows
+from welq.kernels.nemotron_decode import get_nemotron_ext
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class NemotronEngine:
+    def __init__(self, ckpt_dir, max_ctx=8192, build_dir=None, kernel_build_dir=None,
+                 verbose=False, kv_dtype='fp32'):
+        self.ckpt = Path(ckpt_dir)
+        self.wcfg = json.load(open(self.ckpt / 'welq_config.json'))
+        self.cfg = NemotronConfig.from_json(self.ckpt / 'welq_config.json') if False else NemotronConfig(**{})
+        dcfg = self.wcfg['config']
+        self.cfg = NemotronConfig.from_json(self.ckpt / 'welq_config.json') if False else None
+        from welq.models.nemotron_h import NemotronConfig as NC
+        import tempfile
+        # build config from embedded dict
+        self.cfg = NC(n_layers=dcfg['num_hidden_layers'], hidden_size=dcfg['hidden_size'],
+                      moe_intermediate_size=dcfg['moe_intermediate_size'],
+                      moe_shared_expert_intermediate_size=dcfg['moe_shared_expert_intermediate_size'],
+                      vocab_size=dcfg['vocab_size'], n_routed_experts=dcfg['n_routed_experts'],
+                      num_experts_per_tok=dcfg['num_experts_per_tok'],
+                      routed_scaling_factor=dcfg['routed_scaling_factor'],
+                      norm_topk_prob=dcfg['norm_topk_prob'], n_group=dcfg['n_group'], topk_group=dcfg['topk_group'],
+                      mamba_num_heads=dcfg['mamba_num_heads'], mamba_head_dim=dcfg['mamba_head_dim'],
+                      ssm_state_size=dcfg['ssm_state_size'], n_groups=dcfg['n_groups'], conv_kernel=dcfg['conv_kernel'],
+                      chunk_size=dcfg['chunk_size'], mamba_hidden_act=dcfg['mamba_hidden_act'],
+                      mlp_hidden_act=dcfg['mlp_hidden_act'], num_attention_heads=dcfg['num_attention_heads'],
+                      num_key_value_heads=dcfg['num_key_value_heads'], head_dim=dcfg['head_dim'],
+                      rope_theta=dcfg.get('rope_theta',10000.0), max_position_embeddings=dcfg.get('max_position_embeddings',1048576),
+                      rms_norm_eps=dcfg.get('layer_norm_epsilon',1e-5), layer_norm_epsilon=dcfg.get('layer_norm_epsilon',1e-5),
+                      pattern=dcfg['hybrid_override_pattern'],
+                      layer_types=['mamba' if c=='M' else 'moe' if c=='E' else 'attention' for c in dcfg['hybrid_override_pattern']],
+                      time_step_limit=tuple(dcfg.get('time_step_limit',(0.0,math.inf))))
+        self.dev = torch.device('cuda:0')
+        self.max_ctx = int(max_ctx)
+        self.verbose = verbose
+        self.kv_dtype = str(kv_dtype)
+        assert self.kv_dtype in ('fp32', 'int4')
+        self.ext = get_nemotron_ext(kernel_build_dir)
+        self.build_dir = build_dir or str(ROOT / 'exp_opt/exp_opt139/work/extbuild_viterbi139')
+        t0 = time.time()
+        # non-layer
+        nl = load_struct_safetensors(self.ckpt / 'non_layer.safetensors')
+        self.embed_u16 = nl['embed_tokens'].to(self.dev, dtype=torch.bfloat16).contiguous().view(torch.uint16)
+        self.final_norm = nl['final_norm'].to(self.dev, dtype=torch.float32).contiguous()
+        del nl
+        lm = load_struct_safetensors(self.ckpt / 'lm_head_int5.safetensors')
+        self.lm_payload = lm['payload'].to(self.dev, dtype=torch.uint8).contiguous()
+        self.lm_scales_u16 = lm['scales'].to(self.dev, dtype=torch.float16).contiguous().view(torch.uint16)
+        del lm
+        # direct pair table 14-bit (2.5 L9K5 and 3.0 L8K6 share Wbits=14)
+        emit, _ = make_emit(6, 8, 1024)
+        tab_np = emit_to_half2_u32(emit)
+        emit2, _ = make_emit(5, 9, 1024)
+        assert np.array_equal(tab_np, emit_to_half2_u32(emit2))
+        self.tab = torch.from_numpy(np.ascontiguousarray(tab_np)).to(self.dev)
+        # deterministic signs
+        self.din_up = deterministic_signs(HIDDEN, 42, self.dev)
+        self.dout_up = deterministic_signs(1920, 42, self.dev)
+        self.din_down = deterministic_signs(1920, 42, self.dev)
+        self.dout_down = deterministic_signs(HIDDEN, 42, self.dev)
+        self.layers = []
+        self.attn_layers = []
+        self.mamba_layers = []
+        for L in range(self.cfg.n_layers):
+            ld = load_struct_safetensors(self.ckpt / f'layer_{L:02d}.safetensors')
+            typ = self.cfg.layer_types[L]
+            d = {'type': typ}
+            fixed = ld['fixed']; int8 = ld['int8']
+            d['norm'] = fixed['norm'].to(self.dev, dtype=torch.float32).contiguous()
+            if typ == 'mamba':
+                d['in_proj_q'] = int8['in_proj_q']['q'].to(self.dev, dtype=torch.int8).contiguous()
+                d['in_proj_s'] = int8['in_proj_q']['scale'].to(self.dev, dtype=torch.float16).contiguous().view(torch.uint16)
+                d['in_proj_dt'] = fixed['in_proj_dt'].to(self.dev, dtype=torch.bfloat16).contiguous().view(torch.uint16)
+                d['conv_w'] = fixed['conv1d_w'].to(self.dev, dtype=torch.float32).reshape(6144, 4).contiguous()
+                d['conv_b'] = fixed['conv1d_b'].to(self.dev, dtype=torch.float32).contiguous()
+                d['dt_bias'] = fixed['dt_bias'].to(self.dev, dtype=torch.float32).contiguous()
+                d['A_log'] = fixed['A_log'].to(self.dev, dtype=torch.float32).contiguous()
+                d['D'] = fixed['D'].to(self.dev, dtype=torch.float32).contiguous()
+                d['mixer_norm'] = fixed['mixer_norm'].to(self.dev, dtype=torch.float32).contiguous()
+                d['out_proj_q'] = int8['out_proj']['q'].to(self.dev, dtype=torch.int8).contiguous()
+                d['out_proj_s'] = int8['out_proj']['scale'].to(self.dev, dtype=torch.float16).contiguous().view(torch.uint16)
+                d['conv_state'] = torch.zeros(6144, 4, dtype=torch.float32, device=self.dev)
+                d['ssm_state'] = torch.zeros(64, 64, 128, dtype=torch.float32, device=self.dev)
+                self.mamba_layers.append(d)
+            elif typ == 'attention':
+                for k in ('q_proj', 'k_proj', 'v_proj', 'o_proj'):
+                    d[k + '_q'] = int8[k]['q'].to(self.dev, dtype=torch.int8).contiguous()
+                    d[k + '_s'] = int8[k]['scale'].to(self.dev, dtype=torch.float16).contiguous().view(torch.uint16)
+                if self.kv_dtype == 'int4':
+                    d['kc'] = torch.zeros(2, self.max_ctx, 64, dtype=torch.uint8, device=self.dev)
+                    d['vc'] = torch.zeros(2, self.max_ctx, 64, dtype=torch.uint8, device=self.dev)
+                    d['ks'] = torch.zeros(2, self.max_ctx, dtype=torch.float32, device=self.dev)
+                    d['vs'] = torch.zeros(2, self.max_ctx, dtype=torch.float32, device=self.dev)
+                else:
+                    d['kc'] = torch.zeros(2, self.max_ctx, 128, dtype=torch.float32, device=self.dev)
+                    d['vc'] = torch.zeros(2, self.max_ctx, 128, dtype=torch.float32, device=self.dev)
+                self.attn_layers.append(d)
+            elif typ == 'moe':
+                d['gate_w'] = fixed['gate_w'].to(self.dev, dtype=torch.float32).contiguous()
+                d['gate_b'] = fixed['gate_b'].to(self.dev, dtype=torch.float32).contiguous()
+                d['shared_up_q'] = int8['shared_up']['q'].to(self.dev, dtype=torch.int8).contiguous()
+                d['shared_up_s'] = int8['shared_up']['scale'].to(self.dev, dtype=torch.float16).contiguous().view(torch.uint16)
+                d['shared_down_q'] = int8['shared_down']['q'].to(self.dev, dtype=torch.int8).contiguous()
+                d['shared_down_s'] = int8['shared_down']['scale'].to(self.dev, dtype=torch.float16).contiguous().view(torch.uint16)
+                em = self.wcfg['expert_meta'][str(L)]
+                for direction, M, N, outkey in (('up', 1920, HIDDEN, 'up'), ('down', HIDDEN, 1920, 'down')):
+                    mats = ld['welq'][f'expert_{direction}']
+                    packed_list = []; su_list = []; sv_list = []; de_list = []
+                    karr = []; larr = []
+                    offs = []; off = 0
+                    for e in range(N_EXPERTS):
+                        mat = mats[str(e)]
+                        pk = mat['packed'].contiguous()
+                        n_el = pk.numel()
+                        offs.append(off); off += n_el
+                        packed_list.append(pk.reshape(-1))
+                        su_list.append(mat['su'].to(torch.float16))
+                        sv_list.append(mat['sv'].to(torch.float16))
+                        de_list.append(float(mat['Delta'].float().reshape(-1)[0]))
+                        meta = em[str(e)][direction]
+                        karr.append(int(meta['k'])); larr.append(int(meta['L']))
+                    flat = torch.empty(off, dtype=torch.uint16, device=self.dev)
+                    cur = 0
+                    for pl in packed_list:
+                        flat[cur:cur + pl.numel()].copy_(pl.to(self.dev))
+                        cur += pl.numel()
+                    d[f'{outkey}_packed'] = flat
+                    d[f'{outkey}_offs'] = torch.tensor(offs, dtype=torch.int64, device=self.dev)
+                    d[f'{outkey}_k'] = torch.tensor(karr, dtype=torch.int32, device=self.dev)
+                    d[f'{outkey}_l'] = torch.tensor(larr, dtype=torch.int32, device=self.dev)
+                    d[f'{outkey}_su'] = torch.stack(su_list).to(self.dev, dtype=torch.float16).contiguous().view(torch.uint16)
+                    d[f'{outkey}_sv'] = torch.stack(sv_list).to(self.dev, dtype=torch.float16).contiguous().view(torch.uint16)
+                    d[f'{outkey}_delta'] = torch.tensor(de_list, dtype=torch.float32, device=self.dev)
+                    d[f'{outkey}_k_list'] = karr; d[f'{outkey}_l_list'] = larr
+                    d[f'{outkey}_delta_list'] = de_list
+                    del packed_list, su_list, sv_list
+                self.moe_layers = getattr(self, 'moe_layers', [])
+                self.moe_layers.append(d)
+            self.layers.append(d)
+            del ld, fixed, int8
+            if self.verbose and (L + 1) % 8 == 0:
+                print(f'[nemotron_engine] loaded L{L+1}/52 wall {time.time()-t0:.1f}s '
+                      f'vram {torch.cuda.memory_allocated()/2**30:.2f}GiB', flush=True)
+        # static decode buffers
+        self.hidden = torch.zeros(HIDDEN, dtype=torch.float32, device=self.dev)
+        self.hnorm = torch.zeros(HIDDEN, dtype=torch.float32, device=self.dev)
+        self.proj = torch.zeros(10304, dtype=torch.float32, device=self.dev)
+        self.proj_gate = self.proj[:4096]
+        self.proj_bc = self.proj[4096:10240]
+        self.proj_dt = self.proj[10240:10304]
+        self.convout = torch.zeros(6144, dtype=torch.float32, device=self.dev)
+        self.scan = torch.zeros(4096, dtype=torch.float32, device=self.dev)
+        self.scan_out = torch.zeros(4096, dtype=torch.float32, device=self.dev)
+        self.outtmp = torch.zeros(HIDDEN, dtype=torch.float32, device=self.dev)
+        self.qbuf = torch.zeros(4096, dtype=torch.float32, device=self.dev)
+        self.kbuf = torch.zeros(256, dtype=torch.float32, device=self.dev)
+        self.vbuf = torch.zeros(256, dtype=torch.float32, device=self.dev)
+        self.attnbuf = torch.zeros(4096, dtype=torch.float32, device=self.dev)
+        self.attn_part = torch.zeros(32 * 32 * 128, dtype=torch.float32, device=self.dev)
+        self.attn_m = torch.zeros(32 * 32, dtype=torch.float32, device=self.dev)
+        self.attn_l = torch.zeros(32 * 32, dtype=torch.float32, device=self.dev)
+        self.router_logits = torch.zeros(128, dtype=torch.float32, device=self.dev)
+        self.top_idx = torch.zeros(6, dtype=torch.int32, device=self.dev)
+        self.top_w = torch.zeros(6, dtype=torch.float32, device=self.dev)
+        self.su_out = torch.zeros(SHARED_INTER, dtype=torch.float32, device=self.dev)
+        self.moe_shared = torch.zeros(HIDDEN, dtype=torch.float32, device=self.dev)
+        self.moe_ye = torch.zeros(6 * HIDDEN, dtype=torch.float32, device=self.dev)
+        self.moe_out = torch.zeros(HIDDEN, dtype=torch.float32, device=self.dev)
+        self.xrot_up = torch.zeros(6 * HIDDEN, dtype=torch.float32, device=self.dev)
+        self.xrot_down = torch.zeros(6 * 1920, dtype=torch.float32, device=self.dev)
+        self.x_down = torch.zeros(6 * 1920, dtype=torch.float32, device=self.dev)
+        self.part_up = torch.zeros(6 * 8 * 1920, dtype=torch.float32, device=self.dev)
+        self.part_down = torch.zeros(6 * 8 * HIDDEN, dtype=torch.float32, device=self.dev)
+        self.dummy_w = torch.zeros(6, dtype=torch.float32, device=self.dev)
+        self.logits = torch.zeros(VOCAB, dtype=torch.float32, device=self.dev)
+        self.tok_buf = torch.zeros(1, dtype=torch.int64, device=self.dev)
+        self.pos_buf = torch.zeros(1, dtype=torch.int32, device=self.dev)
+        self.pos = 0
+        self.graph = None
+        self.load_s = time.time() - t0
+
+    def _ops(self):
+        e = self.ext
+        e.embed_lookup(self.tok_buf, self.embed_u16, self.hidden, HIDDEN)
+        eps = self.cfg.rms_norm_eps
+        for L, d in enumerate(self.layers):
+            typ = d['type']
+            e.rmsnorm(self.hidden, d['norm'], self.hnorm, HIDDEN, eps)
+            if typ == 'mamba':
+                e.int8_gemv(d['in_proj_q'], d['in_proj_s'], self.hnorm, self.proj, 10240, HIDDEN, 0)
+                e.bf16_gemv(d['in_proj_dt'], self.hnorm, self.proj, 64, HIDDEN, 10240)
+                e.mamba_conv(self.proj_bc, d['conv_state'], d['conv_w'], d['conv_b'], self.convout, 6144)
+                e.mamba_ssm(self.convout, self.proj_dt, d['dt_bias'], d['A_log'], d['D'],
+                            d['ssm_state'], self.scan)
+                e.rmsnorm_gated(self.scan, self.proj_gate, d['mixer_norm'], self.scan_out, 4096, 512, eps)
+                e.int8_gemv(d['out_proj_q'], d['out_proj_s'], self.scan_out, self.outtmp, HIDDEN, 4096, 0)
+                e.add_inplace(self.hidden, self.outtmp, HIDDEN)
+            elif typ == 'attention':
+                e.int8_gemv(d['q_proj_q'], d['q_proj_s'], self.hnorm, self.qbuf, 4096, HIDDEN, 0)
+                e.int8_gemv(d['k_proj_q'], d['k_proj_s'], self.hnorm, self.kbuf, 256, HIDDEN, 0)
+                e.int8_gemv(d['v_proj_q'], d['v_proj_s'], self.hnorm, self.vbuf, 256, HIDDEN, 0)
+                if self.kv_dtype == 'int4':
+                    e.kv_append_int4(self.kbuf, self.vbuf, d['kc'], d['vc'], d['ks'], d['vs'], self.pos_buf, self.max_ctx)
+                    e.attention_int4(self.qbuf, d['kc'], d['vc'], d['ks'], d['vs'], self.attnbuf, self.pos_buf, self.max_ctx)
+                else:
+                    e.kv_append(self.kbuf, self.vbuf, d['kc'], d['vc'], self.pos_buf, self.max_ctx)
+                    e.attention(self.qbuf, d['kc'], d['vc'], self.attnbuf, self.attn_part, self.attn_m, self.attn_l, self.pos_buf, self.max_ctx)
+                e.int8_gemv(d['o_proj_q'], d['o_proj_s'], self.attnbuf, self.outtmp, HIDDEN, 4096, 0)
+                e.add_inplace(self.hidden, self.outtmp, HIDDEN)
+            else:
+                e.router_logits(d['gate_w'], self.hnorm, self.router_logits, HIDDEN)
+                e.router_topk(self.router_logits, d['gate_b'], self.top_idx, self.top_w)
+                e.int8_gemv(d['shared_up_q'], d['shared_up_s'], self.hnorm, self.su_out, SHARED_INTER, HIDDEN, 0)
+                e.relu2(self.su_out, SHARED_INTER)
+                e.int8_gemv(d['shared_down_q'], d['shared_down_s'], self.su_out, self.moe_shared, HIDDEN, SHARED_INTER, 0)
+                e.col128_prep_x(self.hnorm, self.din_up, d['up_sv'], self.top_idx, self.xrot_up, HIDDEN, 0)
+                e.col128_dot(d['up_packed'], d['up_offs'], self.top_idx, d['up_k'], d['up_l'],
+                             self.xrot_up, self.part_up, 15, HIDDEN // 8, 1920, 8, HIDDEN, self.tab)
+                e.col128_row_transform(self.part_up, d['up_su'], d['up_delta'], self.top_idx,
+                                       self.dout_up, self.dummy_w, self.x_down, 1920, 8, 0, 1856, 1920)
+                e.col128_prep_x(self.x_down, self.din_down, d['down_sv'], self.top_idx,
+                                self.xrot_down, 1920, 1)
+                e.col128_dot(d['down_packed'], d['down_offs'], self.top_idx, d['down_k'], d['down_l'],
+                             self.xrot_down, self.part_down, HIDDEN // 128, 1920 // 8, HIDDEN, 8, 1920, self.tab)
+                e.col128_row_transform(self.part_down, d['down_su'], d['down_delta'], self.top_idx,
+                                       self.dout_down, self.dummy_w, self.moe_ye, HIDDEN, 8, 1, HIDDEN, HIDDEN)
+                e.moe_reduce(self.moe_shared, self.moe_ye, self.top_w, self.moe_out, HIDDEN)
+                e.add_inplace(self.hidden, self.moe_out, HIDDEN)
+        e.rmsnorm(self.hidden, self.final_norm, self.hnorm, HIDDEN, eps)
+        e.int5_gemv(self.lm_payload, self.lm_scales_u16, self.hnorm, self.logits, VOCAB, HIDDEN)
+
+    def reset_state(self):
+        for d in self.mamba_layers:
+            d['conv_state'].zero_(); d['ssm_state'].zero_()
+        for d in self.attn_layers:
+            d['kc'].zero_(); d['vc'].zero_()
+            if 'ks' in d: d['ks'].zero_(); d['vs'].zero_()
+        self.pos = 0
+        self.pos_buf.zero_()
+
+    def forward_eager(self):
+        self._ops()
+
+    def capture_graph(self):
+        s = torch.cuda.Stream()
+        s.wait_stream(torch.cuda.current_stream())
+        with torch.cuda.stream(s):
+            self._ops()
+        torch.cuda.current_stream().wait_stream(s)
+        torch.cuda.synchronize()
+        self.graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(self.graph):
+            self._ops()
+        torch.cuda.synchronize()
+
+    def pre_step(self, tok_id: int):
+        self.tok_buf[0] = int(tok_id)
+        self.pos_buf[0] = int(self.pos)
+
+    def step(self, tok_id: int, use_graph=True):
+        self.pre_step(tok_id)
+        if use_graph and self.graph is not None:
+            self.graph.replay()
+        else:
+            self._ops()
+        self.pos += 1
+
+    def get_argmax(self):
+        return int(self.logits.argmax().item())
+
+    def prefill(self, ids, use_graph=True):
+        self.reset_state()
+        cur = None
+        for tid in ids:
+            self.step(int(tid), use_graph=use_graph)
+        return self.get_argmax()

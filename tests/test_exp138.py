@@ -38,7 +38,7 @@ def test_exp138_source_purity_and_allocator_guard():
 
 def test_exp138_registry_and_arch_spec():
     from welq.models.registry import detect_model_family, MODEL_FAMILIES
-    assert MODEL_FAMILIES == ('qwen4_moe', 'muse_glimmer_dense')
+    assert MODEL_FAMILIES == ('qwen4_moe', 'muse_glimmer_dense', 'nemotron_h')
     assert detect_model_family(ROOT / FORBIDDEN / (FORBIDDEN + '127') / 'work' / 'welq_qwen4_35b_16gb_v127') == 'qwen4_moe'
     if (CKPT / 'welq_config.json').exists():
         assert detect_model_family(CKPT) == 'muse_glimmer_dense'

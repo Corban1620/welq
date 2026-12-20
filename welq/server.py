@@ -1600,6 +1600,21 @@ class WELQServer:
 
 
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    _ck = None
+    for _i, _a in enumerate(argv):
+        if _a == '--checkpoint' and _i + 1 < len(argv):
+            _ck = argv[_i + 1]
+        elif _a.startswith('--checkpoint='):
+            _ck = _a.split('=', 1)[1]
+    if _ck and Path(_ck).exists():
+        try:
+            from welq.models.registry import detect_model_family
+            if detect_model_family(_ck) == 'nemotron_h':
+                from welq.engine.nemotron_cli import serve_main
+                return serve_main(argv)
+        except Exception:
+            pass
     from welq.cli import _ensure_tokenizer_deps
     _ensure_tokenizer_deps()
     ap = argparse.ArgumentParser(prog='python -m welq.server', description='OpenAI-compatible WELQ Qwen4 server')
