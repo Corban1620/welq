@@ -34,6 +34,8 @@ _MOE_LOW_T = 12
 _DENSE_TERMS = 3
 # rate_of index -> (k, k_alt, L, logn); index 3 is fractional 2.75 (alternating 5/6 bits)
 EXP_CFG = [(4, 0, 10, 7), (5, 0, 9, 10), (6, 0, 8, 10), (5, 6, 10, 10)]
+TAP_LAYERS = (19, 23, 27, 31, 35)
+TAP_NEXT = {L + 1: i for i, L in enumerate(TAP_LAYERS)}
 
 
 def _had_last(x: torch.Tensor, blk: int) -> torch.Tensor:
@@ -250,7 +252,7 @@ class _PrefillCtx:
         eng = self.eng; L = self.L; R = L * 16
         offs_cpu = torch.from_numpy(np.ascontiguousarray(offs.reshape(-1), dtype=np.int64))
         dst = torch.empty(R * 66, dtype=torch.uint8, pin_memory=True)
-        eng.ext.gather_rows_batch_host(eng._engram_table_ptr, int(dst.numpy().ctypes.data), offs_cpu)
+        eng.gather_engram_batch_host(int(dst.numpy().ctypes.data), offs_cpu)
         rows = torch.empty((R, 66), dtype=torch.uint8, device=self.dev)
         rows.copy_(dst.view(R, 66), non_blocking=True)
         torch.cuda.current_stream().synchronize()
@@ -1066,8 +1068,11 @@ def prefill_chunked(eng, token_ids, chunk_size=128, resume=False):
     # producing the exact same state (pos/kv_len/hist/h/logits) as sequential decode.
     if L <= 48 and getattr(eng, '_mm_pending', None) is None:
         cap_h = bool(getattr(eng, 'capture_h_stack', False))
+        cap_taps = bool(getattr(eng, 'capture_dflash_taps', False))
         if cap_h:
             hs = torch.empty((L, HC_DIM), dtype=torch.bfloat16, device=eng.device)
+        if cap_taps:
+            taps_buf = torch.empty((L, 5, 2048), dtype=torch.float32, device=eng.device)
         stages = getattr(eng, '_short_stage_bufs', None)
         if stages is None or len(stages) < 48:
             stages = [torch.empty(eng._stage_t.numel(), dtype=torch.uint8, pin_memory=True)
@@ -1077,16 +1082,25 @@ def prefill_chunked(eng, token_ids, chunk_size=128, resume=False):
         g_full = eng.graph
         for i, tid in enumerate(ids):
             eng.pre_step_into(int(tid), stages[i])
-            if g_full is not None:
+            if cap_taps:
+                # eager _forward_ops is bit-identical to the replay graph and exposes the
+                # five target tap reads through eng.decode_taps for DFlash context capture.
+                eng._forward_ops(skip_lm=(i < L - 1))
+            elif g_full is not None:
                 g = g_nolm if (i < L - 1 and g_nolm is not None) else g_full
                 g.replay()
             else:
                 eng._forward_ops(skip_lm=(i < L - 1))
             if cap_h:
                 hs[i].copy_(eng.h)
+            if cap_taps:
+                taps_buf[i].copy_(eng.decode_taps)
         torch.cuda.synchronize()
         if cap_h:
             eng.last_h_stack = hs
+        if cap_taps:
+            eng.last_dflash_taps = taps_buf
+            eng.last_dflash_taps_pos0 = base_pos
         return eng.logits
     cs = int(chunk_size)
     ctx = _PrefillCtx(eng, ids, cs)
@@ -1119,8 +1133,14 @@ def prefill_chunked(eng, token_ids, chunk_size=128, resume=False):
     mixed_all = torch.empty((L, HIDDEN), dtype=torch.float32, device=dev)
     inj_all = torch.empty((L, HC), dtype=torch.float32, device=dev)
     ctx.attn_out = torch.empty((min(L, 2048), HIDDEN), dtype=torch.float32, device=dev)
+    cap_taps = bool(getattr(eng, 'capture_dflash_taps', False))
+    nvalid_taps = min(L, 2048)
+    if cap_taps:
+        tap_cpu = torch.empty((nvalid_taps, 5, HIDDEN), dtype=torch.float32, pin_memory=True)
+        tap_row0 = L - nvalid_taps
+        eng.dflash_taps_prefill = tap_cpu
     pending_mlp = False
-    for lay in eng.layers:
+    for li_lay, lay in enumerate(eng.layers):
         lay['_attn_hc_pre'] = ctx.hc_prepare(lay['attn_hc'])
         lay['_mlp_hc_pre'] = ctx.hc_prepare(lay['mlp_hc'])
         if lay['has_ple']:
@@ -1145,6 +1165,9 @@ def prefill_chunked(eng, token_ids, chunk_size=128, resume=False):
             pending_mlp = False
         else:
             ctx.gated_residual_into(h, lay['_attn_hc_pre'], mixed_all, inj_all, True)
+        if cap_taps and ((li_lay - 1) in TAP_LAYERS):
+            ti = TAP_NEXT[li_lay]
+            tap_cpu[:, ti, :].copy_(mixed_all[tap_row0:L].detach().to('cpu', dtype=torch.float32))
         if lay['type'] == 'gdn':
             # dequant all attention WELQ matrices once into scratchpad (<=67.2 MB)
             qkv = lay['qkv']; z = lay['z']; op = lay['oproj']
@@ -1205,6 +1228,9 @@ def prefill_chunked(eng, token_ids, chunk_size=128, resume=False):
             hs_cpu[c0:c1].copy_(chunk_cpu.to(torch.bfloat16))
             del chunk_cpu
         eng.last_h_stack = hs_cpu
+    if cap_taps:
+        eng.last_dflash_taps = tap_cpu
+        eng.last_dflash_taps_pos0 = base_pos + tap_row0
     # final mixer on the last token only
     fpre = ctx.hc_prepare(eng.fixed)
     final_mixed, _ = ctx.gated_residual(h[-1:].contiguous(), fpre, False)

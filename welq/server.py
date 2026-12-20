@@ -805,7 +805,9 @@ class WELQServer:
         t0 = time.perf_counter()
         self.eng = Qwen4Engine(args.checkpoint, max_ctx=args.max_ctx, kv_dtype=args.kv_dtype,
                                verbose=False, model_dir=str(self.model_dir),
-                               vision_path=(str(self.vision_path) if self.vision_enabled else None))
+                               vision_path=(str(self.vision_path) if self.vision_enabled else None),
+                               engram_offload=getattr(args, 'engram_offload', 'auto'),
+                               engram_mlock=bool(getattr(args, 'engram_mlock', False)))
         if self.vision_enabled:
             self.eng.load_vision(cpu_offload=self.vision_cpu_offload)
         self.eng.reset_state(); self.eng.capture_graph(); self.eng.reset_state()
@@ -816,11 +818,46 @@ class WELQServer:
             self.sampler = NativeSampler(self.eng.ext, self.eng.device)
         except Exception:
             self.sampler = None
-        self.cache = PrefixStateCache(self.eng, max_slots=args.cache_slots) if args.prefix_cache else None
+        self.spec_mode = getattr(args, 'spec_mode', None)
+        if self.spec_mode is None:
+            self.spec_mode = 'dflash2' if getattr(args, 'dflash2', False) else (
+                'mtp' if args.mtp else 'none')
+        self.cache = (PrefixStateCache(self.eng, max_slots=args.cache_slots)
+                      if (args.prefix_cache and self.spec_mode in ('none', 'mtp')) else None)
         self.mtp = None
         self.session = None
+        self.dflash2 = None
         self.mtp_error = None
-        if args.mtp:
+        if self.spec_mode in ('dflash2', 'dmtp'):
+            try:
+                from welq.engine.qwen4_dflash2 import Qwen4DFlash2, resolve_dflash2_dir
+                from welq.engine.qwen4_dflash_spec import Qwen4DFlashSession
+                ddir = resolve_dflash2_dir(getattr(args, 'dflash2_path', None), args.checkpoint)
+                self.dflash2 = Qwen4DFlash2(self.eng, model_dir=ddir, verbose=False,
+                                            quant=getattr(args, 'dflash2_quant', 'bf16'))
+                mtp = None
+                if self.spec_mode == 'dmtp':
+                    from welq.engine.qwen4_mtp import Qwen4MTP
+                    mp_arg = args.mtp_path or os.environ.get('WELQ_MTP_PATH')
+                    if mp_arg:
+                        mp = Path(mp_arg)
+                    else:
+                        ck = Path(args.checkpoint)
+                        cands = [ck / 'mtp_welq.safetensors', ck / 'mtp_welq.pt', ROOT / 'mtp_welq.pt']
+                        mp = next((c for c in cands if c.exists()), cands[-1])
+                    if not mp.exists():
+                        raise FileNotFoundError(f'MTP checkpoint not found: {mp} (pass --mtp-path or set WELQ_MTP_PATH)')
+                    mtp_kv = 3 if self.eng.kv_dtype == 'int4' else 1
+                    mtp = Qwen4MTP(self.eng, mp, max_ctx=args.max_ctx, kv_mode=mtp_kv, verbose=False)
+                self.mtp = mtp
+                self.session = Qwen4DFlashSession(
+                    self.eng, self.dflash2, mtp=mtp, spec_mode=self.spec_mode,
+                    dspark_thresh=getattr(args, 'dspark_thresh', None), verbose=False)
+                self.session.prewarm(all_m=(getattr(args, 'dspark_thresh', None) is not None))
+            except Exception as e:
+                self.mtp_error = f'{type(e).__name__}: {e}'
+                self.mtp = None; self.session = None; self.dflash2 = None
+        elif self.spec_mode == 'mtp' or args.mtp:
             try:
                 from welq.engine.qwen4_mtp import Qwen4MTP
                 from welq.engine.qwen4_spec import Qwen4SpecSession
@@ -871,6 +908,8 @@ class WELQServer:
             self.batcher = _ContinuousBatcher(self, self.max_batch)
         self.load_s = time.perf_counter() - t0
         print(f'[welq.server] ready {self.load_s:.2f}s ckpt={args.checkpoint} mtp={bool(self.mtp)} '
+              f'spec_mode={self.spec_mode} dflash2={bool(self.dflash2 is not None)} '
+              f'engram_offload={getattr(self.eng, "engram_mode", None)} '
               f'draft_k={args.draft_k} kv={args.kv_dtype} max_ctx={args.max_ctx} '
               f'prefix_cache={bool(self.cache)} vision={bool(self.vision_enabled)} '
               f'vision_offload={self.vision_cpu_offload} vision_warm={self.vision_warmup_ms:.0f}ms '
@@ -1236,6 +1275,10 @@ class WELQServer:
                     vram_gib=round(torch.cuda.memory_allocated() / 2**30, 4),
                     vram_reserved_gib=round(torch.cuda.memory_reserved() / 2**30, 4),
                     load_s=round(self.load_s, 3), mtp_error=self.mtp_error,
+                    spec_mode=self.spec_mode, dflash2=bool(self.dflash2 is not None),
+                    engram_offload=getattr(self.eng, 'engram_mode', None),
+                    engram_offload_requested=getattr(self.eng, 'engram_offload_requested', None),
+                    engram_mlocked=bool(getattr(self.eng, 'engram_mlocked', False)),
                     vision_cpu_offload=bool(self.vision_cpu_offload),
                     vision_offload_stats=(getattr(self.eng, 'vision', None).last_stats
                                           if self.vision_enabled and self.vision_cpu_offload and hasattr(getattr(self.eng, 'vision', None), 'last_stats') else {}),
@@ -1580,6 +1623,15 @@ def main(argv=None):
                     help='Confidence-gated early-stop threshold (default 0.94)')
     ap.add_argument('--suffix-draft', action=argparse.BooleanOptionalAction, default=True,
                     help='Enable zero-VRAM prompt/history suffix-lookup hybrid drafter')
+    ap.add_argument('--spec-mode', choices=['mtp', 'dflash2', 'dmtp'], default=None,
+                    help='Speculative mode: mtp, dflash2, or dmtp')
+    ap.add_argument('--dflash2', action='store_true', help='Shorthand for --spec-mode dflash2')
+    ap.add_argument('--dflash2-path', default=None, help='DFlash-2 directory')
+    ap.add_argument('--dflash2-quant', choices=['bf16', 'int8'], default='bf16')
+    ap.add_argument('--dspark-thresh', type=float, default=None,
+                    help='DSpark cumulative confidence threshold')
+    ap.add_argument('--engram-offload', choices=['auto', 'ram', 'nvme'], default='auto')
+    ap.add_argument('--engram-mlock', action='store_true')
     ap.add_argument('--default-max-tokens', type=int, default=512)
     ap.add_argument('--max-tokens', type=int, default=4096)
     ap.add_argument('--enable-thinking', action=argparse.BooleanOptionalAction, default=True,

@@ -12,7 +12,7 @@ INT8 / INT6 / NF4 dequantization; no persistent BF16 weight unpacking.
 from __future__ import annotations
 import os
 os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')
-import sys, json, math, time, gc, warnings
+import sys, json, math, time, gc, warnings, ctypes
 from pathlib import Path
 import numpy as np
 import torch
@@ -27,6 +27,7 @@ HC = 4
 HC_DIM = 8192
 EPS = 1e-6
 ROWS_TOTAL = 160_003_584
+DFLASH_TAP_LAYERS = (19, 23, 27, 31, 35)
 
 _EXT = None
 def get_decode_ext():
@@ -132,9 +133,44 @@ class EngineNgEmbedding(torch.nn.Module):
         return t.reshape(*ngram_ids.shape, 128)
 
 
+def _mem_available_bytes():
+    try:
+        for line in open('/proc/meminfo'):
+            if line.startswith('MemAvailable:'):
+                return int(line.split()[1]) * 1024
+    except Exception:
+        pass
+    try:
+        return int(os.sysconf('SC_AVPHYS_PAGES') * os.sysconf('SC_PAGE_SIZE'))
+    except Exception:
+        return 0
+
+
+def choose_engram_mode(engram_bytes, free_bytes=None, requested='auto'):
+    req = str(requested or 'auto').lower()
+    assert req in ('auto', 'ram', 'nvme'), req
+    if req != 'auto':
+        return req
+    if free_bytes is None:
+        free_bytes = _mem_available_bytes()
+    return 'ram' if int(free_bytes) > int(engram_bytes) + 4 * 1024 * 1024 * 1024 else 'nvme'
+
+
+def _try_mlock(ptr, nbytes):
+    try:
+        import ctypes
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.mlock.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+        libc.mlock.restype = ctypes.c_int
+        rc = int(libc.mlock(ctypes.c_void_p(int(ptr)), ctypes.c_size_t(int(nbytes))))
+        return rc == 0
+    except Exception:
+        return False
+
+
 class Qwen4Engine:
     def __init__(self, ckpt_dir=None, device='cuda:0', max_ctx=8192, kv_dtype='fp32', verbose=True,
-                 model_dir=None, vision_path=None):
+                 model_dir=None, vision_path=None, engram_offload='auto', engram_mlock=False):
         if ckpt_dir is None:
             ckpt_dir = os.environ.get('WELQ_CHECKPOINT')
             if not ckpt_dir:
@@ -411,27 +447,53 @@ class Qwen4Engine:
             if verbose and (L % 8 == 7 or L == 39):
                 print(f'[q4native] loaded L{L} wall {time.time()-self.t0:.1f}s vram {torch.cuda.memory_allocated()/2**30:.3f} GiB', flush=True)
         assert self.ple_meta is not None
-        # Load the 10.56 GB Engram table into anonymous host memory (not reclaimable page cache) so
-        # random 16-row per-token gathers are pure memcpy in ~1-2 us on every checkpoint/machine state.
+        # WELQ-Engram-v2 storage backend (exp137):
+        #   ram  : one contiguous anonymous host buffer (direct pointer gather, zero syscalls)
+        #   nvme : os.preadv(row) on a POSIX_FADV_RANDOM fd (zero extra host RAM)
+        #   auto : ram iff MemAvailable > engram_bytes + 4 GiB, else nvme.
         _engram_bytes = int(engram_path.stat().st_size)
-        self.engram_table = np.empty(_engram_bytes, dtype=np.uint8)
-        _tmv = memoryview(self.engram_table)
-        _fd = os.open(str(engram_path), os.O_RDONLY)
-        try:
-            _pos = 0; _chunk = 32 * 1024 * 1024
-            while _pos < _engram_bytes:
-                _n = os.preadv(_fd, [_tmv[_pos:_pos + _chunk]], _pos)
-                if _n <= 0:
-                    raise IOError(f'short read of Engram table at {_pos}')
-                _pos += _n
+        _req_mode = str(engram_offload or 'auto').lower()
+        assert _req_mode in ('auto', 'ram', 'nvme'), _req_mode
+        _avail = _mem_available_bytes()
+        _threshold = _engram_bytes + 4 * 1024 * 1024 * 1024
+        _mode = choose_engram_mode(_engram_bytes, _avail, _req_mode)
+        self.engram_offload_requested = _req_mode
+        self.engram_mode = _mode
+        self.engram_mem_available_bytes = int(_avail)
+        self.engram_mlock_requested = bool(engram_mlock)
+        self.engram_mlocked = False
+        self.engram_table = None
+        self._engram_table_ptr = 0
+        self._engram_fd = None
+        _t_eng = time.perf_counter()
+        if _mode == 'ram':
+            self.engram_table = np.empty(_engram_bytes, dtype=np.uint8)
+            _tmv = memoryview(self.engram_table)
+            _fd = os.open(str(engram_path), os.O_RDONLY)
             try:
-                os.posix_fadvise(_fd, 0, 0, os.POSIX_FADV_DONTNEED)
+                _pos = 0; _chunk = 32 * 1024 * 1024
+                while _pos < _engram_bytes:
+                    _n = os.preadv(_fd, [_tmv[_pos:_pos + _chunk]], _pos)
+                    if _n <= 0:
+                        raise IOError(f'short read of Engram table at {_pos}')
+                    _pos += _n
+                try:
+                    os.posix_fadvise(_fd, 0, 0, os.POSIX_FADV_DONTNEED)
+                except Exception:
+                    pass
+            finally:
+                os.close(_fd)
+                del _tmv
+            self._engram_table_ptr = int(self.engram_table.ctypes.data)
+            if engram_mlock:
+                self.engram_mlocked = _try_mlock(self._engram_table_ptr, _engram_bytes)
+        else:
+            self._engram_fd = os.open(str(engram_path), os.O_RDONLY)
+            try:
+                os.posix_fadvise(self._engram_fd, 0, 0, os.POSIX_FADV_RANDOM)
             except Exception:
                 pass
-        finally:
-            os.close(_fd)
-            del _tmv
-        self._engram_table_ptr = int(self.engram_table.ctypes.data)
+        self.engram_load_s = round(time.perf_counter() - _t_eng, 4)
         self.load_s = round(time.time() - self.t0, 2)
         # ---- preallocated activation / scratch buffers ----
         def f(n, shape=None):
@@ -518,6 +580,11 @@ class Qwen4Engine:
         self._ple_vocab = [int(x) for x in self.ple_meta['vocab']]
         self._ple_offs = [int(x) for x in self.ple_meta['offs']]
         self.hist = [EOS, EOS]
+        # exp137 DFlash2 target tap capture (disabled by default => zero decode overhead)
+        self.capture_dflash_taps = False
+        self.dflash_taps_prefill = None
+        self.decode_taps = None
+        self.last_dflash_taps = None
         self.graph = None
         self._warmed = False
         # Preload Step-2 prefill kernels + 67.2 MB (<=128 MB) dequant scratchpad now so the
@@ -645,6 +712,35 @@ class Qwen4Engine:
         o = self._ple_offs
         return [sgn2 % v[i] + o[i] for i in range(8)] + [sgn3 % v[i] + o[i] for i in range(8, 16)]
 
+    def gather_engram_host(self, dst_np, offs_t):
+        """Gather len(offs_t) 66-byte Engram rows into writable uint8 numpy dst_np[n,66].
+
+        ram: one C++ pointer-table memcpy loop (zero syscalls).  nvme: direct os.preadv
+        into the pinned destination buffer with POSIX_FADV_RANDOM (zero table RAM)."""
+        n = int(offs_t.numel())
+        assert dst_np.nbytes >= n * 66, (dst_np.nbytes, n)
+        if self.engram_mode == 'ram':
+            self.ext.gather_rows_host(self._engram_table_ptr, int(dst_np.ctypes.data), offs_t)
+            return
+        offs = offs_t.numpy()
+        mv = memoryview(dst_np).cast('B')
+        fd = self._engram_fd
+        for i in range(n):
+            o = int(offs[i]) * 66
+            got = os.preadv(fd, [mv[i * 66:(i + 1) * 66]], o)
+            if got != 66:
+                raise IOError(f'short Engram preadv at row {i} offset {o}: {got}')
+
+    def gather_engram_batch_host(self, dst_ptr, offs_t):
+        """Compatibility pointer API used by batch/verify/prefill staging paths."""
+        if self.engram_mode == 'ram':
+            self.ext.gather_rows_batch_host(self._engram_table_ptr, int(dst_ptr), offs_t)
+            return
+        # Wrap caller's destination pointer in a temporary numpy view (zero copy).
+        n = int(offs_t.numel())
+        arr = np.ctypeslib.as_array((ctypes.c_uint8 * (n * 66)).from_address(int(dst_ptr)))
+        self.gather_engram_host(arr.reshape(n, 66), offs_t)
+
     def pre_step(self, token_id):
         tok = int(token_id)
         h = self.hist
@@ -667,7 +763,7 @@ class Qwen4Engine:
         for i in range(8):
             offs[i] = sgn2 % v[i] + o[i]
             offs[i + 8] = sgn3 % v[i + 8] + o[i + 8]
-        self.ext.gather_rows_host(self._engram_table_ptr, self._stage_rows_ptr, self._engram_offs_t)
+        self.gather_engram_host(self.h_rows_np, self._engram_offs_t)
         self._tok_np[0] = tok
         # One contiguous H2D copy ships the token id and both Engram row formats.
         self._stage_dev.copy_(self._stage_t, non_blocking=True)
@@ -697,7 +793,7 @@ class Qwen4Engine:
             offs[i + 8] = sgn3 % v[i + 8] + o[i + 8]
         snp = stage_t.numpy()
         snp[:4].view(np.int32)[0] = tok
-        self.ext.gather_rows_host(self._engram_table_ptr, int(snp[4:].ctypes.data), self._engram_offs_t)
+        self.gather_engram_host(snp[4:], self._engram_offs_t)
         self._stage_dev.copy_(stage_t, non_blocking=True)
 
     # ---------------- forward kernels ----------------
@@ -731,6 +827,12 @@ class Qwen4Engine:
                                        self.h, 8192, eps)
             # attention HC
             self._hc_prep(lay['attn_hc'], self.mixed, self.inj)
+            if (getattr(self, 'capture_dflash_taps', False)
+                    and (int(lay.get('L', -1)) - 1) in DFLASH_TAP_LAYERS):
+                ti = DFLASH_TAP_LAYERS.index(int(lay['L']) - 1)
+                if getattr(self, 'decode_taps', None) is None:
+                    self.decode_taps = torch.empty((5, 2048), dtype=torch.float32, device=self.device)
+                self.decode_taps[ti].copy_(self.mixed)
             if lay['type'] == 'gdn':
                 ext.dense_multi2(lay['qkv']['packed'], lay['qkv']['su'], self.xrot_mixed, lay['qkv']['sv'], sg[8192],
                                  self.qkv_proj, self.part_views['qkv'], 8192,

@@ -12,24 +12,30 @@ import numpy as np, torch, time, math
 EOS = 248044
 HIDDEN = 2048
 HC = 4
+TAP_LAYERS = (19, 23, 27, 31, 35)
+TAP_NEXT = {L + 1: i for i, L in enumerate(TAP_LAYERS)}
 
 
 class Qwen4Verify:
-    def __init__(self, engine, M, verbose=False):
+    def __init__(self, engine, M, verbose=False, capture_taps=False):
         self.eng = engine
         self.ext = engine.ext
         self.dev = engine.device
         self.M = int(M)
-        assert self.M in (2, 3, 4, 5, 6), self.M
+        assert self.M in (2, 3, 4, 5, 6, 7, 8), self.M
         self.K = self.M - 1
         self.eps = engine.eps
         self.verbose = verbose
+        self.capture_taps = bool(capture_taps)
         dev = self.dev
         eng = engine
         # ---------------- scratch buffers ----------------
         def f(shape, dtype=torch.float32):
             return torch.empty(shape, dtype=dtype, device=dev)
         self.h_m = torch.zeros((self.M, 8192), dtype=torch.float32, device=dev)
+        # exp137 tiny static target-tap buffer (5 layers x hidden 2048) only when enabled
+        self.dflash_taps = (torch.zeros((self.M, 5, 2048), dtype=torch.float32, device=dev)
+                            if self.capture_taps else None)
         self.tok_m = torch.zeros(self.M, dtype=torch.int32, device=dev)
         self.ngram_m = torch.zeros((self.M, 2048), dtype=torch.float32, device=dev)
         nstage = 4 * self.M + self.M * 16 * 66
@@ -64,7 +70,9 @@ class Qwen4Verify:
         self.qidx_m = f((self.M, 512)); self.qsa_scores_m = f((self.M, eng.max_groups))
         self.qsa_sel_m = torch.empty((self.M, 2051), dtype=torch.int32, device=dev)
         self.qsa_pacc = f(16 * 32 * 256); self.qsa_pm = f(16 * 32); self.qsa_pl = f(16 * 32)
-        self.attn_raw = f(4096)
+        self.qsa_pacc_m = f((self.M, 512, 256))
+        self.qsa_pm_m = f((self.M, 512)); self.qsa_pl_m = f((self.M, 512))
+        self.attn_raw = f(4096); self.attn_raw_m = f((self.M, 4096))
         # mlp
         self.y_sg_m = f((self.M, 512)); self.y_su_m = f((self.M, 512)); self.xrot_act_m = f((self.M, 512))
         self.part_sg = f((self.M, 8, 512)); self.part_su = f((self.M, 8, 512)); self.part_sd = f((self.M, 4, 2048))
@@ -214,6 +222,12 @@ class Qwen4Verify:
         self._backups_allocated = True
 
     # ---------------- backup/restore ----------------
+    def _sk(self, orig, cap=16):
+        o = int(orig)
+        if o == 16 and int(cap) >= 8:
+            return 8
+        return o
+
     def _backup_state(self):
         self.ext.vbackup_copy(self.bk_src, self.bk_dst, self.bk_sizes)
 
@@ -272,7 +286,7 @@ class Qwen4Verify:
             self._ngram_offsets_into(local[-3], local[-2], local[-1], t * 16)
             self._tok_np[t] = tok
         rows_base = int(self._rows_np.ctypes.data)
-        eng.ext.gather_rows_batch_host(eng._engram_table_ptr, rows_base, self._engram_offs)
+        eng.gather_engram_batch_host(rows_base, self._engram_offs)
         self._stage_dev.copy_(self._stage, non_blocking=True)
         self.pre_us = (time.perf_counter() - t0) * 1e6
         return self.pre_us
@@ -294,6 +308,7 @@ class Qwen4Verify:
                                 eng._v2_pair0_t, eng._v2_pair1_t, eng._v2_H_t, self.ngram_m[t])
         gi = 0; qi = 0
         for lay in eng.layers:
+            li = lay['L']
             if lay['has_ple']:
                 for t in range(M):
                     ext.gemv_bf16_dual(self.ngram_m[t], lay['ple_key'], eng.ple_key_raw, 8192,
@@ -311,15 +326,18 @@ class Qwen4Verify:
                               self.hc_normed_m, self.hc_w_m, self.hc_up_m, self.mixed_m,
                               self.xrot_m, self.inj_m, self.npart_m, self.bar_count, self.bar_gen,
                               M, 1, eps)
+            if self.capture_taps and ((li - 1) in TAP_LAYERS):
+                self.dflash_taps[:, TAP_NEXT[li], :].copy_(self.mixed_m)
             if lay['type'] == 'gdn':
                 qkv = lay['qkv']; z = lay['z']; op = lay['oproj']
                 sqkv = self.save_qkv[gi]; sba = self.save_ba[gi]
                 assert qkv['sk'] == z['sk'], (qkv['sk'], z['sk'])
+                sk_qz = self._sk(qkv['sk'])
                 ext.dense_multi2_mr(qkv['packed'], qkv['su'], qkv['sv'], self.part_gdn_qkv, 8192,
                                     z['packed'], z['su'], z['sv'], self.part_gdn_z, 4096,
-                                    self.xrot_m, 2048, qkv['sk'], eng.lut10, M)
-                ext.dense_epilogue2_mr(self.part_gdn_qkv, qkv['su'], sg[8192], sqkv, 8192, qkv['sk'],
-                                       self.part_gdn_z, z['su'], sg[4096], self.y_z_m, 4096, z['sk'], M)
+                                    self.xrot_m, 2048, self._sk(qkv['sk']), eng.lut10, M)
+                ext.dense_epilogue2_mr(self.part_gdn_qkv, qkv['su'], sg[8192], sqkv, 8192, sk_qz,
+                                       self.part_gdn_z, z['su'], sg[4096], self.y_z_m, 4096, sk_qz, M)
                 ext.gdn_conv_ba_mr(sqkv, lay['conv_w'], lay['conv_state'], self.conv_out_m,
                                    self.mixed_m, lay['ba_w'], sba, 8192, M)
                 ext.gdn_recurrent2_mr(self.conv_out_m, self.y_z_m, sba,
@@ -328,19 +346,20 @@ class Qwen4Verify:
                 ext.prewht_mr(self.gdn_norm_m, sg4096, self.xrot_out_m, M)
                 gi += 1
                 ext.dense_mr(op['packed'], op['su'], self.xrot_out_m, op['sv'], self.part_buf,
-                             eng.lut10, 2048, 4096, op['sk'], M)
+                             eng.lut10, 2048, 4096, self._sk(op['sk']), M)
                 ext.dense_epi_addinj_mr(self.part_buf, op['su'], sg2048, self.h_m, self.inj_m,
-                                        2048, op['sk'], M)
+                                        2048, self._sk(op['sk']), M)
             else:
                 qp = lay['q_proj']; kp = lay['k_proj']; vp = lay['v_proj']; op = lay['o_proj']
                 assert qp['sk'] == kp['sk'] == vp['sk'], (qp['sk'], kp['sk'], vp['sk'])
+                sk_qkv = self._sk(qp['sk'])
                 ext.dense_multi3_mr(qp['packed'], qp['su'], qp['sv'], self.part_buf, 8192,
                                     kp['packed'], kp['su'], kp['sv'], self.part_k, 512,
                                     vp['packed'], vp['su'], vp['sv'], self.part_v, 512,
-                                    self.xrot_m, 2048, qp['sk'], eng.lut10, M)
-                ext.dense_epilogue3_mr(self.part_buf, qp['su'], sg[8192], self.qproj_m, 8192, qp['sk'],
-                                       self.part_k, kp['su'], sg[512], self.kproj_m, 512, kp['sk'],
-                                       self.part_v, vp['su'], sg[512], self.vproj_m, 512, vp['sk'], M)
+                                    self.xrot_m, 2048, sk_qkv, eng.lut10, M)
+                ext.dense_epilogue3_mr(self.part_buf, qp['su'], sg[8192], self.qproj_m, 8192, sk_qkv,
+                                       self.part_k, kp['su'], sg[512], self.kproj_m, 512, sk_qkv,
+                                       self.part_v, vp['su'], sg[512], self.vproj_m, 512, sk_qkv, M)
                 sqk = self.save_qk_full[qi]
                 ext.gemv_int8_mr(self.mixed_m, lay['idx_q'], lay['idx_scale'], sqk, 640, 2048, M)
                 # exp132: run all M post_fused first (KV/tail/group_keys sequential update;
@@ -356,17 +375,17 @@ class Qwen4Verify:
                                        eps, eng.kv_mode)
                 ext.qsa_select_m(self.qidx_m, lay['group_keys'], self.qsa_scores_m, self.pos_m,
                                  self.qsa_sel_m, eng.max_groups, M)
-                for t in range(M):
-                    pos_t = self.pos_m[t:t + 1]
-                    ext.qsa_attn_pass1(self.qbuf_m[t], lay['kcache'], lay['vcache'], lay['kscale'],
-                                       lay['vscale'], self.qsa_sel_m[t], pos_t, self.qsa_pacc,
-                                       self.qsa_pm, self.qsa_pl, eng.kv_mode)
-                    ext.qsa_attn_pass2(self.qsa_pacc, self.qsa_pm, self.qsa_pl, self.attn_raw)
-                    ext.gate_prewht4096(self.attn_raw, self.gatebuf_m[t], sg4096, self.xrot_out_m[t])
+                ext.qsa_attn_pass1_m(self.qbuf_m, lay['kcache'], lay['vcache'], lay['kscale'],
+                                     lay['vscale'], self.qsa_sel_m, self.pos_m, self.qsa_pacc_m,
+                                     self.qsa_pm_m, self.qsa_pl_m, eng.kv_mode, M)
+                ext.qsa_attn_pass2_slots(self.qsa_pacc_m, self.qsa_pm_m, self.qsa_pl_m,
+                                         self.attn_raw_m, M)
+                ext.gate_prewht4096_slots(self.attn_raw_m, self.gatebuf_m, sg4096,
+                                          self.xrot_out_m, M)
                 ext.dense_mr(op['packed'], op['su'], self.xrot_out_m, op['sv'], self.part_buf,
-                             eng.lut10, 2048, 4096, op['sk'], M)
+                             eng.lut10, 2048, 4096, self._sk(op['sk']), M)
                 ext.dense_epi_addinj_mr(self.part_buf, op['su'], sg2048, self.h_m, self.inj_m,
-                                        2048, op['sk'], M)
+                                        2048, self._sk(op['sk']), M)
                 qi += 1
             # MLP HC
             a = lay['mlp_hc']
@@ -376,11 +395,12 @@ class Qwen4Verify:
                               M, 1, eps)
             sgm = lay['shared_gate']; supm = lay['shared_up']; sdm = lay['shared_down']
             assert sgm['sk'] == supm['sk'], (sgm['sk'], supm['sk'])
+            sk_s = self._sk(sgm['sk'], 8)
             ext.dense_multi2_mr(sgm['packed'], sgm['su'], sgm['sv'], self.part_sg, 512,
                                 supm['packed'], supm['su'], supm['sv'], self.part_su, 512,
-                                self.xrot_m, 2048, sgm['sk'], eng.lut10, M)
+                                self.xrot_m, 2048, sk_s, eng.lut10, M)
             ext.shared_epi_act_mr(self.part_sg, sgm['su'], self.part_su, supm['su'],
-                                  sg[512], sg[512], self.xrot_act_m, sgm['sk'], supm['sk'], M)
+                                  sg[512], sg[512], self.xrot_act_m, sk_s, sk_s, M)
             ext.gemv_bf16_mr(self.mixed_m, lay['router_gate_w'], self.router_out_m, 257, 2048, M)
             ext.router_topk_mr(self.router_out_m, self.top8_ids_m, self.top8_w_m, M)
             ext.moe_dedup_mr(self.top8_ids_m, self.top8_w_m, M, self.uq_ids, self.uq_mask,
@@ -395,9 +415,9 @@ class Qwen4Verify:
                             self.uq_ids, self.uq_mask, self.uq_w, self.uq_slot, self.uq_count,
                             ex['rate_of'], self.y_part_m, eng.lut7, eng.lut10, M)
             ext.dense_mr(sdm['packed'], sdm['su'], self.xrot_act_m, sdm['sv'], self.part_sd,
-                         eng.lut10, 2048, 512, sdm['sk'], M)
+                         eng.lut10, 2048, 512, self._sk(sdm['sk'], 4), M)
             ext.moe_shared_epi_combine_mr(self.part_sd, sdm['su'], sg[2048], self.y_part_m,
-                                          self.router_out_m, self.h_m, self.inj_m, sdm['sk'], M)
+                                          self.router_out_m, self.h_m, self.inj_m, self._sk(sdm['sk'], 4), M)
         # final combine-less mixer + lm_head MR
         fx = eng.fixed
         ext.hc_prep_multi(self.h_m, fx['norm'], fx['down'], fx['up'], eng.empty_f32,

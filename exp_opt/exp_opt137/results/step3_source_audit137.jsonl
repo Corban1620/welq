@@ -1,0 +1,1 @@
+{"disk_free_gib": 92.6138, "disk_free_over_50gib": true, "forbidden_details": [], "forbidden_imports_or_syspath": 0, "kind": "source_audit137", "n_files": 47, "n_scripts": 16, "pass_all": true, "zero_expandable_segments": true, "zero_forbidden": true}

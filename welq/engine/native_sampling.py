@@ -11,7 +11,7 @@ import torch
 NB = 128
 L = 8
 NCAND = NB * L
-MAX_ROWS = 6
+MAX_ROWS = 8
 MAX_TOP = 64
 
 
@@ -23,7 +23,7 @@ class NativeSampler:
         self.ext = ext
         self.device = torch.device(device)
         self.max_rows = int(max_rows)
-        assert self.max_rows >= 6
+        assert self.max_rows >= 8
         dev = self.device
         self.s_bm = torch.empty((self.max_rows, NB), dtype=torch.float32, device=dev)
         self.s_bs = torch.empty((self.max_rows, NB), dtype=torch.float32, device=dev)
@@ -126,6 +126,27 @@ class NativeSampler:
         return True
 
     @torch.no_grad()
+    @torch.no_grad()
+    def accept_bonus_mixed(self, logits_m, q_logits, draft_tokens_tensor, K, n_q=0,
+                           temperature=1.0, generator=None, seed=None):
+        """Lossless accept/bonus with mixed proposal: first n_q positions use the
+        filtered q descriptor/q_logits (MTP), remaining positions are deterministic
+        delta proposals (DFlash selector).  Returns (r, bonus) or None for fallback."""
+        sd = self.next_seed(generator, seed)
+        out = self.accept_out
+        self.ext.spec_accept_mixed(
+            logits_m.contiguous(), q_logits.contiguous(),
+            self.p_maxz, self.p_mass, self.p_cutoff, self.p_status, self.p_count,
+            self.p_supp_ids, self.p_supp_w,
+            self.q_maxz, self.q_mass, self.q_cutoff, self.q_status,
+            draft_tokens_tensor, out[:1], out[1:2], out[2:3],
+            float(temperature), int(sd), int(n_q))
+        r, bonus, st = out.tolist()
+        if st != 0:
+            self.fallbacks += 1
+            return None
+        return int(r), int(bonus)
+
     def accept_bonus(self, logits_m, q_logits, draft_tokens_tensor, K, temperature=1.0,
                      generator=None, seed=None):
         sd = self.next_seed(generator, seed)

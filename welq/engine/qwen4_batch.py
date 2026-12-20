@@ -220,8 +220,7 @@ class Qwen4Batch:
             h = self.hist_slots[t]; h.append(tok)
             self._offsets_into(h[-3], h[-2], h[-1], t * 16)
             self._tok_np[t] = tok
-        self.ext.gather_rows_batch_host(self.eng._engram_table_ptr, self._rows_base,
-                                        self._engram_offs[:M * 16])
+        self.eng.gather_engram_batch_host(self._rows_base, self._engram_offs[:M * 16])
         self._stage_dev.copy_(self._stage, non_blocking=True)
         self.pre_us = (time.perf_counter() - t0) * 1e6
         return self.pre_us

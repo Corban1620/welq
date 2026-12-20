@@ -88,6 +88,18 @@ def _add_engine_args(ap, include_prompt=True, include_bench=False):
                     help='Confidence-gated early-stop threshold (default 0.94)')
     ap.add_argument('--suffix-draft', action=argparse.BooleanOptionalAction, default=True,
                     help='Enable zero-VRAM suffix-lookup hybrid drafter')
+    ap.add_argument('--spec-mode', choices=['mtp', 'dflash2', 'dmtp'], default=None,
+                    help='Speculative mode: mtp, dflash2, or dmtp (default mtp if --mtp)')
+    ap.add_argument('--dflash2', action='store_true', help='Shorthand for --spec-mode dflash2')
+    ap.add_argument('--dflash2-path', default=None,
+                    help='DFlash-2 directory (default: $WELQ_DFLASH2_PATH or exp137 work/dflash2)')
+    ap.add_argument('--dflash2-quant', choices=['bf16', 'int8'], default='bf16')
+    ap.add_argument('--dspark-thresh', type=float, default=None,
+                    help='DSpark cumulative-confidence threshold (omit for fixed 7 drafts)')
+    ap.add_argument('--engram-offload', choices=['auto', 'ram', 'nvme'], default='auto',
+                    help='WELQ-Engram-v2 host storage backend (default auto)')
+    ap.add_argument('--engram-mlock', action='store_true',
+                    help='Attempt to mlock the --engram-offload ram table')
     ap.add_argument('--image', action='append', default=None,
                     help='Local image path for multimodal prompt (repeatable)')
     ap.add_argument('--vision', action='store_true', help='Enable shared Qwen4 vision tower for --image')
@@ -179,12 +191,34 @@ def _run_cmd(args):
         raise SystemExit(f'prompt is {len(ids)} tokens > --max-ctx {args.max_ctx}')
     t_load = time.perf_counter()
     eng = Qwen4Engine(args.checkpoint, max_ctx=args.max_ctx, kv_dtype=args.kv_dtype,
-                      verbose=False, model_dir=model_dir, vision_path=vp)
+                      verbose=False, model_dir=model_dir, vision_path=vp,
+                      engram_offload=getattr(args, 'engram_offload', 'auto'),
+                      engram_mlock=bool(getattr(args, 'engram_mlock', False)))
     if getattr(args, 'vision_cpu_offload', False) and (getattr(args, 'image', None) or getattr(args, 'vision', False)):
         eng.load_vision(cpu_offload=True)
     eng.reset_state(); eng.capture_graph(); eng.reset_state()
     spec = None
-    if args.mtp:
+    spec_mode = getattr(args, 'spec_mode', None)
+    if spec_mode is None:
+        spec_mode = 'dflash2' if getattr(args, 'dflash2', False) else ('mtp' if args.mtp else None)
+    if spec_mode in ('dflash2', 'dmtp'):
+        from welq.engine.qwen4_dflash2 import Qwen4DFlash2, resolve_dflash2_dir
+        from welq.engine.qwen4_dflash_spec import Qwen4DFlashSession
+        ddir = resolve_dflash2_dir(getattr(args, 'dflash2_path', None), args.checkpoint)
+        df = Qwen4DFlash2(eng, model_dir=ddir, verbose=False,
+                          quant=getattr(args, 'dflash2_quant', 'bf16'))
+        mtp = None
+        if spec_mode == 'dmtp':
+            from welq.engine.qwen4_mtp import Qwen4MTP
+            mp = _resolve_mtp_path(args.mtp_path, args.checkpoint)
+            if not mp.exists():
+                raise SystemExit(f'MTP checkpoint not found: {mp} (pass --mtp-path or set WELQ_MTP_PATH)')
+            mtp_kv = 3 if args.kv_dtype == 'int4' else 1
+            mtp = Qwen4MTP(eng, mp, max_ctx=args.max_ctx, kv_mode=mtp_kv, verbose=False)
+        spec = Qwen4DFlashSession(eng, df, mtp=mtp, spec_mode=spec_mode,
+                                  dspark_thresh=getattr(args, 'dspark_thresh', None),
+                                  verbose=False)
+    elif args.mtp or spec_mode == 'mtp':
         from welq.engine.qwen4_mtp import Qwen4MTP
         from welq.engine.qwen4_spec import Qwen4SpecSession
         mp = _resolve_mtp_path(args.mtp_path, args.checkpoint)
