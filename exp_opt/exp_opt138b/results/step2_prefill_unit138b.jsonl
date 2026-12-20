@@ -1,0 +1,1 @@
+{"fast_vs_seq_logit_cos": 0.9999994, "fast_vs_seq_logit_max_abs": 0.033222, "kind": "prefill_unit138b", "next8_fast": [67072, 1278, 290, 37463, 10877, 26, 589, 7202], "next8_match": 8, "next8_seq": [67072, 1278, 290, 37463, 10877, 26, 589, 7202], "pass_all": true, "prompt_tokens": 4, "taps_finite": true, "taps_shape": [4, 5, 6656]}

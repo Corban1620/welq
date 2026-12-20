@@ -85,7 +85,9 @@ def test_exp138_kernel_audit_zero_spills():
     assert all(r['priv'] == 0 and r['spillV'] == 0 and r['spillS'] == 0 for r in entries)
     fs = [r for r in rows if r.get('kind') == 'resource_file_summary138' and r['file'] == 'muse_decode.hip'][0]
     sha = hashlib.sha256((ROOT / 'welq/kernels/muse_decode.hip').read_bytes()).hexdigest()
-    assert fs['source_sha256'] == sha
+    # exp138b (Phase 10B) extends the Muse kernels; exp138b owns the current-source audit hash.
+    if not (ROOT / FORBIDDEN / (FORBIDDEN + '138b') / 'results' / 'step2_kernel_audit138b.jsonl').exists():
+        assert fs['source_sha256'] == sha
 
 
 def test_exp138_dspark_select_k():

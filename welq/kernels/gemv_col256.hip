@@ -3176,6 +3176,9 @@ void launch_dense_multi_tb(torch::Tensor packed, torch::Tensor su, torch::Tensor
   #define DROW2(MKK,MLL) DINST2(MKK,MLL,8,1) DINST2(MKK,MLL,8,8) DINST2(MKK,MLL,8,16) \
                         DINST2(MKK,MLL,16,1) DINST2(MKK,MLL,16,8) DINST2(MKK,MLL,16,16)
   if(tb_mode_==2 && k2_==0){
+    if(k_==8 && L_==8 && W_==8 && splitk_==64){
+      dense_col256_kernel<8,8,WELQ_LOGN,8,64,2><<<grid,256,0,stream>>>(pk,su.data_ptr<float>(),xrot.data_ptr<float>(),svec.data_ptr<float>(),dout.data_ptr<float>(),y.data_ptr<float>(),M,N,lut); return;
+    }
     DROW2(3,11)
     DROW2(4,10) DROW2(4,11) DROW2(4,12)
     DROW2(5,9) DROW2(5,10)
@@ -4958,8 +4961,723 @@ void launch_prefill_hc_mix(torch::Tensor up, torch::Tensor normed, torch::Tensor
     down.data_ptr<float>(),mixed.data_ptr<float>(),ip,T);
 }
 
+
+// ---------------- exp138b: persistent LDS64 direct-pair-table dense GEMV (Muse 2.0/2.5/3.0) ----------------
+// 14-bit Wd codebook pair table (16384 x uint32 half2) staged once per block in 64 KiB LDS.
+// Warp-per-(tile,seg) persistent schedule with contiguous segment ranges.
+template<int K,int L,int MR>
+__global__ void __launch_bounds__(256) dense_lds64_row_kernel(const uint32_t* __restrict__ packed,
+        const float* __restrict__ xrot, const float* __restrict__ svec, float* __restrict__ part,
+        int M, int N, int sk, int total_work, const uint32_t* __restrict__ tab){
+  __shared__ uint32_t s_tab[16384];
+  int tid=threadIdx.x, lane=tid&31, warp=tid>>5;
+  for(int i=tid;i<16384;i+=256) s_tab[i]=tab[i];
+  __syncthreads();
+  constexpr int BP=4*K; constexpr uint32_t WMASK=(1u<<(L+K))-1u; constexpr uint32_t MASKBP=(1u<<BP)-1u;
+  int ncg=N>>3;
+  for(int work=blockIdx.x*8+warp; work<total_work; work+=gridDim.x*8){
+    int tr=work/sk, seg=work-tr*sk;
+    const uint32_t* prow=packed+(size_t)tr*ncg*K*32;
+    float acc[8];
+    #pragma unroll
+    for(int i=0;i<8;i++) acc[i]=0.f;
+    int base=ncg/sk, rem=ncg-base*sk;
+    int cg0=seg*base+(seg<rem?seg:rem);
+    int cg1=cg0+base+(seg<rem?1:0);
+    for(int cg=cg0; cg<cg1; cg++){
+      const uint32_t* p=prow+(size_t)cg*K*32+lane;
+      uint32_t w[K],pw[K];
+      #pragma unroll
+      for(int j=0;j<K;j++) w[j]=p[j*32];
+      #pragma unroll
+      for(int j=0;j<K;j++) pw[j]=wq_ds_prev(w[j],lane);
+      #pragma unroll
+      for(int c=0;c<8;c++){
+        int bit=c*BP, wi=bit>>5, off=bit&31;
+        uint32_t segv=w[wi]>>off;
+        if(off && wi+1<K) segv|=w[wi+1]<<(32-off);
+        segv&=MASKBP;
+        uint32_t prev=pw[wi]>>off;
+        if(off && wi+1<K) prev|=pw[wi+1]<<(32-off);
+        prev&=MASKBP;
+        uint32_t bits32=((uint32_t)segv<<L)|((uint32_t)prev>>(BP-L));
+        float xe=xrot[cg*8+c]*svec[cg*8+c];
+        #pragma unroll
+        for(int sl=0;sl<4;sl++){
+          uint32_t Wd=(bits32>>(sl*K))&WMASK;
+          uint32_t wb=s_tab[Wd];
+          __half2 hv=*reinterpret_cast<const __half2*>(&wb);
+          float2 f=__half22float2(hv);
+          acc[sl*2+0]=fmaf(f.x,xe,acc[sl*2+0]);
+          acc[sl*2+1]=fmaf(f.y,xe,acc[sl*2+1]);
+        }
+      }
+    }
+    int row0=tr*256+lane*8;
+    float* po=part+(size_t)seg*M+row0;
+    #pragma unroll
+    for(int i=0;i<8;i++) po[i]=acc[i];
+  }
+}
+// MR dot2 variant: xp[pair_idx*MR+t] holds half2(xrot[t,2p]*sv[2p], xrot[t,2p+1]*sv[2p+1]).
+template<int K,int L,int MR>
+__global__ void __launch_bounds__(256) dense_lds64_mr_kernel(const uint32_t* __restrict__ packed,
+        const uint32_t* __restrict__ xp, float* __restrict__ part,
+        int M, int N, int sk, int total_work, const uint32_t* __restrict__ tab){
+  __shared__ uint32_t s_tab[16384];
+  int tid=threadIdx.x, lane=tid&31, warp=tid>>5;
+  for(int i=tid;i<16384;i+=256) s_tab[i]=tab[i];
+  __syncthreads();
+  constexpr int BP=4*K; constexpr uint32_t WMASK=(1u<<(L+K))-1u; constexpr uint32_t MASKBP=(1u<<BP)-1u;
+  int ncg=N>>3;
+  for(int work=blockIdx.x*8+warp; work<total_work; work+=gridDim.x*8){
+    int tr=work/sk, seg=work-tr*sk;
+    const uint32_t* prow=packed+(size_t)tr*ncg*K*32;
+    float acc[MR][8];
+    #pragma unroll
+    for(int t=0;t<MR;t++) for(int i=0;i<8;i++) acc[t][i]=0.f;
+    int base=ncg/sk, rem=ncg-base*sk;
+    int cg0=seg*base+(seg<rem?seg:rem);
+    int cg1=cg0+base+(seg<rem?1:0);
+    for(int cg=cg0; cg<cg1; cg++){
+      const uint32_t* p=prow+(size_t)cg*K*32+lane;
+      uint32_t w[K],pw[K];
+      #pragma unroll
+      for(int j=0;j<K;j++) w[j]=p[j*32];
+      #pragma unroll
+      for(int j=0;j<K;j++) pw[j]=wq_ds_prev(w[j],lane);
+      uint32_t segv[8], prev[8];
+      #pragma unroll
+      for(int c=0;c<8;c++){
+        int bit=c*BP, wi=bit>>5, off=bit&31;
+        uint32_t a=w[wi]>>off;
+        if(off && wi+1<K) a|=w[wi+1]<<(32-off);
+        a&=MASKBP;
+        uint32_t b=pw[wi]>>off;
+        if(off && wi+1<K) b|=pw[wi+1]<<(32-off);
+        b&=MASKBP;
+        segv[c]=((uint32_t)a<<L)|((uint32_t)b>>(BP-L));
+      }
+      #pragma unroll
+      for(int cp=0;cp<4;cp++){
+        int c0=cp*2, c1=c0+1;
+        uint32_t bits0=segv[c0], bits1=segv[c1];
+        uint32_t xr[MR];
+        const uint32_t* xpp=xp+(size_t)(cg*4+cp)*MR;
+        if constexpr(MR==8){
+          uint4 v0=*reinterpret_cast<const uint4*>(xpp);
+          uint4 v1=*reinterpret_cast<const uint4*>(xpp+4);
+          xr[0]=v0.x; xr[1]=v0.y; xr[2]=v0.z; xr[3]=v0.w;
+          xr[4]=v1.x; xr[5]=v1.y; xr[6]=v1.z; xr[7]=v1.w;
+        } else if constexpr(MR==4){
+          uint4 v0=*reinterpret_cast<const uint4*>(xpp);
+          xr[0]=v0.x; xr[1]=v0.y; xr[2]=v0.z; xr[3]=v0.w;
+        } else {
+          #pragma unroll
+          for(int t=0;t<MR;t++) xr[t]=xpp[t];
+        }
+        #pragma unroll
+        for(int sl=0;sl<4;sl++){
+          uint32_t Wd0=(bits0>>(sl*K))&WMASK;
+          uint32_t Wd1=(bits1>>(sl*K))&WMASK;
+          uint32_t b0=s_tab[Wd0], b1=s_tab[Wd1];
+          uint32_t e_raw=(b0&0xFFFFu)|(b1<<16);
+          uint32_t o_raw=(b0>>16)|(b1&0xFFFF0000u);
+          __half2 eh=*reinterpret_cast<const __half2*>(&e_raw);
+          __half2 oh=*reinterpret_cast<const __half2*>(&o_raw);
+          #pragma unroll
+          for(int t=0;t<MR;t++){
+            __half2 xh=*reinterpret_cast<const __half2*>(&xr[t]);
+            acc[t][sl*2+0]=amd_mixed_dot(eh,xh,acc[t][sl*2+0],false);
+            acc[t][sl*2+1]=amd_mixed_dot(oh,xh,acc[t][sl*2+1],false);
+          }
+        }
+      }
+    }
+    int row0=tr*256+lane*8;
+    #pragma unroll
+    for(int t=0;t<MR;t++){
+      float* po=part+((size_t)t*sk+seg)*M+row0;
+      #pragma unroll
+      for(int i=0;i<8;i++) po[i]=acc[t][i];
+    }
+  }
+}
+__global__ void __launch_bounds__(256) dense_prep_xp_kernel(const float* __restrict__ xrot,
+        const float* __restrict__ svec, uint32_t* __restrict__ xp, int MR, int N){
+  int p=blockIdx.x*256+threadIdx.x;
+  int nhalves=N>>1;
+  int t=blockIdx.y;
+  if(t>=MR || p>=nhalves) return;
+  int c=2*p;
+  float x0=xrot[(size_t)t*N+c]*svec[c];
+  float x1=xrot[(size_t)t*N+c+1]*svec[c+1];
+  __half2 h=__floats2half2_rn(x0,x1);
+  xp[(size_t)p*MR+t]=*reinterpret_cast<uint32_t*>(&h);
+}
+template<int MR>
+__global__ void __launch_bounds__(128) dense_lds64_epi_kernel(const float* __restrict__ part,
+        const float* __restrict__ su, const float* __restrict__ dout,
+        float* __restrict__ y, int M, int sk){
+  __shared__ float s[4][32];
+  int row0=blockIdx.x*128, tid=threadIdx.x, warp=tid>>5, lane=tid&31, row=row0+tid;
+  int t=blockIdx.y;
+  float v=0.f;
+  if(row<M){
+    const float* pt=part+(size_t)t*sk*M;
+    #pragma unroll 4
+    for(int sp=0;sp<sk;sp++) v+=pt[(size_t)sp*M+row];
+    v*=su[row];
+  }
+  #pragma unroll
+  for(int st=0;st<5;st++){
+    int m=1<<st; float oth=__shfl_xor(v,m);
+    v=((tid&m)?(oth-v):(v+oth));
+  }
+  s[warp][lane]=v; __syncthreads();
+  float oth=s[warp^1][lane]; float u=v; v=((warp&1)?(oth-u):(u+oth)); __syncthreads();
+  s[warp][lane]=v; __syncthreads();
+  float oth2=s[warp^2][lane]; v=((warp&2)?(oth2-v):(v+oth2));
+  if(row<M) y[(size_t)t*M+row]=v*wq_rsqrt128()*dout[row];
+}
+template<int K,int L,int MR>
+void launch_dense_lds64_t(torch::Tensor packed, torch::Tensor su, torch::Tensor xrot,
+        torch::Tensor svec, torch::Tensor dout, torch::Tensor y, torch::Tensor part,
+        torch::Tensor tab, int M, int N, int sk, int gridn){
+  int total=(M/256)*sk;
+  hipStream_t st=at::cuda::getCurrentCUDAStream().stream();
+  dense_lds64_row_kernel<K,L,MR><<<gridn,256,0,st>>>((const uint32_t*)packed.data_ptr(),
+      xrot.data_ptr<float>(), svec.data_ptr<float>(), part.data_ptr<float>(), M, N, sk,
+      total, (const uint32_t*)tab.data_ptr());
+  dim3 eg((M+127)/128, MR);
+  dense_lds64_epi_kernel<MR><<<eg,128,0,st>>>(part.data_ptr<float>(), su.data_ptr<float>(),
+      dout.data_ptr<float>(), y.data_ptr<float>(), M, sk);
+}
+void launch_dense_lds64(torch::Tensor packed, torch::Tensor su, torch::Tensor xrot,
+        torch::Tensor svec, torch::Tensor dout, torch::Tensor y, torch::Tensor part,
+        torch::Tensor tab, int64_t k_, int64_t L_, int64_t M_, int64_t N_, int64_t MR_,
+        int64_t sk_, int64_t gridn){
+  int M=(int)M_, N=(int)N_, sk=(int)sk_;
+  TORCH_CHECK(MR_==1,"launch_dense_lds64 is MR=1; use launch_dense_lds64_mr");
+  #define LDSD(KK,LL) if(k_==KK && L_==LL) return launch_dense_lds64_t<KK,LL,1>(packed,su,xrot,svec,dout,y,part,tab,M,N,sk,(int)gridn);
+  LDSD(4,10) LDSD(5,9) LDSD(6,8)
+  #undef LDSD
+  TORCH_CHECK(false,"unsupported dense_lds64 config");
+}
+void launch_dense_prep_xp(torch::Tensor xrot, torch::Tensor svec, torch::Tensor xp, int64_t MR_, int64_t N_){
+  int MR=(int)MR_, N=(int)N_;
+  dim3 grid((N/2+255)/256, MR);
+  dense_prep_xp_kernel<<<grid,256,0,at::cuda::getCurrentCUDAStream().stream()>>>(
+      xrot.data_ptr<float>(),svec.data_ptr<float>(),(uint32_t*)xp.data_ptr(),MR,N);
+}
+template<int K,int L,int MR>
+void launch_dense_lds64_mr_t(torch::Tensor packed,torch::Tensor su,torch::Tensor xp,
+        torch::Tensor dout,torch::Tensor y,torch::Tensor part,torch::Tensor tab,
+        int M,int N,int sk,int gridn){
+  int total=(M/256)*sk;
+  hipStream_t st=at::cuda::getCurrentCUDAStream().stream();
+  dense_lds64_mr_kernel<K,L,MR><<<gridn,256,0,st>>>((const uint32_t*)packed.data_ptr(),
+      (const uint32_t*)xp.data_ptr(),part.data_ptr<float>(),M,N,sk,total,(const uint32_t*)tab.data_ptr());
+  dim3 eg((M+127)/128, MR);
+  dense_lds64_epi_kernel<MR><<<eg,128,0,st>>>(part.data_ptr<float>(),su.data_ptr<float>(),
+      dout.data_ptr<float>(),y.data_ptr<float>(),M,sk);
+}
+void launch_dense_lds64_mr(torch::Tensor packed,torch::Tensor su,torch::Tensor xp,
+        torch::Tensor dout,torch::Tensor y,torch::Tensor part,torch::Tensor tab,
+        int64_t k_,int64_t L_,int64_t M_,int64_t N_,int64_t MR_,int64_t sk_,int64_t gridn){
+  int M=(int)M_,N=(int)N_,sk=(int)sk_;
+  #define LDSD(KK,LL,RR) if(k_==KK && L_==LL && MR_==RR) return launch_dense_lds64_mr_t<KK,LL,RR>(packed,su,xp,dout,y,part,tab,M,N,sk,(int)gridn);
+  #define LDSK(KK,LL) LDSD(KK,LL,2) LDSD(KK,LL,4) LDSD(KK,LL,8)
+  LDSK(4,10) LDSK(5,9) LDSK(6,8)
+  #undef LDSK
+  #undef LDSD
+  TORCH_CHECK(false,"unsupported dense_lds64_mr config");
+}
+
+// ---------------- exp138b: original-layout hash-LUT kernels for fractional 2.25/2.75 and 4.0 bpw ----------------
+template<int LOGN>
+DEV_INLINE uint32_t emit_pair_raw(uint32_t W, const uint16_t* __restrict__ mag){
+  uint32_t h=wq_thash(W);
+  uint32_t b0=h>>24, b1=(h>>16)&255u;
+  uint32_t m0,m1;
+  if constexpr(LOGN==7){ m0=b0&127u; m1=b1&127u; }
+  else {
+    constexpr int EX=LOGN-7; constexpr uint32_t EXM=(1u<<EX)-1u;
+    m0=((b0&127u)<<EX)|((h>>(16-EX))&EXM);
+    m1=((b1&127u)<<EX)|((h>>(16-2*EX))&EXM);
+  }
+  uint32_t v0=(uint32_t)mag[m0]^((b0>>7)?0x8000u:0u);
+  uint32_t v1=(uint32_t)mag[m1]^((b1>>7)?0x8000u:0u);
+  return v0|(v1<<16);
+}
+template<int K,int L,int LOGN>
+__global__ void __launch_bounds__(256) dense_lut4k_row_kernel(const uint32_t* __restrict__ packed,
+        const float* __restrict__ xrot, const float* __restrict__ svec, float* __restrict__ part,
+        int M, int N, int sk, int total_work, const uint16_t* __restrict__ mag){
+  constexpr int BP=4*K; constexpr uint64_t WMASK=(1ull<<(L+K))-1ull; constexpr uint32_t MASKBP=(BP==32)?0xFFFFFFFFu:((1u<<BP)-1u);
+  int tid=threadIdx.x, lane=tid&31, warp=tid>>5;
+  int ncg=N>>3;
+  for(int work=blockIdx.x*8+warp; work<total_work; work+=gridDim.x*8){
+    int tr=work/sk, seg=work-tr*sk;
+    const uint32_t* prow=packed+(size_t)tr*ncg*32*K;
+    float acc[8]={0,0,0,0,0,0,0,0};
+    int base=ncg/sk, rem=ncg-base*sk;
+    int cg0=seg*base+(seg<rem?seg:rem);
+    int cg1=cg0+base+(seg<rem?1:0);
+    for(int cg=cg0; cg<cg1; cg++){
+      const uint32_t* p=prow+((size_t)cg*32+lane)*K;
+      uint32_t w[K]; load_lane_words<K>(p,w);
+      uint32_t pw[K];
+      #pragma unroll
+      for(int j=0;j<K;j++) pw[j]=wq_ds_prev(w[j],lane);
+      #pragma unroll
+      for(int c=0;c<8;c++){
+        uint32_t segv=extract_col_seg<K>(w,c);
+        uint32_t prev=extract_col_seg<K>(pw,c);
+        uint64_t bits64=((uint64_t)segv<<L)|((uint64_t)prev>>(BP-L));
+        float xe=xrot[cg*8+c]*svec[cg*8+c];
+        #pragma unroll
+        for(int sl=0;sl<4;sl++){
+          uint32_t Wd=(uint32_t)((bits64>>(sl*K))&WMASK);
+          uint32_t wb=emit_pair_raw<LOGN>(Wd,mag);
+          __half2 hv=*reinterpret_cast<const __half2*>(&wb);
+          float2 f=__half22float2(hv);
+          acc[sl*2+0]=fmaf(f.x,xe,acc[sl*2+0]);
+          acc[sl*2+1]=fmaf(f.y,xe,acc[sl*2+1]);
+        }
+      }
+    }
+    int row0=tr*256+lane*8;
+    float* po=part+(size_t)seg*M+row0;
+    #pragma unroll
+    for(int i=0;i<8;i++) po[i]=acc[i];
+  }
+}
+template<int K,int L,int LOGN,int MR>
+__global__ void __launch_bounds__(256) dense_lut4k_mr_kernel(const uint32_t* __restrict__ packed,
+        const uint32_t* __restrict__ xp, float* __restrict__ part,
+        int M, int N, int sk, int total_work, const uint16_t* __restrict__ mag){
+  constexpr int BP=4*K; constexpr uint64_t WMASK=(1ull<<(L+K))-1ull;
+  int tid=threadIdx.x, lane=tid&31, warp=tid>>5;
+  int ncg=N>>3;
+  for(int work=blockIdx.x*8+warp; work<total_work; work+=gridDim.x*8){
+    int tr=work/sk, seg=work-tr*sk;
+    const uint32_t* prow=packed+(size_t)tr*ncg*32*K;
+    float acc[MR][8];
+    #pragma unroll
+    for(int t=0;t<MR;t++) for(int i=0;i<8;i++) acc[t][i]=0.f;
+    int base=ncg/sk, rem=ncg-base*sk;
+    int cg0=seg*base+(seg<rem?seg:rem);
+    int cg1=cg0+base+(seg<rem?1:0);
+    for(int cg=cg0; cg<cg1; cg++){
+      const uint32_t* p=prow+((size_t)cg*32+lane)*K;
+      uint32_t w[K]; load_lane_words<K>(p,w);
+      uint32_t pw[K];
+      #pragma unroll
+      for(int j=0;j<K;j++) pw[j]=wq_ds_prev(w[j],lane);
+      uint64_t bits[8];
+      #pragma unroll
+      for(int c=0;c<8;c++){
+        uint32_t segv=extract_col_seg<K>(w,c);
+        uint32_t prev=extract_col_seg<K>(pw,c);
+        bits[c]=(((uint64_t)segv<<L)|((uint64_t)prev>>(BP-L)));
+      }
+      #pragma unroll
+      for(int cp=0;cp<4;cp++){
+        int c0=cp*2, c1=c0+1;
+        uint32_t xr[MR];
+        const uint32_t* xpp=xp+(size_t)(cg*4+cp)*MR;
+        if constexpr(MR==16){
+          #pragma unroll
+          for(int q=0;q<4;q++){
+            uint4 vq=*reinterpret_cast<const uint4*>(xpp+q*4);
+            xr[q*4+0]=vq.x; xr[q*4+1]=vq.y; xr[q*4+2]=vq.z; xr[q*4+3]=vq.w;
+          }
+        } else if constexpr(MR==8){
+          uint4 v0=*reinterpret_cast<const uint4*>(xpp);
+          uint4 v1=*reinterpret_cast<const uint4*>(xpp+4);
+          xr[0]=v0.x; xr[1]=v0.y; xr[2]=v0.z; xr[3]=v0.w;
+          xr[4]=v1.x; xr[5]=v1.y; xr[6]=v1.z; xr[7]=v1.w;
+        } else if constexpr(MR==4){
+          uint4 v0=*reinterpret_cast<const uint4*>(xpp);
+          xr[0]=v0.x; xr[1]=v0.y; xr[2]=v0.z; xr[3]=v0.w;
+        } else {
+          #pragma unroll
+          for(int t=0;t<MR;t++) xr[t]=xpp[t];
+        }
+        uint64_t bits64_0=bits[c0], bits64_1=bits[c1];
+        #pragma unroll
+        for(int sl=0;sl<4;sl++){
+          uint32_t Wd0=(uint32_t)(((bits64_0>>(sl*K))&WMASK));
+          uint32_t Wd1=(uint32_t)(((bits64_1>>(sl*K))&WMASK));
+          uint32_t r0=emit_pair_raw<LOGN>(Wd0,mag);
+          uint32_t r1=emit_pair_raw<LOGN>(Wd1,mag);
+          uint32_t e_raw=(r0&0xFFFFu)|(r1<<16);
+          uint32_t o_raw=(r0>>16)|(r1&0xFFFF0000u);
+          __half2 eh=*reinterpret_cast<const __half2*>(&e_raw);
+          __half2 oh=*reinterpret_cast<const __half2*>(&o_raw);
+          #pragma unroll
+          for(int t=0;t<MR;t++){
+            __half2 xh=*reinterpret_cast<const __half2*>(&xr[t]);
+            acc[t][sl*2+0]=amd_mixed_dot(eh,xh,acc[t][sl*2+0],false);
+            acc[t][sl*2+1]=amd_mixed_dot(oh,xh,acc[t][sl*2+1],false);
+          }
+        }
+      }
+    }
+    int row0=tr*256+lane*8;
+    #pragma unroll
+    for(int t=0;t<MR;t++){
+      float* po=part+((size_t)t*sk+seg)*M+row0;
+      #pragma unroll
+      for(int i=0;i<8;i++) po[i]=acc[t][i];
+    }
+  }
+}
+template<int K0,int K1,int L,int LOGN,int MR>
+__global__ void __launch_bounds__(256) dense_frac_mr_kernel(const uint16_t* __restrict__ packed,
+        const uint32_t* __restrict__ xp, float* __restrict__ part,
+        int M, int N, int sk, int total_work, const uint16_t* __restrict__ mag){
+  constexpr int BP=2*(K0+K1); constexpr int NW16=(8*BP)/16;
+  int tid=threadIdx.x, lane=tid&31, warp=tid>>5;
+  int ncg=N>>3;
+  for(int work=blockIdx.x*8+warp; work<total_work; work+=gridDim.x*8){
+    int tr=work/sk, seg=work-tr*sk;
+    const uint16_t* prow=packed+(size_t)tr*ncg*32*NW16;
+    float acc[MR][8];
+    #pragma unroll
+    for(int t=0;t<MR;t++) for(int i=0;i<8;i++) acc[t][i]=0.f;
+    int base=ncg/sk, rem=ncg-base*sk;
+    int cg0=seg*base+(seg<rem?seg:rem);
+    int cg1=cg0+base+(seg<rem?1:0);
+    for(int cg=cg0; cg<cg1; cg++){
+      const uint16_t* p=prow+((size_t)cg*32+lane)*NW16;
+      uint64_t b[3], pb[3];
+      load_frac_lane<NW16>(p,b);
+      frac_prev_tb(b,pb,lane);
+      uint32_t wbits[8];
+      #pragma unroll
+      for(int c=0;c<8;c++){
+        uint32_t seg=frac_get_seg(b,c*BP,BP);
+        uint32_t pseg=frac_get_seg(pb,c*BP,BP);
+        wbits[c]=(uint32_t)(((uint64_t)seg<<L)|(pseg>>(BP-L)));
+      }
+      #pragma unroll
+      for(int cp=0;cp<4;cp++){
+        int c0=cp*2, c1=c0+1;
+        uint32_t xr[MR];
+        const uint32_t* xpp=xp+(size_t)(cg*4+cp)*MR;
+        if constexpr(MR==8){
+          uint4 v0=*reinterpret_cast<const uint4*>(xpp);
+          uint4 v1=*reinterpret_cast<const uint4*>(xpp+4);
+          xr[0]=v0.x; xr[1]=v0.y; xr[2]=v0.z; xr[3]=v0.w;
+          xr[4]=v1.x; xr[5]=v1.y; xr[6]=v1.z; xr[7]=v1.w;
+        } else if constexpr(MR==4){
+          uint4 v0=*reinterpret_cast<const uint4*>(xpp);
+          xr[0]=v0.x; xr[1]=v0.y; xr[2]=v0.z; xr[3]=v0.w;
+        } else {
+          #pragma unroll
+          for(int t=0;t<MR;t++) xr[t]=xpp[t];
+        }
+        uint32_t bits0=wbits[c0], bits1=wbits[c1];
+        uint32_t wd0[4]={ (bits0>>0)&((1u<<(L+K0))-1u), (bits0>>K0)&((1u<<(L+K1))-1u),
+                          (bits0>>(K0+K1))&((1u<<(L+K0))-1u), (bits0>>(2*K0+K1))&((1u<<(L+K1))-1u)};
+        uint32_t wd1[4]={ (bits1>>0)&((1u<<(L+K0))-1u), (bits1>>K0)&((1u<<(L+K1))-1u),
+                          (bits1>>(K0+K1))&((1u<<(L+K0))-1u), (bits1>>(2*K0+K1))&((1u<<(L+K1))-1u)};
+        #pragma unroll
+        for(int sl=0;sl<4;sl++){
+          uint32_t r0=emit_pair_raw<LOGN>(wd0[sl],mag);
+          uint32_t r1=emit_pair_raw<LOGN>(wd1[sl],mag);
+          uint32_t e_raw=(r0&0xFFFFu)|(r1<<16);
+          uint32_t o_raw=(r0>>16)|(r1&0xFFFF0000u);
+          __half2 eh=*reinterpret_cast<const __half2*>(&e_raw);
+          __half2 oh=*reinterpret_cast<const __half2*>(&o_raw);
+          #pragma unroll
+          for(int t=0;t<MR;t++){
+            __half2 xh=*reinterpret_cast<const __half2*>(&xr[t]);
+            acc[t][sl*2+0]=amd_mixed_dot(eh,xh,acc[t][sl*2+0],false);
+            acc[t][sl*2+1]=amd_mixed_dot(oh,xh,acc[t][sl*2+1],false);
+          }
+        }
+      }
+    }
+    int row0=tr*256+lane*8;
+    #pragma unroll
+    for(int t=0;t<MR;t++){
+      float* po=part+((size_t)t*sk+seg)*M+row0;
+      #pragma unroll
+      for(int i=0;i<8;i++) po[i]=acc[t][i];
+    }
+  }
+}
+void launch_dense_lut4k(torch::Tensor packed,torch::Tensor su,torch::Tensor xrot,torch::Tensor svec,
+        torch::Tensor dout,torch::Tensor y,torch::Tensor part,torch::Tensor mag,int64_t k_,int64_t L_,
+        int64_t M_,int64_t N_,int64_t sk_,int64_t gridn){
+  int M=(int)M_,N=(int)N_,sk=(int)sk_;
+  int total=(M/256)*sk;
+  hipStream_t st=at::cuda::getCurrentCUDAStream().stream();
+  TORCH_CHECK(k_==8 && L_==8,"lut4k int supports 4.0bpw K=8 L=8 only");
+  dense_lut4k_row_kernel<8,8,10><<<gridn,256,0,st>>>((const uint32_t*)packed.data_ptr(),
+      xrot.data_ptr<float>(),svec.data_ptr<float>(),part.data_ptr<float>(),M,N,sk,total,(const uint16_t*)mag.data_ptr());
+  dim3 eg((M+127)/128,1);
+  dense_lds64_epi_kernel<1><<<eg,128,0,st>>>(part.data_ptr<float>(),su.data_ptr<float>(),
+      dout.data_ptr<float>(),y.data_ptr<float>(),M,sk);
+}
+template<int MR>
+void launch_lut4k_mr_t(torch::Tensor packed,torch::Tensor su,torch::Tensor xp,torch::Tensor dout,
+        torch::Tensor y,torch::Tensor part,torch::Tensor mag,int M,int N,int sk,int gridn){
+  int total=(M/256)*sk; hipStream_t st=at::cuda::getCurrentCUDAStream().stream();
+  dense_lut4k_mr_kernel<8,8,10,MR><<<gridn,256,0,st>>>((const uint32_t*)packed.data_ptr(),
+      (const uint32_t*)xp.data_ptr(),part.data_ptr<float>(),M,N,sk,total,(const uint16_t*)mag.data_ptr());
+  dim3 eg((M+127)/128,MR);
+  dense_lds64_epi_kernel<MR><<<eg,128,0,st>>>(part.data_ptr<float>(),su.data_ptr<float>(),dout.data_ptr<float>(),y.data_ptr<float>(),M,sk);
+}
+void launch_dense_lut4k_mr(torch::Tensor packed,torch::Tensor su,torch::Tensor xp,torch::Tensor dout,
+        torch::Tensor y,torch::Tensor part,torch::Tensor mag,int64_t M_,int64_t N_,int64_t MR_,
+        int64_t sk_,int64_t gridn){
+  int M=(int)M_,N=(int)N_,sk=(int)sk_;
+  #define LW(RR) if(MR_==RR) return launch_lut4k_mr_t<RR>(packed,su,xp,dout,y,part,mag,M,N,sk,(int)gridn);
+  LW(2) LW(4) LW(8) LW(16)
+  #undef LW
+  TORCH_CHECK(false,"unsupported lut4k_mr");
+}
+template<int K0,int K1,int MR>
+void launch_frac_mr_t(torch::Tensor packed,torch::Tensor su,torch::Tensor xp,torch::Tensor dout,
+        torch::Tensor y,torch::Tensor part,torch::Tensor mag,int M,int N,int sk,int gridn){
+  int total=(M/256)*sk; hipStream_t st=at::cuda::getCurrentCUDAStream().stream();
+  dense_frac_mr_kernel<K0,K1,10,10,MR><<<gridn,256,0,st>>>((const uint16_t*)packed.data_ptr(),
+      (const uint32_t*)xp.data_ptr(),part.data_ptr<float>(),M,N,sk,total,(const uint16_t*)mag.data_ptr());
+  dim3 eg((M+127)/128,MR);
+  dense_lds64_epi_kernel<MR><<<eg,128,0,st>>>(part.data_ptr<float>(),su.data_ptr<float>(),dout.data_ptr<float>(),y.data_ptr<float>(),M,sk);
+}
+void launch_dense_frac_mr(torch::Tensor packed,torch::Tensor su,torch::Tensor xp,torch::Tensor dout,
+        torch::Tensor y,torch::Tensor part,torch::Tensor mag,int64_t k0_,int64_t k1_,int64_t L_,
+        int64_t M_,int64_t N_,int64_t MR_,int64_t sk_,int64_t gridn){
+  int M=(int)M_,N=(int)N_,sk=(int)sk_;
+  #define FW(A,B,RR) if(k0_==A && k1_==B && L_==10 && MR_==RR) return launch_frac_mr_t<A,B,RR>(packed,su,xp,dout,y,part,mag,M,N,sk,(int)gridn);
+  FW(4,5,2) FW(4,5,4) FW(4,5,8)
+  FW(5,6,2) FW(5,6,4) FW(5,6,8)
+  #undef FW
+  TORCH_CHECK(false,"unsupported frac_mr");
+}
+
+// ---------------- exp138b: fused prefill dequant + su/Had128/dout/sv -> FP16 W^T [N,M] ----------------
+template<int K,int L,int LOGN>
+__global__ void __launch_bounds__(256) dequant_prefill_direct_kernel(const uint32_t* __restrict__ packed,
+        const float* __restrict__ su, const float* __restrict__ dout, const float* __restrict__ svec,
+        uint16_t* __restrict__ outT, int M, int N, const uint32_t* __restrict__ tab){
+  __shared__ uint32_t s_tab[16384];
+  constexpr int BP=4*K; constexpr uint32_t WMASK=(1u<<(L+K))-1u; constexpr uint32_t MASKBP=(1u<<BP)-1u;
+  int tid=threadIdx.x, lane=tid&31, warp=tid>>5;
+  for(int i=tid;i<16384;i+=256) s_tab[i]=tab[i];
+  __syncthreads();
+  int tr=blockIdx.x, ncg=N>>3, cg=blockIdx.y*8+warp;
+  if(cg>=ncg) return;
+  const uint32_t* prow=packed+(size_t)tr*ncg*K*32;
+  const uint32_t* p=prow+(size_t)cg*K*32+lane;
+  uint32_t w[K],pw[K];
+  #pragma unroll
+  for(int j=0;j<K;j++) w[j]=p[j*32];
+  #pragma unroll
+  for(int j=0;j<K;j++) pw[j]=wq_ds_prev(w[j],lane);
+  int row0=tr*256+lane*8;
+  float suv[8],dov[8];
+  #pragma unroll
+  for(int i=0;i<8;i++){ suv[i]=su[row0+i]; dov[i]=dout[row0+i]; }
+  int col0=cg*8;
+  #pragma unroll
+  for(int c=0;c<8;c++){
+    uint32_t segv=extract_col_seg<K>(w,c);
+    uint32_t prev=extract_col_seg<K>(pw,c);
+    uint32_t bits=((uint32_t)segv<<L)|((uint32_t)prev>>(BP-L));
+    float b[8];
+    #pragma unroll
+    for(int sl=0;sl<4;sl++){
+      uint32_t Wd=(bits>>(sl*K))&WMASK;
+      uint32_t wb=s_tab[Wd];
+      __half2 hv=*reinterpret_cast<const __half2*>(&wb);
+      float2 f=__half22float2(hv);
+      b[sl*2+0]=f.x*suv[sl*2+0];
+      b[sl*2+1]=f.y*suv[sl*2+1];
+    }
+    #pragma unroll
+    for(int i=0;i<8;i+=2){ float u=b[i],v=b[i+1]; b[i]=u+v; b[i+1]=u-v; }
+    #pragma unroll
+    for(int i=0;i<8;i+=4){ float u=b[i],v=b[i+2]; b[i]=u+v; b[i+2]=u-v;
+                           float u2=b[i+1],v2=b[i+3]; b[i+1]=u2+v2; b[i+3]=u2-v2; }
+    { float u=b[0],v=b[4]; b[0]=u+v; b[4]=u-v;
+      float u2=b[1],v2=b[5]; b[1]=u2+v2; b[5]=u2-v2;
+      float u3=b[2],v3=b[6]; b[2]=u3+v3; b[6]=u3-v3;
+      float u4=b[3],v4=b[7]; b[3]=u4+v4; b[7]=u4-v4; }
+    #pragma unroll
+    for(int st=0;st<4;st++){
+      int xm=1<<st;
+      #pragma unroll
+      for(int i=0;i<8;i++){
+        float oth=__shfl_xor(b[i],xm);
+        float u=b[i];
+        b[i]=((lane>>st)&1)?(oth-u):(u+oth);
+      }
+    }
+    float sv=svec[col0+c]*wq_rsqrt128();
+    #pragma unroll
+    for(int i=0;i<8;i++){
+      __half h=__float2half_rn(b[i]*dov[i]*sv);
+      outT[(size_t)(col0+c)*M+row0+i]=*reinterpret_cast<uint16_t*>(&h);
+    }
+  }
+}
+template<int K,int L,int LOGN>
+__global__ void __launch_bounds__(256) dequant_prefill_int_kernel(const uint32_t* __restrict__ packed,
+        const float* __restrict__ su, const float* __restrict__ dout, const float* __restrict__ svec,
+        uint16_t* __restrict__ outT, int M, int N, const uint16_t* __restrict__ mag){
+  constexpr int BP=4*K; constexpr uint64_t WMASK=(1ull<<(L+K))-1ull;
+  int tid=threadIdx.x, lane=tid&31, warp=tid>>5;
+  int tr=blockIdx.x, ncg=N>>3, cg=blockIdx.y*8+warp;
+  if(cg>=ncg) return;
+  const uint32_t* prow=packed+(size_t)tr*ncg*32*K;
+  const uint32_t* p=prow+((size_t)cg*32+lane)*K;
+  uint32_t w[K]; load_lane_words<K>(p,w);
+  uint32_t pw[K];
+  #pragma unroll
+  for(int j=0;j<K;j++) pw[j]=wq_ds_prev(w[j],lane);
+  int row0=tr*256+lane*8;
+  float suv[8],dov[8];
+  #pragma unroll
+  for(int i=0;i<8;i++){ suv[i]=su[row0+i]; dov[i]=dout[row0+i]; }
+  int col0=cg*8;
+  #pragma unroll
+  for(int c=0;c<8;c++){
+    uint32_t segv=extract_col_seg<K>(w,c);
+    uint32_t prev=extract_col_seg<K>(pw,c);
+    uint64_t bits64=((uint64_t)segv<<L)|((uint64_t)prev>>(BP-L));
+    float b[8];
+    #pragma unroll
+    for(int sl=0;sl<4;sl++){
+      uint32_t Wd=(uint32_t)((bits64>>(sl*K))&WMASK);
+      uint32_t wb=emit_pair_raw<LOGN>(Wd,mag);
+      __half2 hv=*reinterpret_cast<const __half2*>(&wb);
+      float2 f=__half22float2(hv);
+      b[sl*2+0]=f.x*suv[sl*2+0];
+      b[sl*2+1]=f.y*suv[sl*2+1];
+    }
+    #pragma unroll
+    for(int i=0;i<8;i+=2){ float u=b[i],v=b[i+1]; b[i]=u+v; b[i+1]=u-v; }
+    #pragma unroll
+    for(int i=0;i<8;i+=4){ float u=b[i],v=b[i+2]; b[i]=u+v; b[i+2]=u-v;
+                           float u2=b[i+1],v2=b[i+3]; b[i+1]=u2+v2; b[i+3]=u2-v2; }
+    { float u=b[0],v=b[4]; b[0]=u+v; b[4]=u-v;
+      float u2=b[1],v2=b[5]; b[1]=u2+v2; b[5]=u2-v2;
+      float u3=b[2],v3=b[6]; b[2]=u3+v3; b[6]=u3-v3;
+      float u4=b[3],v4=b[7]; b[3]=u4+v4; b[7]=u4-v4; }
+    #pragma unroll
+    for(int st=0;st<4;st++){
+      int xm=1<<st;
+      #pragma unroll
+      for(int i=0;i<8;i++){
+        float oth=__shfl_xor(b[i],xm);
+        float u=b[i];
+        b[i]=((lane>>st)&1)?(oth-u):(u+oth);
+      }
+    }
+    float sv=svec[col0+c]*wq_rsqrt128();
+    #pragma unroll
+    for(int i=0;i<8;i++){
+      __half h=__float2half_rn(b[i]*dov[i]*sv);
+      outT[(size_t)(col0+c)*M+row0+i]=*reinterpret_cast<uint16_t*>(&h);
+    }
+  }
+}
+template<int K0,int K1,int L,int LOGN>
+__global__ void __launch_bounds__(256) dequant_prefill_frac_kernel(const uint16_t* __restrict__ packed,
+        const float* __restrict__ su, const float* __restrict__ dout, const float* __restrict__ svec,
+        uint16_t* __restrict__ outT, int M, int N, const uint16_t* __restrict__ mag){
+  constexpr int BP=2*(K0+K1); constexpr int NW16=(8*BP)/16;
+  int tid=threadIdx.x, lane=tid&31, warp=tid>>5;
+  int tr=blockIdx.x, ncg=N>>3, cg=blockIdx.y*8+warp;
+  if(cg>=ncg) return;
+  const uint16_t* prow=packed+(size_t)tr*ncg*32*NW16;
+  const uint16_t* p=prow+((size_t)cg*32+lane)*NW16;
+  uint64_t bb[3], pb[3];
+  load_frac_lane<NW16>(p,bb);
+  frac_prev_tb(bb,pb,lane);
+  int row0=tr*256+lane*8;
+  float suv[8],dov[8];
+  #pragma unroll
+  for(int i=0;i<8;i++){ suv[i]=su[row0+i]; dov[i]=dout[row0+i]; }
+  int col0=cg*8;
+  #pragma unroll
+  for(int c=0;c<8;c++){
+    uint32_t seg=frac_get_seg(bb,c*BP,BP);
+    uint32_t pseg=frac_get_seg(pb,c*BP,BP);
+    uint32_t bits=(uint32_t)(((uint64_t)seg<<L)|(pseg>>(BP-L)));
+    uint32_t Wd0=(bits>>0)&((1u<<(L+K0))-1u);
+    uint32_t Wd1=(bits>>K0)&((1u<<(L+K1))-1u);
+    uint32_t Wd2=(bits>>(K0+K1))&((1u<<(L+K0))-1u);
+    uint32_t Wd3=(bits>>(2*K0+K1))&((1u<<(L+K1))-1u);
+    float b[8],e0,e1;
+    uint32_t wb=emit_pair_raw<LOGN>(Wd0,mag); __half2 hv=*reinterpret_cast<const __half2*>(&wb); float2 f=__half22float2(hv); b[0]=f.x*suv[0]; b[1]=f.y*suv[1];
+    wb=emit_pair_raw<LOGN>(Wd1,mag); hv=*reinterpret_cast<const __half2*>(&wb); f=__half22float2(hv); b[2]=f.x*suv[2]; b[3]=f.y*suv[3];
+    wb=emit_pair_raw<LOGN>(Wd2,mag); hv=*reinterpret_cast<const __half2*>(&wb); f=__half22float2(hv); b[4]=f.x*suv[4]; b[5]=f.y*suv[5];
+    wb=emit_pair_raw<LOGN>(Wd3,mag); hv=*reinterpret_cast<const __half2*>(&wb); f=__half22float2(hv); b[6]=f.x*suv[6]; b[7]=f.y*suv[7];
+    #pragma unroll
+    for(int i=0;i<8;i+=2){ float u=b[i],v=b[i+1]; b[i]=u+v; b[i+1]=u-v; }
+    #pragma unroll
+    for(int i=0;i<8;i+=4){ float u=b[i],v=b[i+2]; b[i]=u+v; b[i+2]=u-v;
+                           float u2=b[i+1],v2=b[i+3]; b[i+1]=u2+v2; b[i+3]=u2-v2; }
+    { float u=b[0],v=b[4]; b[0]=u+v; b[4]=u-v;
+      float u2=b[1],v2=b[5]; b[1]=u2+v2; b[5]=u2-v2;
+      float u3=b[2],v3=b[6]; b[2]=u3+v3; b[6]=u3-v3;
+      float u4=b[3],v4=b[7]; b[3]=u4+v4; b[7]=u4-v4; }
+    #pragma unroll
+    for(int st=0;st<4;st++){
+      int xm=1<<st;
+      #pragma unroll
+      for(int i=0;i<8;i++){
+        float oth=__shfl_xor(b[i],xm);
+        float u=b[i];
+        b[i]=((lane>>st)&1)?(oth-u):(u+oth);
+      }
+    }
+    float sv=svec[col0+c]*wq_rsqrt128();
+    #pragma unroll
+    for(int i=0;i<8;i++){
+      __half h=__float2half_rn(b[i]*dov[i]*sv);
+      outT[(size_t)(col0+c)*M+row0+i]=*reinterpret_cast<uint16_t*>(&h);
+    }
+  }
+}
+void launch_dequant_prefill(torch::Tensor packed, torch::Tensor su, torch::Tensor dout,
+        torch::Tensor svec, torch::Tensor outT, int64_t k_, int64_t k2_, int64_t L_, int64_t logn_,
+        int64_t M_, int64_t N_, torch::Tensor mag, torch::Tensor tab){
+  int M=(int)M_, N=(int)N_;
+  hipStream_t st=at::cuda::getCurrentCUDAStream().stream();
+  dim3 grid(M/256, ((N/8)+7)/8);
+  const uint16_t* lut=(const uint16_t*)mag.data_ptr();
+  if(k2_>0){
+    #define DF(A,B,LL,LG) if(k_==A && k2_==B && L_==LL && logn_==LG){ dequant_prefill_frac_kernel<A,B,LL,LG><<<grid,256,0,st>>>((const uint16_t*)packed.data_ptr(),su.data_ptr<float>(),dout.data_ptr<float>(),svec.data_ptr<float>(),(uint16_t*)outT.data_ptr(),M,N,lut); return; }
+    DF(4,5,10,10) DF(5,6,10,10)
+    #undef DF
+  } else if(k_==8){
+    dequant_prefill_int_kernel<8,8,10><<<grid,256,0,st>>>((const uint32_t*)packed.data_ptr(),su.data_ptr<float>(),dout.data_ptr<float>(),svec.data_ptr<float>(),(uint16_t*)outT.data_ptr(),M,N,lut);
+    return;
+  } else {
+    const uint32_t* tb=(const uint32_t*)tab.data_ptr();
+    #define DD(KK,LL,LG) if(k_==KK && L_==LL && logn_==LG){ dequant_prefill_direct_kernel<KK,LL,LG><<<grid,256,0,st>>>((const uint32_t*)packed.data_ptr(),su.data_ptr<float>(),dout.data_ptr<float>(),svec.data_ptr<float>(),(uint16_t*)outT.data_ptr(),M,N,tb); return; }
+    DD(4,10,7) DD(5,9,10) DD(6,8,10)
+    #undef DD
+  }
+  TORCH_CHECK(false,"unsupported dequant_prefill config");
+}
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m){
   m.def("launch_dense_multi",&launch_dense_multi,"multi-BPW Col256-Par dense GEMV");
+  m.def("launch_dense_lds64",&launch_dense_lds64,"exp138b LDS64 direct-pair dense GEMV MR=1");
+  m.def("launch_dense_prep_xp",&launch_dense_prep_xp,"exp138b prep half2 xrot*sv for MR dot2");
+  m.def("launch_dense_lds64_mr",&launch_dense_lds64_mr,"exp138b LDS64 direct-pair dense GEMV MR dot2");
+  m.def("launch_dense_lut4k",&launch_dense_lut4k,"exp138b hash-LUT 4.0bpw dense GEMV MR=1");
+  m.def("launch_dense_lut4k_mr",&launch_dense_lut4k_mr,"exp138b hash-LUT 4.0bpw dense GEMV MR dot2");
+  m.def("launch_dense_frac_mr",&launch_dense_frac_mr,"exp138b hash-LUT fractional dense GEMV MR dot2");
+  m.def("launch_dequant_prefill",&launch_dequant_prefill,"exp138b fused prefill dequant/WHT to FP16 W^T");
   m.def("launch_dense_multi_tb",&launch_dense_multi_tb,"exp124 dense GEMV with TB/frac");
   m.def("launch_moe_layer_tb",&launch_moe_layer_tb,"exp124 fused MoE with TB/frac");
   m.def("launch_dense_epilogue",&launch_dense_epilogue,"dense Col256 epilogue");

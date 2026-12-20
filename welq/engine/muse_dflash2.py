@@ -182,6 +182,18 @@ class MuseDFlash2:
         self.pos = 0
         self.taps_count = 0
         self.logits16 = torch.empty((self.block_size, self.cfg_target.vocab), dtype=torch.float32, device=dev)
+        self.xh2 = torch.empty((self.block_size * (self.hidden // 2),), dtype=torch.int32, device=dev)
+        # persistent-KV graphed draft static state
+        self.df_inv = (1.0 / (500000.0 ** (torch.arange(0, self.head_dim, 2, dtype=torch.float32) /
+                                             self.head_dim))).to(dev).contiguous()
+        self.g_emb = torch.zeros((self.block_size, self.hidden), dtype=torch.bfloat16, device=dev)
+        if engine.embed_cpu is not None:
+            self.g_emb[1:].copy_(engine.embed_cpu[torch.full((self.block_size - 1,), int(self.mask_token), dtype=torch.long)])
+        self.g_pos0 = torch.zeros((1,), dtype=torch.long, device=dev)
+        self._draft_graph = None
+        self._g_ids = None; self._g_conf = None
+        self._g_anchor = torch.zeros((1,), dtype=torch.int32, device=dev)
+        self.last_draft_ms = 0.0
         self.last_draft_ms = 0.0
         self.load_s = round(time.time() - t0, 2)
         if verbose:
@@ -201,10 +213,10 @@ class MuseDFlash2:
         else:
             ext_mr.muse_had512_r(xin, m['din'], xrot, rp, N)
         ob = self._obuf[M]
-        for r0 in range(0, rp, 8):
-            ext_mr.muse_dense_mr(m['packed'], xrot[r0:r0 + 8], m['sv'], m['su'], m['dout'],
-                                 ob[r0:r0 + 8], self.df_partials, m['k'], m['k_alt'], m['L'],
-                                 m['logn'], m['lut'], M, N, 8, m['splitk'])
+        if rp <= 8:
+            self.engine._mr_linear(xrot[:8], m, ob, 8)
+        else:
+            self.engine._mr_linear(xrot, m, ob, 16)
         return ob[:R, :act].clone()
 
     def reset_context(self):
@@ -250,34 +262,27 @@ class MuseDFlash2:
         self.append_context_batch(t, p)
 
     @torch.no_grad()
-    def draft(self, anchor_id, abs_pos):
-        """Return (drafts[15], confidences[15]) for the block after anchor_id at pos abs_pos."""
-        t0 = time.perf_counter()
+    def _draft_core(self, emb, pos0):
+        """Persistent-KV draft core: static [L,H] emb + [1] position -> (ids[15], conf[15])."""
         dev = self.dev; bf = torch.bfloat16
-        if self.engine.embed_cpu is None:
-            raise RuntimeError('MuseDFlash2 requires target engine embed_host=True')
         L = self.block_size; H = self.hidden; nh = self.n_heads; nkv = self.n_kv; hd = self.head_dim
-        ids = torch.tensor([int(anchor_id)] + [self.mask_token] * (L - 1), dtype=torch.long)
-        emb = self.engine.embed_cpu[ids].to(dev, dtype=bf)
         x = emb.float()
-        blk_pos = torch.arange(int(abs_pos), int(abs_pos) + L, device=dev, dtype=torch.long)
-        cq, sq = _rope_tables(blk_pos, hd, 500000.0, dev, torch.float32)
-        T_ctx = min(int(self.pos), self.window)
-        if T_ctx > 0:
-            cpos = self.ctx_pos[:T_ctx]
-            ctx_ok = (blk_pos[:, None] - cpos[None, :]) < self.window
-            ctx_ok = ctx_ok & (blk_pos[:, None] > cpos[None, :])
-            blk_ok = torch.ones((L, L), dtype=torch.bool, device=dev)
-            mask = torch.cat([ctx_ok, blk_ok], dim=1)
-        else:
-            mask = torch.ones((L, L), dtype=torch.bool, device=dev)
-        rep = nh // nkv; G = self.hidden // self.conv_g
+        blk_pos = torch.arange(L, device=dev, dtype=torch.long) + pos0
+        freqs = blk_pos.float()[:, None] * self.df_inv[None, :]
+        emb_r = torch.cat((freqs, freqs), dim=-1)
+        cq = emb_r.cos(); sq = emb_r.sin()
+        cpos = self.ctx_pos
+        ctx_ok = (blk_pos[:, None] - cpos[None, :]) < self.window
+        ctx_ok = ctx_ok & (blk_pos[:, None] > cpos[None, :])
+        blk_ok = torch.ones((L, L), dtype=torch.bool, device=dev)
+        mask = torch.cat([ctx_ok, blk_ok], dim=1)
+        rep = nh // nkv; G = H // self.conv_g
         scale = hd ** -0.5
         for li, lay in enumerate(self.layers):
             pfx = f'layers.{li}.'
             resid = x
             h = _rms_f32(x, lay['input_ln'], self.eps)
-            dyn = self._linear(pfx + 'attention_conv.kernel_projection.weight', h)  # [L,2*2*G]
+            dyn = self._linear(pfx + 'attention_conv.kernel_projection.weight', h)
             dyn = dyn.view(L, 2, self.conv_k, G)
             prep = _grouped_conv(h, dyn[:, 0, :, :], lay['abase'][0], self.conv_g)
             q = self._linear(pfx + 'self_attn.q_proj.weight', prep).view(L, nh, hd)
@@ -287,12 +292,9 @@ class MuseDFlash2:
             kb = _rms_f32(kb, lay['k_norm'], self.eps)
             q = q * cq[:, None, :] + _rotate_half(q) * sq[:, None, :]
             kb = kb * cq[:, None, :] + _rotate_half(kb) * sq[:, None, :]
-            if T_ctx > 0:
-                k_all = torch.cat([lay['ctx_k'][:T_ctx].float(), kb], dim=0)
-                v_all = torch.cat([lay['ctx_v'][:T_ctx].float(), vb], dim=0)
-            else:
-                k_all = kb; v_all = vb
-            qh = q.transpose(0, 1)             # [nh,L,hd]
+            k_all = torch.cat([lay['ctx_k'].float(), kb], dim=0)
+            v_all = torch.cat([lay['ctx_v'].float(), vb], dim=0)
+            qh = q.transpose(0, 1)
             kk = k_all.transpose(0, 1)
             vv = v_all.transpose(0, 1)
             kk = kk[:, None, :, :].expand(nkv, rep, kk.shape[1], hd).reshape(nh, kk.shape[1], hd)
@@ -312,32 +314,72 @@ class MuseDFlash2:
             act = F.silu(gate) * up
             down = self._linear(pfx + 'mlp.down_proj.weight', act)
             x = _grouped_conv(down, dyn2[:, 1, :, :], lay['mbase'][1], self.conv_g, residual=resid)
-        xnorm = _rms_f32(x, self.final_norm, self.eps)  # [16,H] fp32
+        xnorm = _rms_f32(x, self.final_norm, self.eps)
         xf = xnorm.contiguous()
-        # exp138 perf: MR=1 head per row (16x2.3ms) beats MR=16 kernel (77ms).
-        for _tt in range(self.block_size):
-            self.engine.ext.muse_lmhead_int6(self.engine.lm_payload, self.engine.lm_scales,
-                                             xf[_tt:_tt + 1], self.logits16[_tt:_tt + 1],
-                                             self.engine.V, 1)
+        self.engine.ext.muse_lmhead_prep_xh2(xf, self.xh2, self.block_size, self.hidden)
+        self.engine.ext.muse_lmhead_dot2_mr16(self.engine.lm_payload, self.engine.lm_scales,
+                                              self.xh2, self.logits16, self.engine.V)
         cfg = self.cfg_target
         logits = self.logits16 * cfg.output_multiplier
         logits = torch.tanh(logits / cfg.final_logit_softcapping) * cfg.final_logit_softcapping
         rows = self.block_size - 1
         h_rows = xnorm[1:]
         gates = self._linear('candidate_selector.hidden_projection.weight', h_rows).contiguous()
-        lg = logits[1:rows + 1]  # [15,V] fp32
+        lg = logits[1:rows + 1]
         topv, topi = torch.topk(lg, self.top_k, dim=-1)
         total = torch.logsumexp(lg, dim=-1)
         mass = torch.clamp(torch.exp(topv - total[:, None]).sum(dim=-1), max=1.0).float().contiguous()
-        anchor_t = torch.tensor([int(anchor_id)], dtype=torch.int32, device=dev)
         out_ids = torch.empty(rows, dtype=torch.int32, device=dev)
         out_conf = torch.empty(rows, dtype=torch.float32, device=dev)
+        # selector uses anchor only via index? exp138 passed anchor_id tensor; selector logic uses unary only? check
+        # Keep anchor id in a persistent device scalar updated outside graph.
         self.engine.ext_mr.muse_selector_walk(
             gates, topv.float().contiguous(), topi.long().contiguous(), mass,
-            self.pred_cb, self.succ_cb, anchor_t, out_ids, out_conf,
+            self.pred_cb, self.succ_cb, self._g_anchor, out_ids, out_conf,
             rows, self.top_k, self.rank)
-        drafts = [int(x) for x in out_ids.tolist()]
-        confs = [float(x) for x in out_conf.tolist()]
+        return out_ids, out_conf
+
+    def _ensure_draft_graph(self):
+        if self._draft_graph is not None:
+            return
+        dev = self.dev
+        self._g_anchor = torch.zeros(1, dtype=torch.int32, device=dev)
+        # warm
+        for _ in range(2):
+            self._draft_core(self.g_emb, self.g_pos0)
+        torch.cuda.synchronize()
+        s = torch.cuda.Stream()
+        s.wait_stream(torch.cuda.current_stream())
+        with torch.cuda.stream(s):
+            self._draft_core(self.g_emb, self.g_pos0)
+        torch.cuda.current_stream().wait_stream(s)
+        torch.cuda.synchronize()
+        g = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(g):
+            oid, ocf = self._draft_core(self.g_emb, self.g_pos0)
+        self._draft_graph = g
+        self._g_ids = oid; self._g_conf = ocf
+        torch.cuda.synchronize()
+
+    @torch.no_grad()
+    def draft(self, anchor_id, abs_pos):
+        """Return (drafts[15], confidences[15]) for the block after anchor_id at pos abs_pos."""
+        t0 = time.perf_counter()
+        dev = self.dev
+        if self.engine.embed_cpu is None:
+            raise RuntimeError('MuseDFlash2 requires target engine embed_host=True')
+        if self._draft_graph is None:
+            self.g_emb[0].copy_(self.engine.embed_cpu[int(anchor_id)])
+            self.g_pos0.fill_(int(abs_pos))
+            self._ensure_draft_graph()
+        # per-call dynamic inputs
+        self.g_emb[0].copy_(self.engine.embed_cpu[int(anchor_id)])
+        self.g_pos0.fill_(int(abs_pos))
+        if getattr(self, '_g_anchor', None) is not None:
+            self._g_anchor.fill_(int(anchor_id))
+        self._draft_graph.replay()
+        drafts = [int(x) for x in self._g_ids.tolist()]
+        confs = [float(x) for x in self._g_conf.tolist()]
         self.last_draft_ms = (time.perf_counter() - t0) * 1000.0
         return drafts, confs
 
@@ -404,7 +446,7 @@ class MuseDFlashSession:
         ids = [int(x) for x in ids]
         self.reset_state()
         T = len(ids)
-        if T <= 1024 and self.eng.kv_mode == 0 and T <= self.eng.max_ctx:
+        if T <= self.eng.max_ctx and self.eng.kv_mode == 0:
             # fast layer-major BF16-dequant prefill (populates KV caches + taps)
             logits, taps = self.eng.prefill_layer_major(ids, capture_taps=self.eng.capture_taps)
             if taps is not None:

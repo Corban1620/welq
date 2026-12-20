@@ -23,6 +23,7 @@ from welq.io.checkpoint import load_struct_safetensors
 from welq.models.muse_glimmer import MuseConfig, PROJ_KEYS, NORM_KEYS, pack_int6_rows, unpack_int6_rows
 from welq.quant.moe_quant import deterministic_signs, choose_blk
 from welq.codebooks.col256 import build_lut
+from welq.quant.muse_packed import build_direct_pair_table, decode_welq_matrix_bf16
 
 ROOT = Path(__file__).resolve().parents[2]
 LOCAL_LAYERS = {i for i in range(52) if i % 4 != 3}
@@ -67,6 +68,23 @@ def _sk_for(M):
     return 16
 
 
+def _select_cfg(M, N, weight_bytes, MR=1, direct=False):
+    nt = M // 256; ncg = N // 8
+    P = 64 * 8
+    best = None
+    maxsk = min(64, max(8, ncg // 2))
+    for sk in range(8, maxsk + 1):
+        total = nt * sk
+        waves = (total + P - 1) // P
+        eff = total / float(P * waves) if total > 0 else 0.0
+        part = sk * M * 4 * 2 * max(1, MR)
+        cost = 1.0 / max(eff, 1e-6) + 1.0 * (part / max(1, weight_bytes)) + 1e-4 * sk
+        if best is None or cost < best[0]:
+            grid = max(1, (total + 7) // 8)
+            best = (cost, sk, grid)
+    return (best[1], best[2]) if best else (16, 64)
+
+
 class MuseEngine:
     def __init__(self, ckpt_dir, max_ctx=8192, kv_dtype='bf16', verbose=False,
                  build_dir=None, gemv_build_root=None, tokenizer_dir=None,
@@ -100,6 +118,12 @@ class MuseEngine:
         for nl in (128, 1024):
             lut = build_lut(nl).view(np.uint16).copy()
             self.luts[128 if nl == 128 else 1024] = torch.from_numpy(lut).to(self.dev).contiguous()
+        # exp138b: 64 KiB LDS direct codebook pair tables for 14-bit Wd rates (2.0/2.5/3.0)
+        self.tabs_direct = {nl: build_direct_pair_table(nl).to(self.dev).contiguous()
+                            for nl in (128, 1024)}
+        self.luts_f32 = {}
+        for nl in (128, 1024):
+            self.luts_f32[nl] = torch.from_numpy(build_lut(nl).astype('float32').copy()).to(self.dev).contiguous()
         dev = self.dev
         H = self.cfg.hidden
         self.H = H; self.V = self.cfg.vocab; self.inter = self.cfg.inter
@@ -136,6 +160,9 @@ class MuseEngine:
         self.b_act = f(self.inter); self.b_md = f(H); self.b_tmp = f(H)
         self.b_dummy = f(8)
         self.partials = torch.empty((16, max(19968, H)), dtype=torch.float32, device=dev)
+        self.partials_direct = torch.empty(64 * max(19968, H) + 1024, dtype=torch.float32, device=dev)
+        self.attn_pacc = torch.empty(2 * 16 * 64 * 128, dtype=torch.float32, device=dev)
+        self.attn_pml = torch.empty(2 * 16 * 64 * 2, dtype=torch.float32, device=dev)
         self.logits_raw = f(self.V); self.logits = f(self.V)
         self.tok = torch.zeros(1, dtype=torch.int32, device=dev)
         self.pos = torch.zeros(1, dtype=torch.int32, device=dev)
@@ -154,13 +181,21 @@ class MuseEngine:
                 packed = e['packed'].to(dev).contiguous()
                 if k2 > 0:
                     packed = packed.view(torch.uint16)
+                direct = (k2 == 0 and k0 in (4, 5, 6) and nl_ in (128, 1024))
+                if direct:
+                    # repack [nt,ncg,32,K] -> [nt,ncg,K,32] (plane) for coalesced K-word loads
+                    packed = packed.permute(0, 1, 3, 2).contiguous()
                 # su_k = su (fp16) * Delta ; sv float
                 delta = float(e['Delta'].float().reshape(-1)[0])
                 su_k = (e['su'].float().reshape(-1).to(dev) * delta).contiguous()
                 sv = e['sv'].float().reshape(-1).to(dev).contiguous()
+                wbytes = packed.numel() * packed.element_size()
+                sk, grid = _select_cfg(M, N, wbytes, MR=1, direct=direct)
                 m[name] = dict(packed=packed, su=su_k, sv=sv, dout=signs[M],
                                din=signs[N], M=M, N=N, k=k0, k_alt=k2, L=Lc, logn=logn,
-                               lut=self.luts[nl_], bpw=float(e['bpw']), splitk=_sk_for(M))
+                               lut=self.luts[nl_], lutf=self.luts_f32.get(nl_),
+                               bpw=float(e['bpw']), splitk=sk, sk=sk, grid=grid,
+                               direct=direct, tab=self.tabs_direct.get(nl_))
             norm = {k: ld['norms'][k].to(dev, dtype=torch.float32).contiguous() for k in NORM_KEYS}
             typ = ld['layer_type']; assert typ == self.cfg.layer_types[L]
             local = (typ == 'sliding_attention')
@@ -205,27 +240,39 @@ class MuseEngine:
 
     def _linear(self, xrot, dm, out):
         M, N = dm['M'], dm['N']
-        sk = dm['splitk']
-        y = self.partials if sk > 1 else out
         ext = self.gemv[dm['logn']]
-        ext.launch_dense_multi_tb(dm['packed'], dm['su'], xrot, dm['sv'], dm['dout'], y,
-                                  dm['k'], dm['k_alt'], dm['L'], dm['logn'], dm['lut'],
-                                  M, N, 8, sk, 2)
-        if sk > 1:
-            ext.launch_dense_epilogue(self.partials, dm['su'], dm['dout'], out, M, sk)
+        sk = dm['sk']; part = self.partials_direct[:sk * M]
+        if dm.get('direct'):
+            ext.launch_dense_lds64(dm['packed'], dm['su'], xrot, dm['sv'], dm['dout'], out,
+                                   part, dm['tab'], dm['k'], dm['L'], M, N, 1, sk, dm['grid'])
+        elif dm['k_alt'] == 0:
+            if M == 256:
+                ext.launch_dense_multi_tb(dm['packed'], dm['su'], xrot, dm['sv'], dm['dout'],
+                                          self.partials, dm['k'], 0, dm['L'], dm['logn'],
+                                          dm['lut'], M, N, 8, 64, 2)
+                ext.launch_dense_epilogue(self.partials, dm['su'], dm['dout'], out, M, 64)
+            else:
+                ext.launch_dense_multi_tb(dm['packed'], dm['su'], xrot, dm['sv'], dm['dout'],
+                                          self.partials, dm['k'], 0, dm['L'], dm['logn'],
+                                          dm['lut'], M, N, 8, 16, 2)
+                ext.launch_dense_epilogue(self.partials, dm['su'], dm['dout'], out, M, 16)
+        else:
+            ext.launch_dense_multi_tb(dm['packed'], dm['su'], xrot, dm['sv'], dm['dout'],
+                                      self.partials, dm['k'], dm['k_alt'], dm['L'], dm['logn'],
+                                      dm['lut'], M, N, 8, 16, 2)
+            ext.launch_dense_epilogue(self.partials, dm['su'], dm['dout'], out, M, 16)
         return out
 
     def _forward_ops(self):
         cfg = self.cfg; H = self.H; dev = self.dev
         ext = self.ext
-        x = self.b_h
+        xcur = self.b_h
         if not self.embed_host:
-            ext.muse_embed(self.embed, self.tok, x, H)
-        ext.muse_rmsnorm(x, self.final_norm, x, H, cfg.rms_norm_eps, 2)
+            ext.muse_embed(self.embed, self.tok, xcur, H)
+        ext.muse_rmsnorm(xcur, self.final_norm, xcur, H, cfg.rms_norm_eps, 2)
         for lay in self.layers:
             L = lay['L']; m = lay['mat']; nrm = lay['norms']
-            ext.muse_rmsnorm(x, nrm['input_ln'], self.b_norm, H, cfg.rms_norm_eps, 1)
-            ext.muse_had512(self.b_norm, self.signs[H], self.b_xrot, H)
+            ext.muse_norm_had512(xcur, nrm['input_ln'], self.signs[H], self.b_xrot, H, cfg.rms_norm_eps)
             self._linear(self.b_xrot, m['q'], self.b_q)
             self._linear(self.b_xrot, m['k'], self.b_k)
             self._linear(self.b_xrot, m['v'], self.b_v)
@@ -233,27 +280,26 @@ class MuseEngine:
             ext.muse_kv_write(self.b_k, self.b_v, self.inv_freq, lay['kc'], lay['vc'],
                               lay['ks'], lay['vs'], self.pos, 1 if lay['local'] else 0,
                               self.kv_mode, 2048 if lay['local'] else self.max_ctx, cfg.rms_norm_eps)
-            ext.muse_attn_decode(self.b_q, self.b_gate, lay['kc'], lay['vc'], lay['ks'], lay['vs'],
-                                 self.inv_freq, self.b_attn, self.pos,
-                                 1 if lay['local'] else 0, self.kv_mode, cfg.rms_norm_eps,
-                                 cfg.qk_scale_factor)
+            ext.muse_attn_split(self.b_q, self.b_gate, lay['kc'], lay['vc'], lay['ks'], lay['vs'],
+                                self.inv_freq, self.b_attn, self.attn_pacc, self.attn_pml, self.pos,
+                                1 if lay['local'] else 0, self.kv_mode, cfg.rms_norm_eps,
+                                cfg.qk_scale_factor)
             ext.muse_had2048(self.b_attn, self.signs[4096], self.b_xrot, 4096)
             self._linear(self.b_xrot, m['o'], self.b_o)
-            ext.muse_rmsnorm(self.b_o, nrm['post_attn_ln'], self.b_tmp, H, cfg.post_norm_eps, 1)
-            ext.muse_vec_add(x, self.b_tmp, x, H)
-            ext.muse_rmsnorm(x, nrm['pre_ffn_ln'], self.b_norm, H, cfg.rms_norm_eps, 1)
-            ext.muse_had512(self.b_norm, self.signs[H], self.b_xrot, H)
+            xnext = self.b_h2 if xcur is self.b_h else self.b_h
+            ext.muse_postnorm_add_prenorm_had512(self.b_o, nrm['post_attn_ln'], xcur,
+                                                 nrm['pre_ffn_ln'], self.signs[H], xnext,
+                                                 self.b_xrot, H, cfg.post_norm_eps, cfg.rms_norm_eps)
             self._linear(self.b_xrot, m['mgate'], self.b_mg)
             self._linear(self.b_xrot, m['mup'], self.b_mu)
-            ext.muse_silu_mul(self.b_mg, self.b_mu, self.b_act, self.inter)
-            ext.muse_had512(self.b_act, self.signs[self.inter], self.b_xrot, self.inter)
+            ext.muse_silu_had512(self.b_mg, self.b_mu, self.signs[self.inter], self.b_xrot, self.inter)
             self._linear(self.b_xrot, m['mdown'], self.b_md)
-            ext.muse_rmsnorm(self.b_md, nrm['post_ffn_ln'], self.b_tmp, H, cfg.post_norm_eps, 1)
-            ext.muse_vec_add(x, self.b_tmp, x, H)
+            ext.muse_postnorm_add(self.b_md, nrm['post_ffn_ln'], xnext, H, cfg.post_norm_eps)
+            xcur = xnext
             if self.capture_taps and L in self._tap_index:
-                self.tap_dev[self._tap_index[L]].copy_(x)
-        ext.muse_rmsnorm(x, self.final_norm, self.b_norm, H, cfg.rms_norm_eps, 0)
-        ext.muse_lmhead_int6(self.lm_payload, self.lm_scales, self.b_norm, self.logits_raw, self.V, 1)
+                self.tap_dev[self._tap_index[L]].copy_(xcur)
+        ext.muse_rmsnorm(xcur, self.final_norm, self.b_norm, H, cfg.rms_norm_eps, 0)
+        ext.muse_lmhead_int6_v2(self.lm_payload, self.lm_scales, self.b_norm, self.logits_raw, self.V, 1)
         self.logits_raw.mul_(cfg.output_multiplier)
         self.logits_raw.div_(cfg.final_logit_softcapping)
         self.logits_raw.tanh_()
@@ -282,6 +328,10 @@ class MuseEngine:
         self.mr_mg = f(MRMAX, inter); self.mr_mu = f(MRMAX, inter); self.mr_act = f(MRMAX, inter)
         self.mr_md = f(MRMAX, H); self.mr_tmp = f(MRMAX, H)
         self.mr_partials = torch.zeros(8 * 16 * max(19968, H) + 1024, dtype=torch.float32, device=dev)
+        self.mr_lds_partials = torch.empty(16 * 64 * max(19968, H) + 1024, dtype=torch.float32, device=dev)
+        self.mr_attn_pacc = torch.empty(8 * 32 * 16 * 128, dtype=torch.float32, device=dev)
+        self.mr_attn_pml = torch.empty(8 * 32 * 16 * 2, dtype=torch.float32, device=dev)
+        self.mr_xp = torch.empty((max(19968, H) // 2 * 16 + 64,), dtype=torch.int32, device=dev)
         self.mr_tmp_k = [torch.zeros((MRMAX, 2, self.cfg.head_dim), dtype=torch.uint16, device=dev)
                          for _ in range(self.cfg.n_layers)]
         self.mr_tmp_v = [torch.zeros_like(t) for t in self.mr_tmp_k]
@@ -294,10 +344,23 @@ class MuseEngine:
         return self.ext_mr
 
     def _mr_linear(self, xrot, dm, out, MR):
-        ext = self.ext_mr
-        ext.muse_dense_mr(dm['packed'], xrot, dm['sv'], dm['su'], dm['dout'], out,
-                          self.mr_partials, dm['k'], dm['k_alt'], dm['L'], dm['logn'],
-                          dm['lut'], dm['M'], dm['N'], MR, dm['splitk'])
+        M, N = dm['M'], dm['N']
+        sk, grid = _select_cfg(M, N, dm['packed'].numel() * dm['packed'].element_size(),
+                               MR=MR, direct=bool(dm.get('direct')))
+        part = self.mr_lds_partials[:MR * sk * M]
+        extg = self.gemv[dm['logn']]
+        extg.launch_dense_prep_xp(xrot, dm['sv'], self.mr_xp, MR, N)
+        if dm.get('direct'):
+            extg.launch_dense_lds64_mr(dm['packed'], dm['su'], self.mr_xp, dm['dout'], out,
+                                       part, dm['tab'], dm['k'], dm['L'], M, N, MR, sk, grid)
+        elif dm['k_alt'] == 0:
+            extg.launch_dense_lut4k_mr(dm['packed'], dm['su'], self.mr_xp, dm['dout'], out,
+                                       part, dm['lut'], M, N, MR, sk, grid)
+        else:
+            extg.launch_dense_frac_mr(dm['packed'], dm['su'], self.mr_xp, dm['dout'], out,
+                                      part, dm['lut'], dm['k'], dm['k_alt'], dm['L'],
+                                      M, N, MR, sk, grid)
+        return out
 
     def _mr_forward_ops(self, MR):
         cfg = self.cfg; H = self.H; inter = self.inter
@@ -315,9 +378,10 @@ class MuseEngine:
             xm.muse_kv_prep_mr(self.mr_k, self.mr_v, self.inv_freq,
                                self.mr_tmp_k[L], self.mr_tmp_v[L], self.mr_pos,
                                local, MR, cfg.rms_norm_eps)
-            xm.muse_attn_mr(self.mr_q, self.mr_gate, lay['kc'], lay['vc'],
-                            self.mr_tmp_k[L], self.mr_tmp_v[L], self.inv_freq, self.mr_attn,
-                            self.mr_pos, local, MR, cfg.rms_norm_eps, cfg.qk_scale_factor)
+            ext.muse_attn_mr_split(self.mr_q, self.mr_gate, lay['kc'], lay['vc'],
+                                   self.mr_tmp_k[L], self.mr_tmp_v[L], self.inv_freq,
+                                   self.mr_attn, self.mr_attn_pacc, self.mr_attn_pml,
+                                   self.mr_pos, local, MR, cfg.rms_norm_eps, cfg.qk_scale_factor)
             xm.muse_had2048_r(self.mr_attn, self.signs[4096], self.mr_xrot_o, MR, 4096)
             self._mr_linear(self.mr_xrot_o, m['o'], self.mr_o, MR)
             xm.muse_rmsnorm_r(self.mr_o, nrm['post_attn_ln'], self.mr_tmp, MR, H, cfg.post_norm_eps, 1)
@@ -334,11 +398,8 @@ class MuseEngine:
             if self.capture_taps and L in self._tap_index:
                 xm.muse_cast_bf16(self.mr_h, self.mr_tap[self._tap_index[L]], MR * H)
         xm.muse_rmsnorm_r(self.mr_h, self.final_norm, self.mr_norm, MR, H, cfg.rms_norm_eps, 0)
-        # exp138 perf: the MR lmhead kernel's per-weight x reads make MR>1 slower than
-        # MR sequential MR=1 launches (MR8 34ms vs 8x2.3ms); use the fast MR=1 head per row.
-        for _tt in range(MR):
-            ext.muse_lmhead_int6(self.lm_payload, self.lm_scales, self.mr_norm[_tt:_tt + 1],
-                                 self.mr_logits[_tt:_tt + 1], self.V, 1)
+        ext.muse_lmhead_int6_v2(self.lm_payload, self.lm_scales, self.mr_norm,
+                                self.mr_logits, self.V, MR)
         xm.muse_logits_post(self.mr_logits, MR * self.V, cfg.output_multiplier,
                             cfg.final_logit_softcapping)
 

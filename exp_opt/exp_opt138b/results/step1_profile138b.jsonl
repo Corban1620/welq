@@ -1,0 +1,17 @@
+{"attn_global_13_ms": 0.1534, "attn_kernel_ms": 0.5512, "attn_local_39_ms": 0.5014, "ctx": 128, "dense_gb_s": 240.1, "dense_total_ms": 32.7496, "graph_ms": 37.6275, "graph_overhead_ms": -0.2856, "kind": "profile_k0_138b", "lmhead_gb_s": 441.7, "lmhead_ms": 2.2844, "norms_wht_kv_ms": 2.3279, "step_wall_ms": 38.1444, "tok_s_graph": 26.58, "tok_s_live": 26.22}
+{"bytes": 830668800, "ctx": 128, "gb_s": 274.7, "kind": "profile_k0_rate_138b", "ms": 3.0244, "rate": 2.0}
+{"bytes": 336420864, "ctx": 128, "gb_s": 0.0, "kind": "profile_k0_rate_138b", "ms": 0.0, "rate": 2.25}
+{"bytes": 5467504640, "ctx": 128, "gb_s": 239.5, "kind": "profile_k0_rate_138b", "ms": 22.8326, "rate": 2.5}
+{"bytes": 18743296, "ctx": 128, "gb_s": 0.0, "kind": "profile_k0_rate_138b", "ms": 0.0, "rate": 2.75}
+{"bytes": 1012137984, "ctx": 128, "gb_s": 279.3, "kind": "profile_k0_rate_138b", "ms": 3.624, "rate": 3.0}
+{"bytes": 197656576, "ctx": 128, "gb_s": 167.7, "kind": "profile_k0_rate_138b", "ms": 1.1787, "rate": 4.0}
+{"attn_global_13_ms": 5.0919, "attn_kernel_ms": 10.5154, "attn_local_39_ms": 4.0588, "ctx": 8192, "dense_gb_s": 279.7, "dense_total_ms": 28.1137, "graph_ms": 46.4592, "graph_overhead_ms": 3.753, "kind": "profile_k0_138b", "lmhead_gb_s": 431.0, "lmhead_ms": 2.3411, "norms_wht_kv_ms": 1.7359, "step_wall_ms": 46.5282, "tok_s_graph": 21.52, "tok_s_live": 21.49}
+{"bytes": 830668800, "ctx": 8192, "gb_s": 299.7, "kind": "profile_k0_rate_138b", "ms": 2.7719, "rate": 2.0}
+{"bytes": 336420864, "ctx": 8192, "gb_s": 0.0, "kind": "profile_k0_rate_138b", "ms": 0.0, "rate": 2.25}
+{"bytes": 5467504640, "ctx": 8192, "gb_s": 283.7, "kind": "profile_k0_rate_138b", "ms": 19.2697, "rate": 2.5}
+{"bytes": 18743296, "ctx": 8192, "gb_s": 0.0, "kind": "profile_k0_rate_138b", "ms": 0.0, "rate": 2.75}
+{"bytes": 1012137984, "ctx": 8192, "gb_s": 321.5, "kind": "profile_k0_rate_138b", "ms": 3.1484, "rate": 3.0}
+{"bytes": 197656576, "ctx": 8192, "gb_s": 195.9, "kind": "profile_k0_rate_138b", "ms": 1.0087, "rate": 4.0}
+{"K": 7, "M": 8, "component_total_ms": 156.204, "ctx": 128, "dflash_ctx_append_ms": 1.461, "draft_cuda_ms": 56.896, "draft_ms": 56.88, "est_tokens_per_s_tau4": 25.8, "kind": "profile_dflash138b", "kv_commit_1row_ms": 0.167, "verify_cuda_ms": 97.678, "verify_ms": 97.696}
+{"K": 7, "M": 8, "component_total_ms": 175.654, "ctx": 2048, "dflash_ctx_append_ms": 1.424, "draft_cuda_ms": 59.04, "draft_ms": 58.936, "est_tokens_per_s_tau4": 22.94, "kind": "profile_dflash138b", "kv_commit_1row_ms": 0.1625, "verify_cuda_ms": 115.06, "verify_ms": 115.131}
+{"cold_or_warm_layer_major_ms": 19622.6, "kind": "profile_prefill138b", "note": "layer_major_prefill loads+dequantizes all 52 layers BF16 every request", "prompt_tokens": 155}

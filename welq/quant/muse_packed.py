@@ -105,7 +105,36 @@ def dequantize_layer(ld, device='cuda:0', build_dir=None):
     return out
 
 
-__all__ = ['decode_welq_matrix_bf16', 'decode_welq_mat_padded', 'dequantize_layer']
+
+@torch.no_grad()
+def build_direct_pair_table(n_lut: int = 1024):
+    """Build [16384] uint32 half2 direct pair table for 14-bit Wd codebook (2.0/2.5/3.0)."""
+    import numpy as np
+    from welq.codebooks.col256 import build_lut
+    mag = build_lut(int(n_lut)).view(np.uint16).copy()
+    logn = int(round(math.log2(int(n_lut))))
+    ex = logn - 7
+    Wv = np.arange(16384, dtype=np.uint64)
+    h = (Wv * np.uint64(0x2C1B3C6D)) & np.uint64(0xFFFFFFFF)
+    h = h ^ (h >> np.uint64(16))
+    b0 = (h >> np.uint64(24)) & np.uint64(0xFF)
+    b1 = (h >> np.uint64(16)) & np.uint64(0xFF)
+    if ex == 0:
+        m0 = (b0 & np.uint64(127)).astype(np.int64)
+        m1 = (b1 & np.uint64(127)).astype(np.int64)
+    else:
+        exm = np.uint64((1 << ex) - 1)
+        e0 = (h >> np.uint64(16 - ex)) & exm
+        e1 = (h >> np.uint64(16 - 2 * ex)) & exm
+        m0 = (((b0 & np.uint64(127)) << np.uint64(ex)) | e0).astype(np.int64)
+        m1 = (((b1 & np.uint64(127)) << np.uint64(ex)) | e1).astype(np.int64)
+    s0 = (((b0 >> np.uint64(7)) & np.uint64(1)).astype(np.uint32)) << np.uint32(15)
+    s1 = (((b1 >> np.uint64(7)) & np.uint64(1)).astype(np.uint32)) << np.uint32(15)
+    v0 = mag[m0].astype(np.uint32) ^ s0
+    v1 = mag[m1].astype(np.uint32) ^ s1
+    return torch.from_numpy((v0 | (v1 << np.uint32(16))).astype(np.uint32))
+
+__all__ = ['decode_welq_matrix_bf16', 'decode_welq_mat_padded', 'dequantize_layer', 'build_direct_pair_table']
 
 
 @torch.no_grad()

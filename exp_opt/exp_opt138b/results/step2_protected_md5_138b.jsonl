@@ -1,0 +1,5 @@
+{"kind": "protected_snapshot_138b", "n_files": 47, "tag": "v127", "total_bytes": 23852860932, "unchanged": true}
+{"kind": "protected_snapshot_138b", "n_files": 47, "tag": "v128", "total_bytes": 21839502200, "unchanged": true}
+{"bytes": 452803836, "kind": "protected_mtp_138b", "md5": "3daf20e4f3618781fcfceda39dbce2e9", "path": "exp_opt/exp_opt129/work/mtp_welq.pt", "tag": "mtp_welq", "unchanged": true}
+{"bytes": 893244337, "expected_md5": "23db3f26649d4aed0485fa40c8f5e43e", "kind": "protected_vision_138b", "md5": "23db3f26649d4aed0485fa40c8f5e43e", "path": "exp_opt/exp_opt132/work/vision_welq.pt", "tag": "vision_welq", "unchanged": true}
+{"bytes": 1742135475, "expected_md5": "d61571d4b6bd044944ffb57624b7d65d", "kind": "protected_md5_138b", "md5": "d61571d4b6bd044944ffb57624b7d65d", "path": "exp_opt/exp_opt95/work/welq_sphere_v95.pt", "tag": "v95", "unchanged": true}

@@ -102,12 +102,16 @@ def _prefill_layer(x, w, cfg, L, positions):
 
 
 @torch.no_grad()
-def layer_major_prefill(engine, ids, capture_taps=False, max_tokens=1024):
+def layer_major_prefill(engine, ids, capture_taps=False, max_tokens=None):
     """Populate engine BF16 KV caches for ids[0..T-1] and return (last logits, taps or None).
 
-    logits is engine-space FP32 [V] (output_multiplier + softcap applied). taps is
-    [T, 5, hidden] BF16 ordered by TAP_LAYERS (1,13,25,37,49) when capture_taps.
+    exp138b: fast FP16 dequant+matmul layer-major path with chunked attention.
     """
+    return fast_layer_major_prefill(engine, ids, capture_taps=capture_taps, max_tokens=max_tokens)
+
+
+@torch.no_grad()
+def layer_major_prefill_old(engine, ids, capture_taps=False, max_tokens=1024):
     T = len(ids)
     assert 1 <= T <= max_tokens, f'layer_major_prefill T={T} outside [1,{max_tokens}]'
     assert engine.kv_mode == 0, 'layer_major_prefill supports bf16 KV only'
@@ -160,4 +164,158 @@ def layer_major_prefill(engine, ids, capture_taps=False, max_tokens=1024):
     return logits.clone(), taps
 
 
-__all__ = ['layer_major_prefill']
+__all__ = ['layer_major_prefill', 'fast_layer_major_prefill', 'layer_major_prefill_old']
+
+
+# ======================= exp138b: fast FP16 layer-major prefill =======================
+@torch.no_grad()
+def _crms_f16(x, w, eps):
+    xf = x.float()
+    y = xf * torch.rsqrt(xf.pow(2).mean(-1, keepdim=True) + float(eps))
+    return (y * (1.0 + w.float())).to(x.dtype)
+
+
+@torch.no_grad()
+def _rms_f16(x, w, eps, centered=False):
+    xf = x.float()
+    y = xf * torch.rsqrt(xf.pow(2).mean(-1, keepdim=True) + float(eps))
+    if centered:
+        return (y * (1.0 + w.float())).to(x.dtype)
+    return (y * w.float()).to(x.dtype)
+
+
+@torch.no_grad()
+def fast_layer_major_prefill(engine, ids, capture_taps=False, max_tokens=None):
+    T = len(ids)
+    assert T >= 1 and T <= engine.max_ctx, f'T={T} > max_ctx={engine.max_ctx}'
+    assert engine.kv_mode == 0, 'fast prefill supports bf16 KV only'
+    dev = engine.dev; cfg = engine.cfg; H = cfg.hidden; bf = torch.bfloat16
+    f16 = torch.float16
+    if engine.embed_cpu is not None:
+        idx = torch.tensor([int(x) for x in ids], dtype=torch.long)
+        x = engine.embed_cpu[idx].to(dev, dtype=f16)
+    else:
+        idx = torch.tensor([int(x) for x in ids], dtype=torch.long, device=dev)
+        x = engine.embed.view(torch.bfloat16)[idx].to(f16)
+    xf0 = x.float()
+    x = (xf0 * torch.rsqrt(xf0.pow(2).mean(-1, keepdim=True) + cfg.rms_norm_eps)).to(f16).contiguous()
+    positions = torch.arange(T, dtype=torch.long, device=dev)
+    cos_all, sin_all = build_rope_tables(positions, cfg.head_dim, 500000.0, dev, f16)
+    taps = torch.empty((T, 5, H), dtype=bf, device=dev) if capture_taps else None
+    Wsc = torch.empty(19968 * 6656, dtype=f16, device=dev)
+    xrot_cache = {}
+    def get_xrot(n):
+        t = xrot_cache.get(n)
+        if t is None:
+            t = torch.empty((T, n), dtype=f16, device=dev)
+            xrot_cache[n] = t
+        return t
+    ext = engine.ext
+    def prewht(xh, N):
+        out = get_xrot(N)
+        B = 2048 if (N % 2048 == 0) else 512
+        ext.muse_prewht_f16(xh.contiguous(), engine.signs[N], out, T, N, B)
+        return out
+    def deq_lin(dm, xrot):
+        M, N = dm['M'], dm['N']
+        W = Wsc[:N * M].view(N, M)
+        engine.gemv[dm['logn']].launch_dequant_prefill(
+            dm['packed'], dm['su'], dm['dout'], dm['sv'], W,
+            dm['k'], dm['k_alt'], dm['L'], dm['logn'], M, N, dm['lut'], dm['tab'])
+        return torch.matmul(xrot, W)
+    def attn_chunk(qn, kn, vraw, L, layer_type):
+        out = torch.empty((T, cfg.n_heads * cfg.head_dim), dtype=f16, device=dev)
+        qg = qn.transpose(0, 1).contiguous().view(cfg.n_kv, cfg.n_heads // cfg.n_kv, T, cfg.head_dim)
+        kg = kn.transpose(0, 1).contiguous().view(cfg.n_kv, T, cfg.head_dim)
+        vg = vraw.transpose(0, 1).contiguous().view(cfg.n_kv, T, cfg.head_dim)
+        sliding = (layer_type == 'sliding_attention')
+        scale = cfg.head_dim ** -0.5
+        chunk = 256
+        for q0 in range(0, T, chunk):
+            q1 = min(T, q0 + chunk)
+            k0 = max(0, q0 - cfg.sliding_window + 1) if sliding else 0
+            k1 = q1
+            kk = kg[:, k0:k1, :]
+            vv = vg[:, k0:k1, :]
+            scores = torch.matmul(qg[:, :, q0:q1, :], kk.transpose(-1, -2).unsqueeze(1))
+            scores = scores * scale
+            qpos = torch.arange(q0, q1, device=dev, dtype=torch.long)[:, None]
+            kpos = torch.arange(k0, k1, device=dev, dtype=torch.long)[None, :]
+            mask = kpos <= qpos
+            if sliding:
+                mask = mask & (kpos > (qpos - cfg.sliding_window))
+            scores = scores.masked_fill(~mask[None, None, :, :], float('-inf'))
+            probs = torch.softmax(scores.float(), dim=-1).to(f16)
+            att = torch.matmul(probs, vv.unsqueeze(1))
+            out[q0:q1] = att.reshape(cfg.n_heads, q1 - q0, cfg.head_dim).transpose(0, 1).reshape(q1 - q0, cfg.n_heads * cfg.head_dim)
+        return out
+    for L in range(cfg.n_layers):
+        lay = engine.layers[L]
+        m = lay['mat']; nrm = lay['norms']
+        layer_type = cfg.layer_types[L]
+        residual = x
+        h = _crms_f16(x, nrm['input_ln'], cfg.rms_norm_eps)
+        xr = prewht(h, H)
+        q = deq_lin(m['q'], xr).view(T, cfg.n_heads, cfg.head_dim)
+        k = deq_lin(m['k'], xr).view(T, cfg.n_kv, cfg.head_dim)
+        vraw = deq_lin(m['v'], xr).view(T, cfg.n_kv, cfg.head_dim)
+        gate = deq_lin(m['agate'], xr)
+        del xr, h
+        qn = _rms_f16(q.transpose(0, 1), None, cfg.rms_norm_eps).transpose(0, 1) if False else None
+        # weightless rms norm
+        def _wl_rms(t):
+            tf = t.float()
+            return (tf * torch.rsqrt(tf.pow(2).mean(-1, keepdim=True) + cfg.rms_norm_eps)).to(f16)
+        qn = _wl_rms(q.transpose(0, 1)).transpose(0, 1) * cfg.qk_scale_factor
+        kn = _wl_rms(k.transpose(0, 1)).transpose(0, 1)
+        if layer_type == 'sliding_attention':
+            qn, kn = apply_rope(qn, kn, cos_all, sin_all)
+        attn = attn_chunk(qn, kn, vraw, L, layer_type)
+        attn = attn * torch.sigmoid(gate)
+        # write KV caches
+        if lay['local']:
+            take = min(T, 2048)
+            slots = positions[-take:] % 2048
+            lay['kc'].view(torch.bfloat16)[slots] = kn[-take:].to(bf).contiguous()
+            lay['vc'].view(torch.bfloat16)[slots] = vraw[-take:].to(bf).contiguous()
+        else:
+            lay['kc'].view(torch.bfloat16)[positions] = kn.to(bf).contiguous()
+            lay['vc'].view(torch.bfloat16)[positions] = vraw.to(bf).contiguous()
+        del q, k, vraw, qn, kn, gate
+        xo = prewht(attn.contiguous(), 4096)
+        del attn
+        o = deq_lin(m['o'], xo)
+        del xo
+        o = _crms_f16(o, nrm['post_attn_ln'], cfg.post_norm_eps)
+        x = residual + o
+        del o, residual
+        residual = x
+        h2 = _crms_f16(x, nrm['pre_ffn_ln'], cfg.rms_norm_eps)
+        xh2 = prewht(h2, H)
+        del h2
+        mg = deq_lin(m['mgate'], xh2)
+        mu = deq_lin(m['mup'], xh2)
+        del xh2
+        act = torch.nn.functional.silu(mg) * mu
+        del mg, mu
+        xm = prewht(act.contiguous(), cfg.inter)
+        del act
+        md = deq_lin(m['mdown'], xm)
+        del xm
+        md = _crms_f16(md, nrm['post_ffn_ln'], cfg.post_norm_eps)
+        y = residual + md
+        x = y.contiguous()
+        del y, md, residual
+        if taps is not None and L in engine._tap_index:
+            taps[:, engine._tap_index[L], :] = x.to(bf)
+        if (L + 1) % 8 == 0:
+            xrot_cache.clear()
+            gc.collect(); torch.cuda.empty_cache()
+    del Wsc, xrot_cache
+    xf = x[-1:].float()
+    hlast = (xf * torch.rsqrt(xf.pow(2).mean(-1, keepdim=True) + cfg.rms_norm_eps) * engine.final_norm.float()).contiguous()
+    logits = torch.empty((engine.V,), dtype=torch.float32, device=dev)
+    ext.muse_lmhead_int6_v2(engine.lm_payload, engine.lm_scales, hlast, logits, engine.V, 1)
+    logits.mul_(cfg.output_multiplier).div_(cfg.final_logit_softcapping).tanh_().mul_(cfg.final_logit_softcapping)
+    engine.pos.fill_(T)
+    return logits.clone(), taps
