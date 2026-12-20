@@ -3,28 +3,21 @@
 Strictly-packed ~2.0 bpw weight quantization for LLMs on a single AMD RX 9070 XT
 (gfx1201, 16 GB VRAM): native gfx1201 HIP decode kernels, multi-BPW Col256 trellis
 codecs, and full Qwen3-8B (2.0 bpw) / Qwen4-35B-A3B (12GB and 16GB tiers) packed
-checkpoints with a live `B=1` decode engine. Across **137 experiments**, all under
-`exp_opt/` (`exp_opt/exp_opt1` … `exp_opt/exp_opt137`).
+checkpoints with a live `B=1` decode engine. Across **138 experiments**, all under
+`exp_opt/` (`exp_opt/exp_opt1` … `exp_opt/exp_opt138`).
 
-## Latest result — Phase 9A (exp137, cleanup + Engram offload + DFlash-2/DMTP/DSpark)
+## Latest result — Phase 10A (exp138, Muse-Glimmer-1.5-30B WELQ 2.5bpw + DFlash-2)
 
-Engine/serving only; no quantization/checkpoint changes. `--engram-offload auto|ram|nvme` is bit-exact
-(`max_abs=0.0`); local BF16 DFlash-2 draft + DFlash/DMTP/DSpark lossless speculative decode M=2..8
-(tables from `exp_opt/exp_opt137/results/*.jsonl`, exact cell-parity assertions; protected v127/v128
-snapshots, `mtp_welq.pt`, `vision_welq.pt` unchanged).
+First dense non-Qwen4 model in `welq/models/`: strict Honkware tensor byte ceilings, 32-step `TB_circ`
+per-matrix sensitivity allocation, frozen 11-domain BF16-teacher showdown, native gfx1201 engine and
+packed 4.0bpw DFlash-2 assistant (tables from `exp_opt/exp_opt138/results/*.jsonl`; protected Qwen4
+assets unchanged).
 
-- **Lossless/parity:** 8-step logit cos **0.999908** min (>=0.999), 8/8 argmax; draft **2.901 ms/block**
-  (<=2.0 honest miss); greedy **384/384** both ckpts x fixed M=8/DSpark/DMTP; sampled N=2000 max TV
-  **0.009109**, max top-5 err **0.009109**, 0 fallbacks.
-- **Speed (24-prompt Mia-11, 128 tok/prompt):** DSpark Overall req/emit tok/s v127 **164.9/166.7** (T0),
-  **168.2/171.2** (T0.6), v128 **176.3/178.7**, **171.1/173.1**; exp135 hybrid 166.9/165.1/175.9/175.5
-  req. Code-Edit/Diff DSpark **267.5-288.0 tok/s** req (**275.5-294.9** emit) >=260 PASS. Best mode beats
-  exp135 in 2/4 req+emit cells (honest miss); >=210 overall miss.
-- **Gates:** v127+DFlash-2 32K INT4 **14.3984 GiB** (<=15.2); B=4 **335.8/339.2 tok/s**; prefill 2K/8K
-  v127 **2341.9/2722.0**, v128 **2390.6/2763.8 tok/s**; live `welq serve --dflash2 --engram-offload ram`
-  SSE PASS; **788 HIP funcs 0 spills/priv**; pytest **5 fast + 3 GPU pass, 0 fail**; source audit PASS.
+- **Integrity/bytes:** 52/52 layers, 416/416 matrices `bit_error==0.0`, repack 416/416, zero sidecars; text matrices 7876232832 <= 7876765312, lm_head 1009027712 <= 1009360644, embed 2689662976 <= 2689662976; assistant 1547521236 B <= 1.85 GiB.
+- **Quality vs Honkware EXL3 2.5bpw:** WELQ KL **0.091895** vs **0.103197**, median KL **0.003482** vs **0.004165**, Top-1 **92.720%** vs **92.568%**, PPL **2.3317** vs **2.2438**; domain KL wins 10/11 -> HONEST MISS: PPL miss (Mean KL/Median KL/Top-1 win).
+- **Engine/DFlash gates:** FP32 parity **256/256**, min cos **0.99999756**, graph-vs-eager 0.0; K=0 ctx128/2048 **25.92/23.01 tok/s** (Honkware 46.27/45.74), ctx2K peak **8.631 GiB**; lossless **256/256** x2 modes, MC TV **0.000000**; DFlash emit **18.42 tok/s** peak **10.772 GiB** (honest miss); 64K INT4 **11.885 GiB**; SSE + **840 HIP funcs 0 spills/priv** + pytest **6 fast + 1 GPU pass**.
 
-Prior Phase 8E release (exp136) remains in `exp_opt/exp_opt136/README.md`.
+Prior Phase 9A release (exp137) remains in `exp_opt/exp_opt137/README.md`.
 
 ### Prior quality record — Phase 6C (exp128, 12GB tier)
 
@@ -91,7 +84,7 @@ engine parity 128/128, graph max|diff| 0.0, **ALL-GREEN PASS** (`exp_opt/exp_opt
 
 ## Repository layout
 
-- `exp_opt/exp_opt1` … `exp_opt/exp_opt136/` — all experiments (`scripts/`, `results/`,
+- `exp_opt/exp_opt1` … `exp_opt/exp_opt138/` — all experiments (`scripts/`, `results/`,
   generated `README.md`); `exp_opt/exp_opt2/fastcore/` shared speed infrastructure.
 - `welq/` — production package (`quant/`, `codebooks/`, `kernels/`, `models/`, `eval/`,
   `engine/`, `cli.py`, `server.py`).
@@ -136,23 +129,19 @@ engine parity 128/128, graph max|diff| 0.0, **ALL-GREEN PASS** (`exp_opt/exp_opt
 | Phase 8D | exp135 | Decode/MTP only: confidence-gated K=1..5 M=2..6 MTP + suffix hybrid, lossless 384/384 & code 256/256, hybrid 168.4/169.0/176.2/174.5 tok/s, code 211-240, 32K fp8 15.09 GiB, B=4 318.5/321.4, 630 HIP 0 spills, pytest 28 pass. | `exp_opt/exp_opt135/README.md` |
 | Phase 8E | exp136 | Pure-BF16 chunked prefill: strict parity v127/v128 T128/T2048 chunk256/512, 2K/8K **2334.4/2732.7** and **2394.2/2760.8** tok/s, 8K peak 14.363 GiB, 128K NIAH exact, 706 HIP 0 spills, pytest 32 pass. | `exp_opt/exp_opt136/README.md` |
 | Phase 9A | exp137 | Cleanup +83.25 GiB; Engram `auto|ram|nvme` bit-exact max_abs 0; DFlash-2 8-step cos 0.999908, draft 2.90 ms/block; 384/384 x 3 modes x 2 ckpts, MC TV<=0.011; DSpark Overall 164.9/168.2/176.3/171.1 req tok/s (code 267.5-288.0), 32K INT4 14.398 GiB, B4 335.8/339.2, 2K/8K 2341.9/2722.0/2390.6/2763.8, SSE + 788 HIP 0 spills + pytest pass. | `exp_opt/exp_opt137/README.md` |
+| Phase 10A | exp138 | **Muse-Glimmer-1.5-30B** 2.5bpw WELQ (52L dense, <= Honkware bytes, 416/416 bit_error 0); vs Honkware KL 0.091895 vs 0.103197 (domain wins 10/11); FP32 parity 256/256; K=0 25.9/23.0 tok/s; DFlash-2 4bpw assistant lossless 256/256 x2, MC TV 0.000000, emit 18.4 tok/s; 64K INT4 11.88 GiB; SSE + 840 HIP 0 spills + pytest pass. | `exp_opt/exp_opt138/README.md` |
 
 ## Status and honest limitations
 
-- Latest results: exp137 Phase 9A: cleanup +83.25 GiB, Engram auto ram/nvme bit-exact, DFlash-2
-  draft local 395M BF16 (8-step cos>=0.9999; draft 2.90 ms/block target miss), lossless 384/384
-  x 3 modes x 2 ckpts + N=2000 MC pass, DSpark code-edit 267.5-288.0 tok/s PASS; Overall speed vs
-  exp135 hybrid and >=210 emitted target reported honestly in exp137 gate table; 32K INT4
-  14.40 GiB, B=4 335.8/339.2, prefill 2K/8K 2341.9/2722.0 and 2390.6/2763.8 tok/s, live SSE,
-  788 HIP funcs 0 spills/priv, pytest 33 allfast + 3 GPU pass, protected assets unchanged.
+- Latest results: exp138 Phase 10A Muse-Glimmer-1.5-30B 2.5bpw WELQ: 52 layers/416 matrices
+  bit_error 0, strict Honkware tensor ceilings, quality vs Honkware KL 0.091895 vs 0.103197 (honest miss: PPL miss (Mean KL/Median KL/Top-1 win)), FP32 parity 256/256, K=0 23.01 tok/s @2K peak 8.631 GiB, DFlash-2 lossless x2 modes + MC TV 0.000000, 64K INT4 11.885 GiB, SSE + 840 HIP 0 spills + pytest pass.
 - Mia v3-12GB full eval and live decode remain unmeasured by the explicit Step 0.1
   ≥40 GiB free-disk rule; its metadata ceilings equal Mia v2-12GB.
 - Calibration-domain balance is zero-sum (WT2 ↔ C4 ↔ LAMBADA); H_cal SQNR wins do not
   reliably transfer to held-out PPL/KLD, so all decisions use end-to-end paired eval.
-- Protected assets (exp137): v127/v128 snapshots byte/mtime identical (47/47 files incl. WELQ-Engram-v2 + INT6 lm_head),
+- Protected assets (exp138): v127/v128 snapshots byte/mtime identical (47/47 files incl. WELQ-Engram-v2 + INT6 lm_head),
   `mtp_welq.pt` MD5 `3daf20e4f3618781fcfceda39dbce2e9`, `vision_welq.pt` MD5 `23db3f26649d4aed0485fa40c8f5e43e`,
-  v95 MD5 `d61571d4b6bd044944ffb57624b7d65d` unchanged. Exp137 cleaned superseded exp_opt101-119 work trees;
-  v118 work/tcache and exp113/v113 work were superseded/deleted by the cleanup policy (v127/v128/v95 intact).
+  v95 MD5 `d61571d4b6bd044944ffb57624b7d65d` unchanged; exp138 touched only welq/ models/engine/kernels/new tests + exp_opt138.
 
 ## License
 

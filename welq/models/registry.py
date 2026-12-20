@@ -59,3 +59,45 @@ def tensor_meta(header_entry: dict) -> dict:
     nbytes = params * DTYPE_BYTES[dtype]
     return dict(shape=shape, dtype=dtype, params=params, bf16_bytes=nbytes,
                 col256_compatible=col256_compatible(shape))
+
+
+# ---------------- multi-architecture runtime dispatch (exp138) ----------------
+MODEL_FAMILIES = ('qwen4_moe', 'muse_glimmer_dense')
+
+
+def detect_model_family(checkpoint_dir) -> str:
+    """Read welq_config.json model_family; legacy checkpoints default to qwen4_moe."""
+    import json
+    from pathlib import Path
+    p = Path(checkpoint_dir) / 'welq_config.json'
+    if p.exists():
+        fam = json.loads(p.read_text()).get('model_family')
+        if fam:
+            if fam not in MODEL_FAMILIES:
+                raise ValueError(f'unknown model_family {fam!r} in {p}')
+            return str(fam)
+    return 'qwen4_moe'
+
+
+def load_family_tokenizer(checkpoint_dir, model_dir=None):
+    import json
+    from pathlib import Path
+    fam = detect_model_family(checkpoint_dir)
+    if fam == 'muse_glimmer_dense':
+        from transformers import AutoTokenizer
+        cfg = json.loads((Path(checkpoint_dir) / 'welq_config.json').read_text())
+        tdir = Path(model_dir) if model_dir else (Path(checkpoint_dir) / cfg.get('tokenizer_subdir', 'tokenizer'))
+        return AutoTokenizer.from_pretrained(str(tdir)), tdir
+    from welq.eval.qwen4_chat import load_qwen4_tokenizer
+    from welq.engine.qwen4_engine import resolve_model_dir
+    md = resolve_model_dir(Path(checkpoint_dir), model_dir)
+    return load_qwen4_tokenizer(md), md
+
+
+def create_engine(checkpoint_dir, **kwargs):
+    fam = detect_model_family(checkpoint_dir)
+    if fam == 'muse_glimmer_dense':
+        from welq.engine.muse_engine import MuseEngine
+        return MuseEngine(checkpoint_dir, **kwargs), fam
+    from welq.engine.qwen4_engine import Qwen4Engine
+    return Qwen4Engine(checkpoint_dir, **kwargs), fam

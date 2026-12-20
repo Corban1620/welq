@@ -1,0 +1,1 @@
+{"dequant_max_abs_diff": 0.00024414, "dequant_pass": true, "first_logit_cos": 0.9999879, "kind": "prefill_unit138", "next8_lm": [67072, 1278, 290, 37463, 10877, 26, 589, 7202], "next8_match": 8, "next8_seq": [67072, 1278, 290, 37463, 10877, 26, 589, 7202], "pass_all": true, "prompt_tokens": 4}

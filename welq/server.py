@@ -1641,6 +1641,10 @@ def main(argv=None):
     ap.add_argument('--max-batch', type=int, default=1, choices=[1, 2, 3, 4],
                     help='Continuous-batching slot capacity (1 = single-stream only; 2..4 enables multi-slot batching)')
     args = ap.parse_args(argv)
+    from welq.models.registry import detect_model_family
+    if detect_model_family(args.checkpoint) == 'muse_glimmer_dense':
+        from welq.engine.muse_server import run_muse_server
+        return run_muse_server(args)
     srv = WELQServer(args)
     srv.run()
     return 0

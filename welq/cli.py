@@ -163,6 +163,10 @@ def _run_cmd(args):
         raise SystemExit('--max-tokens must be in [1, 4096]')
     if not (128 <= args.max_ctx <= 266240):
         raise SystemExit('--max-ctx must be in [128, 266240]')
+    from welq.models.registry import detect_model_family
+    if detect_model_family(args.checkpoint) == 'muse_glimmer_dense':
+        from welq.engine.muse_cli import run_muse_cli
+        return run_muse_cli(args)
     from welq.engine.qwen4_engine import Qwen4Engine, resolve_model_dir
     model_dir = resolve_model_dir(Path(args.checkpoint), args.model_dir)
     tok = _load_tok(model_dir)
@@ -280,6 +284,10 @@ def _run_cmd(args):
 def _chat_cmd(args):
     if not (128 <= args.max_ctx <= 266240):
         raise SystemExit('--max-ctx must be in [128, 266240]')
+    from welq.models.registry import detect_model_family
+    if detect_model_family(args.checkpoint) == 'muse_glimmer_dense':
+        from welq.engine.muse_cli import run_muse_cli
+        return run_muse_cli(args)
     from welq.engine.qwen4_engine import Qwen4Engine, resolve_model_dir
     model_dir = resolve_model_dir(Path(args.checkpoint), args.model_dir)
     tok = _load_tok(model_dir)
