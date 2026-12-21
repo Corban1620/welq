@@ -46,7 +46,7 @@ Measured on RX 9070 XT / gfx1201 (16 GB). Full tables and gate evidence: `exp_op
 - **Rebuild:** `cal_sc_nemotron` zero-leakage on-policy calibration (196,608 on-policy tokens; 161,341 generated), global `{2.0,2.5,3.0,3.5,4.0}` bpw allocation + `P4aB16`, 52/52 `bit_error 0`, 5888 repack equal, zero-pickle/zero-sidecar, tensor bytes **12,910,207,364 <= 12,954,361,172**.
 - **Quality:** Mean KL **0.025415** / Median **0.002376** / Top-1 **95.089%** vs Honkware SC H5 0.023591/0.002082/95.556% and EXL3 3.0bpw 0.036521; domain KL wins **5/11 vs SC, 11/11 vs EXL3** -> quality gate **MISS**.
 - **Engine:** exact-FP32 parity **128/128** (min cos 0.99999928); K=0 **129.02/127.21/122.52 tok/s** @128/2K/8K (peak 12.318 GiB); prefill **2220.68/3194.84 tok/s**; 128K INT4 NIAH **2/3** (peak 14.359 GiB); **100 HIP funcs 0 spills/priv**; pytest 7+1+56 pass.
-- **Gates:** K=0 PASS, prefill PASS, NIAH MISS, TTFT PASS, protected 10/10 unchanged, disk free 70.40 GiB, cleanup PASS.
+- **Gates:** K=0 PASS, prefill PASS, NIAH MISS, TTFT PASS, protected 10/10 unchanged, disk free 72.13 GiB, cleanup PASS.
 - **Honest notes:** BF16 long-prefill vs FP32 decode cos 0.9957 / greedy 30/32 (MoE routing flips; T<=48 short route exact 32/32); Col128 5.0 lm_head not run (k=10/L>=10, Wbits=20 infeasible); 2.0 bpw RMS<=40% fallbacks 0. Full evidence: [`exp_opt/exp_opt140/README.md`](exp_opt/exp_opt140/README.md).
 
 ## How it works
