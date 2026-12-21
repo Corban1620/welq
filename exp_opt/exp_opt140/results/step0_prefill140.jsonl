@@ -1,0 +1,5 @@
+{"T": 32, "argmax_match": 1, "greedy32": 32, "greedy_total": 32, "kind": "prefill_parity140", "logits_cos": 0.9999998807907104, "mode": "short_decode_route", "prefill_vs_decode_cos": 0.9999998807907104}
+{"T": 128, "argmax_match": 1, "greedy32": 30, "greedy_total": 32, "kind": "prefill_parity140", "logits_cos": 0.9956529140472412, "mode": "bf16_prefill_forward", "prefill_vs_decode_cos": 0.9956529140472412}
+{"T": 32, "kind": "prefill_speed140", "ms_per_tok": 6.496, "peak_alloc_gib": 12.523, "peak_reserved_gib": 12.811, "tok_s": 153.94, "wall_s": 0.2079}
+{"T": 2048, "kind": "prefill_speed140", "ms_per_tok": 0.452, "peak_alloc_gib": 12.716, "peak_reserved_gib": 12.889, "tok_s": 2214.83, "wall_s": 0.9247}
+{"T": 8192, "kind": "prefill_speed140", "ms_per_tok": 0.309, "peak_alloc_gib": 13.579, "peak_reserved_gib": 14.096, "tok_s": 3238.04, "wall_s": 2.5299}

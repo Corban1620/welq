@@ -238,7 +238,7 @@ def bcd_batch(codec: Col128Codec, U: torch.Tensor, ctx: dict, W_hf: torch.Tensor
     nt = M // 128
     dev = U.device
     su2 = su_eff.float().square()
-    V = V0.clone()
+    V = V0
     active = torch.ones(E, dtype=torch.bool, device=dev)
     if rms_limit is None:
         rms_limit = torch.full((E,), RLIM_FLOOR, device=dev)
@@ -347,6 +347,7 @@ def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int
         H = spectral_balance_H_batched(H, p_bal)
     E, M, N = W.shape
     ctx = build_ctx_batch(W, H, blk=blk, blk_out=blk_out, mult=mult)
+    ctx.pop('W_rot0', None); ctx.pop('U_star', None)
     Delta = select_delta_batch(codec, ctx['U'])
     t_delta = time.time() - t_all
     # Iter0 with fixed damp; if any expert exceeds cap, retry at larger damp.

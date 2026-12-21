@@ -9,7 +9,7 @@ import torch.nn.functional as F
 from welq.io.checkpoint import load_struct_safetensors
 from welq.models.nemotron_h import (NemotronConfig, HIDDEN, MAMBA_DIM, SHARED_INTER, MOE_INTER,
                                     VOCAB, N_EXPERTS, DT_ROWS)
-from welq.codebooks.col256 import make_emit, emit_to_half2_u32
+from welq.codebooks.col256 import make_emit, emit_to_half2_u32, build_lut
 from welq.quant.col128_quant import deterministic_signs
 from welq.quant.nemotron_packed import pack_int5_rows, unpack_int5_rows
 from welq.kernels.nemotron_decode import get_nemotron_ext
@@ -58,16 +58,39 @@ class NemotronEngine:
         self.embed_u16 = nl['embed_tokens'].to(self.dev, dtype=torch.bfloat16).contiguous().view(torch.uint16)
         self.final_norm = nl['final_norm'].to(self.dev, dtype=torch.float32).contiguous()
         del nl
-        lm = load_struct_safetensors(self.ckpt / 'lm_head_int5.safetensors')
-        self.lm_payload = lm['payload'].to(self.dev, dtype=torch.uint8).contiguous()
-        self.lm_scales_u16 = lm['scales'].to(self.dev, dtype=torch.float16).contiguous().view(torch.uint16)
+        lm_meta = self.wcfg.get('lm_head', {})
+        self.lm_format = str(lm_meta.get('format', 'int5_row_symmetric'))
+        lm_file = lm_meta.get('file', 'lm_head_int5.safetensors')
+        lm = load_struct_safetensors(self.ckpt / lm_file)
+        if self.lm_format == 'col128_trellis':
+            self.lm_packed = lm['packed'].to(self.dev, dtype=torch.uint16).contiguous()
+            self.lm_su_u16 = lm['su'].to(self.dev, dtype=torch.float16).contiguous().view(torch.uint16)
+            self.lm_sv_u16 = lm['sv'].to(self.dev, dtype=torch.float16).contiguous().view(torch.uint16)
+            self.lm_delta = float(lm['Delta'].float().reshape(-1)[0].item())
+            self.lm_k = int(lm_meta['k'])
+            assert self.lm_k == 8 and int(lm_meta['L']) == 8, (self.lm_k, lm_meta['L'])
+            self.lm_ntr = VOCAB // 128; self.lm_ncg = HIDDEN // 8
+            self.lm_part = torch.zeros(VOCAB, dtype=torch.float32, device=self.dev)
+            self.din_lm = deterministic_signs(HIDDEN, 42, self.dev)
+            self.dout_lm = deterministic_signs(VOCAB, 42, self.dev)
+            self.lm_idx = torch.zeros(6, dtype=torch.int32, device=self.dev)
+            self.lm_payload = None; self.lm_scales_u16 = None
+        else:
+            self.lm_payload = lm['payload'].to(self.dev, dtype=torch.uint8).contiguous()
+            self.lm_scales_u16 = lm['scales'].to(self.dev, dtype=torch.float16).contiguous().view(torch.uint16)
+            assert self.lm_format in ('int5_row_symmetric', 'int6_row_symmetric'), self.lm_format
         del lm
-        # direct pair table 14-bit (2.5 L9K5 and 3.0 L8K6 share Wbits=14)
-        emit, _ = make_emit(6, 8, 1024)
-        tab_np = emit_to_half2_u32(emit)
-        emit2, _ = make_emit(5, 9, 1024)
-        assert np.array_equal(tab_np, emit_to_half2_u32(emit2))
-        self.tab = torch.from_numpy(np.ascontiguousarray(tab_np)).to(self.dev)
+        # combined pair tables: 14-bit (2.0/2.5/3.0 share Wbits=14), 15-bit (3.5), 16-bit (4.0)
+        e4, _ = make_emit(4, 10, 1024)
+        e5, _ = make_emit(5, 9, 1024)
+        e6, _ = make_emit(6, 8, 1024)
+        tab14 = emit_to_half2_u32(e6)
+        assert np.array_equal(tab14, emit_to_half2_u32(e5))
+        assert np.array_equal(tab14, emit_to_half2_u32(e4))
+        tabs = [tab14] + [emit_to_half2_u32(make_emit(k, 8, 1024)[0]) for k in (7, 8)]
+        assert [len(t) for t in tabs] == [16384, 32768, 65536]
+        self.tab = torch.from_numpy(np.ascontiguousarray(np.concatenate(tabs))).to(self.dev)
+        self.lut = torch.from_numpy(np.ascontiguousarray(build_lut(1024).view(np.uint16).copy())).to(self.dev).contiguous()
         # deterministic signs
         self.din_up = deterministic_signs(HIDDEN, 42, self.dev)
         self.dout_up = deterministic_signs(1920, 42, self.dev)
@@ -230,19 +253,26 @@ class NemotronEngine:
                 e.int8_gemv(d['shared_down_q'], d['shared_down_s'], self.su_out, self.moe_shared, HIDDEN, SHARED_INTER, 0)
                 e.col128_prep_x(self.hnorm, self.din_up, d['up_sv'], self.top_idx, self.xrot_up, HIDDEN, 0)
                 e.col128_dot(d['up_packed'], d['up_offs'], self.top_idx, d['up_k'], d['up_l'],
-                             self.xrot_up, self.part_up, 15, HIDDEN // 8, 1920, 8, HIDDEN, self.tab)
+                             self.xrot_up, self.part_up, 15, HIDDEN // 8, 1920, 8, HIDDEN, self.tab, self.lut)
                 e.col128_row_transform(self.part_up, d['up_su'], d['up_delta'], self.top_idx,
                                        self.dout_up, self.dummy_w, self.x_down, 1920, 8, 0, 1856, 1920)
                 e.col128_prep_x(self.x_down, self.din_down, d['down_sv'], self.top_idx,
                                 self.xrot_down, 1920, 1)
                 e.col128_dot(d['down_packed'], d['down_offs'], self.top_idx, d['down_k'], d['down_l'],
-                             self.xrot_down, self.part_down, HIDDEN // 128, 1920 // 8, HIDDEN, 8, 1920, self.tab)
+                             self.xrot_down, self.part_down, HIDDEN // 128, 1920 // 8, HIDDEN, 8, 1920, self.tab, self.lut)
                 e.col128_row_transform(self.part_down, d['down_su'], d['down_delta'], self.top_idx,
                                        self.dout_down, self.dummy_w, self.moe_ye, HIDDEN, 8, 1, HIDDEN, HIDDEN)
                 e.moe_reduce(self.moe_shared, self.moe_ye, self.top_w, self.moe_out, HIDDEN)
                 e.add_inplace(self.hidden, self.moe_out, HIDDEN)
         e.rmsnorm(self.hidden, self.final_norm, self.hnorm, HIDDEN, eps)
-        e.int5_gemv(self.lm_payload, self.lm_scales_u16, self.hnorm, self.logits, VOCAB, HIDDEN)
+        if self.lm_format == 'col128_trellis':
+            e.col128_prep_x(self.hnorm, self.din_lm, self.lm_sv_u16, self.lm_idx, self.xrot_up, HIDDEN, 0)
+            e.col128_dense_dot_k8(self.lm_packed, self.xrot_up, self.lm_part, self.lm_ntr, self.lm_ncg, HIDDEN, self.lut)
+            e.col128_dense_row_transform(self.lm_part, self.lm_su_u16, self.dout_lm, self.logits, self.lm_ntr, self.lm_delta)
+        elif self.lm_format == 'int6_row_symmetric':
+            e.int6_gemv(self.lm_payload, self.lm_scales_u16, self.hnorm, self.logits, VOCAB, HIDDEN)
+        else:
+            e.int5_gemv(self.lm_payload, self.lm_scales_u16, self.hnorm, self.logits, VOCAB, HIDDEN)
 
     def reset_state(self):
         for d in self.mamba_layers:

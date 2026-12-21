@@ -179,3 +179,62 @@ def unpack_int5_rows_fp32(payload, scales, chunk=4096):
         vals = torch.where(vals >= 16, vals - 32, vals)
         deq[r0:r1] = vals.float() * scales[r0:r1].float()[:, None]
     return deq
+
+# ---------------- INT6 lm_head (row-symmetric, 6-bit) ----------------
+def pack_int6_rows(W, chunk=2048):
+    """W [V,H] (H%8==0) -> payload uint8 [V,H*6//8], scale fp16 [V], deq bf16 [V,H]."""
+    V, H = W.shape
+    assert H % 8 == 0 and (H * 6) % 8 == 0
+    ngrp = H // 8; rb = ngrp * 6
+    payload = torch.empty((V, rb), dtype=torch.uint8)
+    scales = torch.empty((V,), dtype=torch.float16)
+    deq = torch.empty((V, H), dtype=torch.bfloat16)
+    shifts = torch.arange(8, dtype=torch.int64) * 6
+    byte_shifts = torch.arange(6, dtype=torch.int64) * 8
+    for r0 in range(0, V, chunk):
+        r1 = min(V, r0 + chunk)
+        Wc = W[r0:r1].float()
+        amax = Wc.abs().amax(dim=1, keepdim=True).clamp_min(1e-12)
+        sc = (amax / 31.0).half()
+        q = torch.round(Wc / sc.float().clamp_min(1e-12)).clamp(-31, 31).to(torch.int64)
+        qu = (q & 0x3F).reshape(r1 - r0, ngrp, 8)
+        g = (qu * (1 << shifts)).sum(dim=-1)              # [n,ngrp] < 2^48
+        by = ((g.unsqueeze(-1) >> byte_shifts) & 0xFF).to(torch.uint8).reshape(r1 - r0, rb)
+        payload[r0:r1] = by
+        scales[r0:r1] = sc.squeeze(1).cpu()
+        deq[r0:r1] = (q.float() * sc.float()).to(torch.bfloat16)
+    return payload, scales, deq
+
+
+def unpack_int6_rows(payload, scales, chunk=4096):
+    V, rb = payload.shape
+    assert rb % 6 == 0
+    ngrp = rb // 6; H = ngrp * 8
+    deq = torch.empty((V, H), dtype=torch.bfloat16)
+    byte_shifts = torch.arange(6, dtype=torch.int64) * 8
+    val_shifts = torch.arange(8, dtype=torch.int64) * 6
+    for r0 in range(0, V, chunk):
+        r1 = min(V, r0 + chunk)
+        p = payload[r0:r1].to(torch.int64).reshape(r1 - r0, ngrp, 6)
+        g = (p * (1 << byte_shifts)).sum(dim=-1)
+        vals = ((g.unsqueeze(-1) >> val_shifts) & 0x3F).reshape(r1 - r0, H)
+        vals = torch.where(vals >= 32, vals - 64, vals)
+        sc = scales[r0:r1].float()[:, None]
+        deq[r0:r1] = (vals.float() * sc).to(torch.bfloat16)
+    return deq
+
+
+def unpack_int6_rows_fp32(payload, scales, chunk=4096):
+    V, rb = payload.shape
+    ngrp = rb // 6; H = ngrp * 8
+    deq = torch.empty((V, H), dtype=torch.float32)
+    byte_shifts = torch.arange(6, dtype=torch.int64) * 8
+    val_shifts = torch.arange(8, dtype=torch.int64) * 6
+    for r0 in range(0, V, chunk):
+        r1 = min(V, r0 + chunk)
+        p = payload[r0:r1].to(torch.int64).reshape(r1 - r0, ngrp, 6)
+        g = (p * (1 << byte_shifts)).sum(dim=-1)
+        vals = ((g.unsqueeze(-1) >> val_shifts) & 0x3F).reshape(r1 - r0, H)
+        vals = torch.where(vals >= 32, vals - 64, vals)
+        deq[r0:r1] = vals.float() * scales[r0:r1].float()[:, None]
+    return deq

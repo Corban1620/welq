@@ -1,0 +1,5 @@
+{"free_gib": 59.8576, "kind": "disk_free_before140", "ts": 1797792517.629414}
+{"blob_bytes": 12957325996, "kind": "delete_honk_cache140", "tag": "models--Honkware--Nemotron-Labs-Cascade-3-30B-A3B-exl3-3.0bpw"}
+{"blob_bytes": 12957240089, "kind": "delete_honk_cache140", "tag": "models--Honkware--Nemotron-Labs-Cascade-3-30B-A3B-exl3-SC-3.0bpw-H5"}
+{"deleted": [{"blob_bytes": 12957325996, "tag": "models--Honkware--Nemotron-Labs-Cascade-3-30B-A3B-exl3-3.0bpw"}, {"blob_bytes": 12957240089, "tag": "models--Honkware--Nemotron-Labs-Cascade-3-30B-A3B-exl3-SC-3.0bpw-H5"}], "free_after_gib": 79.6571, "free_before_gib": 59.8576, "gate_gib": 82.0, "kind": "disk_gate140", "pass_free": false, "reclaimed_gib": 19.8}
+{"deleted": [{"blob_bytes": 12957325996, "kind": "delete_honk_cache140", "tag": "models--Honkware--Nemotron-Labs-Cascade-3-30B-A3B-exl3-3.0bpw"}, {"blob_bytes": 12957240089, "kind": "delete_honk_cache140", "tag": "models--Honkware--Nemotron-Labs-Cascade-3-30B-A3B-exl3-SC-3.0bpw-H5"}], "free_after_gib": 84.0021, "free_before_gib": 59.8576, "gate_gib": 82.0, "kind": "disk_gate140", "note": "free settled after deletion", "pass_free": true, "reclaimed_gib": 24.145}

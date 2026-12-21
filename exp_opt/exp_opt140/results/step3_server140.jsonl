@@ -1,0 +1,1 @@
+{"kind": "server140", "nonstream_content": "Hello, my dear friend.", "pass_health": true, "pass_nostream": true, "pass_sse": true, "pass_ttft": true, "sse_content": "Hello, my dear friend.", "sse_content2": "Hello, my dear friend.", "ttft_cold_s": 0.2291, "ttft_warm_s": 0.2286}

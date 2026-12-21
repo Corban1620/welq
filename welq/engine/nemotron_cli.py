@@ -65,9 +65,21 @@ def parse_tools(text: str):
 
 
 @torch.no_grad()
+def _prompt_logits(eng, ids):
+    """Short prompts (T<=48) use the native decode graph (131 tok/s); longer use BF16 prefill."""
+    eng.reset_state()
+    if len(ids) <= 48:
+        for tid in ids:
+            eng.step(int(tid), use_graph=True)
+        return eng.logits
+    logits, _h, _t = prefill_forward(eng, ids, write_state=True, return_logits=True)
+    return logits
+
+
+@torch.no_grad()
 def generate_text(eng, tok, ids, max_tokens, temperature=0.0, top_p=0.95, top_k=0, graph=True,
                   stop_ids=()):
-    logits, _h, _t = prefill_forward(eng, ids, write_state=True, return_logits=True)
+    logits = _prompt_logits(eng, ids)
     cur = sample_tok(logits, temperature, top_p, top_k)
     out = []
     for i in range(max_tokens):
@@ -127,8 +139,7 @@ def _server_handle(server_self, req, stream=False):
                          enable_thinking=bool(req.get('enable_thinking', False)))
     ids = [int(x) for x in tok(text, add_special_tokens=False)['input_ids']]
     eng = server_self.eng
-    eng.reset_state()
-    logits, _h, _t = prefill_forward(eng, ids, write_state=True, return_logits=True)
+    logits = _prompt_logits(eng, ids)
     cur = sample_tok(logits, temperature, top_p, top_k)
     eos = int(getattr(tok, 'eos_token_id', 11) or 11)
     cid = 'chatcmpl-' + uuid.uuid4().hex[:16]

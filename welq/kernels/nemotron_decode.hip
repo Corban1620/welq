@@ -12,6 +12,7 @@
 #define DEV_INLINE __device__ __forceinline__
 DEV_INLINE float bf2f(uint16_t b){ uint32_t u=(uint32_t)b<<16; return __uint_as_float(u); }
 DEV_INLINE float h2f(uint16_t b){ __half h=*reinterpret_cast<__half*>(&b); return __half2float(h); }
+DEV_INLINE uint16_t f2bf(float x){ uint32_t u=__float_as_uint(x); u=(u+0x7FFFu+((u>>16)&1u))>>16; return (uint16_t)u; }
 
 __global__ void __launch_bounds__(256) embed_lookup_kernel(const int64_t* __restrict__ tok,
         const uint16_t* __restrict__ emb, float* __restrict__ out, int H){
@@ -298,30 +299,44 @@ __global__ void __launch_bounds__(256) router_logits_kernel(const float* __restr
 
 __global__ void __launch_bounds__(128) router_topk_kernel(const float* __restrict__ logits,
         const float* __restrict__ bias, int32_t* __restrict__ idx, float* __restrict__ weights){
-  __shared__ float s_score[128];
-  __shared__ float s_choice[128];
-  __shared__ int32_t s_used[128];
-  __shared__ int32_t s_sel[6];
+  __shared__ float sv[128];
+  __shared__ int32_t si[128];
+  __shared__ int32_t sel[6];
+  __shared__ float sw[6];
   int tid=threadIdx.x;
   float l=logits[tid];
   float sc=1.f/(1.f+expf(-l));
-  s_score[tid]=sc;
-  s_choice[tid]=sc+bias[tid];
-  s_used[tid]=0;
+  float ch=sc+bias[tid];
+  int used=0;
+  for(int k=0;k<6;k++){
+    float v=used?-1e30f:ch;
+    int ii=tid;
+    #pragma unroll
+    for(int off=16;off>0;off>>=1){
+      float ov=__shfl_xor(v,off); int oi=__shfl_xor(ii,off);
+      if(ov>v || (ov==v && oi<ii)){ v=ov; ii=oi; }
+    }
+    if((tid&31)==0){ sv[tid>>5]=v; si[tid>>5]=ii; }
+    __syncthreads();
+    if(tid<32){
+      float v2=(tid<4)?sv[tid]:-1e30f;
+      int i2=(tid<4)?si[tid]:0x7fffffff;
+      #pragma unroll
+      for(int off=16;off>0;off>>=1){
+        float ov=__shfl_xor(v2,off); int oi=__shfl_xor(i2,off);
+        if(ov>v2 || (ov==v2 && oi<i2)){ v2=ov; i2=oi; }
+      }
+      if(tid==0) sel[k]=i2;
+    }
+    __syncthreads();
+    if(tid==sel[k]){ used=1; sw[k]=sc; }
+  }
   __syncthreads();
   if(tid==0){
     float wsum=0.f;
-    for(int k=0;k<6;k++){
-      int best=0; float bv=-1e30f;
-      for(int e=0;e<128;e++){
-        if(s_used[e]) continue;
-        float c=s_choice[e];
-        if(c>bv){ bv=c; best=e; }
-      }
-      s_sel[k]=best; s_used[best]=1; wsum+=s_score[best];
-    }
+    for(int k=0;k<6;k++) wsum+=sw[k];
     float inv=2.5f/(wsum+1e-20f);
-    for(int k=0;k<6;k++){ idx[k]=s_sel[k]; weights[k]=s_score[s_sel[k]]*inv; }
+    for(int k=0;k<6;k++){ idx[k]=sel[k]; weights[k]=sw[k]*inv; }
   }
 }
 
@@ -378,11 +393,73 @@ DEV_INLINE void col128_dot_body(const uint32_t* __restrict__ prow, const float* 
   for(int i=0;i<8;i++) po[i]=acc[i];
 }
 
+DEV_INLINE uint64_t extract_bits_w(const uint32_t* w, int nwords, int bit, int width){
+  int wi=bit>>5, off=bit&31;
+  uint64_t v=(wi<nwords)?((uint64_t)w[wi]>>off):0ULL;
+  if(wi+1<nwords) v|=((uint64_t)w[wi+1])<<(32-off);
+  return v&((1ULL<<width)-1ULL);
+}
+
+DEV_INLINE uint32_t emit_hash_u32(uint32_t W, const uint16_t* __restrict__ lut){
+  uint32_t h = W * 0x2C1B3C6Du;
+  h ^= h >> 16;
+  uint32_t b0 = (h >> 24) & 0xFFu;
+  uint32_t b1 = (h >> 16) & 0xFFu;
+  uint32_t m0 = ((b0 & 127u) << 3) | ((h >> 13) & 7u);
+  uint32_t m1 = ((b1 & 127u) << 3) | ((h >> 10) & 7u);
+  uint32_t v0 = (uint32_t)lut[m0] ^ ((b0 & 0x80u) ? 0x8000u : 0u);
+  uint32_t v1 = (uint32_t)lut[m1] ^ ((b1 & 0x80u) ? 0x8000u : 0u);
+  return v0 | (v1 << 16);
+}
+
+template<int K,int L>
+DEV_INLINE void col128_dot_body_g(const uint32_t* __restrict__ prow, const float* __restrict__ xrot,
+        const uint16_t* __restrict__ lut, float* __restrict__ part,
+        int tr, int seg, int sk, int ncg, int M, int lane16, int prev_lane, int slot, int N){
+  constexpr int BP=4*K;
+  constexpr uint32_t WMASK=(1u<<(L+K))-1u;
+  float acc[8];
+  #pragma unroll
+  for(int i=0;i<8;i++) acc[i]=0.f;
+  int base=ncg/sk, rem=ncg-base*sk;
+  int cg0=seg*base+(seg<rem?seg:rem);
+  int cg1=cg0+base+(seg<rem?1:0);
+  for(int cg=cg0; cg<cg1; cg++){
+    const uint32_t* p=prow+((size_t)cg*16+lane16)*K;
+    uint32_t w[K], pw[K];
+    #pragma unroll
+    for(int j=0;j<K;j++) w[j]=p[j];
+    #pragma unroll
+    for(int j=0;j<K;j++) pw[j]=ds_prev(w[j],prev_lane);
+    #pragma unroll
+    for(int c=0;c<8;c++){
+      uint64_t segv=extract_bits_w(w,K,c*BP,BP);
+      uint64_t prev=extract_bits_w(pw,K,c*BP,BP);
+      uint64_t bits=(segv<<L)|(prev>>(BP-L));
+      float xe=xrot[slot*N+cg*8+c];
+      #pragma unroll
+      for(int sl=0;sl<4;sl++){
+        uint32_t Wd=(uint32_t)((bits>>(sl*K))&(uint64_t)WMASK);
+        uint32_t wb=emit_hash_u32(Wd,lut);
+        __half2 hv=*reinterpret_cast<const __half2*>(&wb);
+        float2 f=__half22float2(hv);
+        acc[sl*2+0]=fmaf(f.x,xe,acc[sl*2+0]);
+        acc[sl*2+1]=fmaf(f.y,xe,acc[sl*2+1]);
+      }
+    }
+  }
+  int row0=tr*128+lane16*8;
+  float* po=part+((size_t)(slot*sk+seg)*M)+row0;
+  #pragma unroll
+  for(int i=0;i<8;i++) po[i]=acc[i];
+}
+
 __global__ void __launch_bounds__(128) col128_dot_kernel(const uint16_t* __restrict__ packed_all,
         const int64_t* __restrict__ offs, const int32_t* __restrict__ idx,
         const int32_t* __restrict__ karr, const int32_t* __restrict__ larr,
         const float* __restrict__ xrot, float* __restrict__ part,
-        int ntr, int ncg, int M, int sk, int N, const uint32_t* __restrict__ tab){
+        int ntr, int ncg, int M, int sk, int N, const uint32_t* __restrict__ tab,
+        const uint16_t* __restrict__ lut){
   __shared__ uint32_t s_tab[16384];
   int tid=threadIdx.x;
   for(int i=tid;i<16384;i+=128) s_tab[i]=tab[i];
@@ -399,8 +476,11 @@ __global__ void __launch_bounds__(128) col128_dot_kernel(const uint16_t* __restr
     int e=idx[slot];
     int k=karr[e];
     const uint32_t* prow=(const uint32_t*)(packed_all + offs[e]) + (size_t)tr*ncg*16*k;
-    if(k==5) col128_dot_body<5,9>(prow,xrot,s_tab,part,tr,seg,sk,ncg,M,lane16,prev_lane,slot,N);
-    else     col128_dot_body<6,8>(prow,xrot,s_tab,part,tr,seg,sk,ncg,M,lane16,prev_lane,slot,N);
+    if(k==4)      col128_dot_body<4,10>(prow,xrot,s_tab,part,tr,seg,sk,ncg,M,lane16,prev_lane,slot,N);
+    else if(k==5) col128_dot_body<5,9>(prow,xrot,s_tab,part,tr,seg,sk,ncg,M,lane16,prev_lane,slot,N);
+    else if(k==6) col128_dot_body<6,8>(prow,xrot,s_tab,part,tr,seg,sk,ncg,M,lane16,prev_lane,slot,N);
+    else if(k==7) col128_dot_body_g<7,8>(prow,xrot,lut,part,tr,seg,sk,ncg,M,lane16,prev_lane,slot,N);
+    else          col128_dot_body_g<8,8>(prow,xrot,lut,part,tr,seg,sk,ncg,M,lane16,prev_lane,slot,N);
   }
 }
 
@@ -541,6 +621,81 @@ DEV_INLINE void col128_dequant_body(const uint16_t* __restrict__ packed,
 }
 
 template<int K,int L>
+DEV_INLINE void col128_dequant_body_g(const uint16_t* __restrict__ packed,
+        const uint16_t* __restrict__ su, const float* __restrict__ dout,
+        const uint16_t* __restrict__ sv, uint16_t* __restrict__ outT,
+        const uint32_t* __restrict__ gtab, int tr, int cg, int ncg, int M, int N,
+        int lane16, int prev_lane, float delta){
+  constexpr int BP=4*K;
+  constexpr uint32_t WMASK=(1u<<(L+K))-1u;
+  const uint32_t* p=(const uint32_t*)(packed + ((size_t)tr*ncg+cg)*16*2*K + (size_t)lane16*2*K);
+  uint32_t w[K], pw[K];
+  #pragma unroll
+  for(int j=0;j<K;j++) w[j]=p[j];
+  #pragma unroll
+  for(int j=0;j<K;j++) pw[j]=ds_prev(w[j],prev_lane);
+  int row0=tr*128+lane16*8;
+  float suv[8], dov[8];
+  #pragma unroll
+  for(int i=0;i<8;i++){ suv[i]=h2f(su[row0+i]); dov[i]=dout[row0+i]; }
+  int col0=cg*8;
+  #pragma unroll
+  for(int c=0;c<8;c++){
+    uint64_t segv=extract_bits_w(w,K,c*BP,BP);
+    uint64_t prev=extract_bits_w(pw,K,c*BP,BP);
+    uint64_t bits=(segv<<L)|(prev>>(BP-L));
+    float b[8];
+    #pragma unroll
+    for(int sl=0;sl<4;sl++){
+      uint32_t Wd=(uint32_t)((bits>>(sl*K))&(uint64_t)WMASK);
+      uint32_t wb=gtab[Wd];
+      __half2 hv=*reinterpret_cast<const __half2*>(&wb);
+      float2 f=__half22float2(hv);
+      b[sl*2+0]=f.x*suv[sl*2+0];
+      b[sl*2+1]=f.y*suv[sl*2+1];
+    }
+    #pragma unroll
+    for(int h=1;h<8;h<<=1){
+      #pragma unroll
+      for(int i=0;i<8;i++){
+        if((i&h)==0){ float u=b[i], v=b[i|h]; b[i]=u+v; b[i|h]=u-v; }
+      }
+    }
+    #pragma unroll
+    for(int st=0;st<4;st++){
+      int xm=1<<st;
+      #pragma unroll
+      for(int i=0;i<8;i++){
+        float oth=__shfl_xor(b[i],xm);
+        float u=b[i];
+        b[i]=(lane16 & xm)?(oth-u):(u+oth);
+      }
+    }
+    float svf=h2f(sv[col0+c]);
+    #pragma unroll
+    for(int i=0;i<8;i++){
+      outT[(size_t)(col0+c)*M+row0+i]=f32_to_bf16_bits(b[i]*0.08838834764831845f*dov[i]*svf*delta);
+    }
+  }
+}
+
+template<int K,int L>
+__global__ void __launch_bounds__(256) dequant_col128_wprime_global_kernel(const uint16_t* __restrict__ packed,
+        const uint16_t* __restrict__ su, const float* __restrict__ dout,
+        const uint16_t* __restrict__ sv, uint16_t* __restrict__ outT,
+        int M, int N, float delta, const uint32_t* __restrict__ gtab){
+  int tid=threadIdx.x;
+  int lane16=tid&15;
+  int half=tid&16;
+  int prev_lane=half | ((lane16-1)&15);
+  int group=tid>>4;
+  int ncg=N>>3;
+  int cg=blockIdx.y*16+group;
+  if(cg>=ncg) return;
+  col128_dequant_body_g<K,L>(packed,su,dout,sv,outT,gtab,blockIdx.x,cg,ncg,M,N,lane16,prev_lane,delta);
+}
+
+template<int K,int L>
 __global__ void __launch_bounds__(256) dequant_col128_wprime_kernel(const uint16_t* __restrict__ packed,
         const uint16_t* __restrict__ su, const float* __restrict__ dout,
         const uint16_t* __restrict__ sv, uint16_t* __restrict__ outT,
@@ -582,6 +737,108 @@ __global__ void __launch_bounds__(256) int5_gemv_kernel(const uint8_t* __restric
   }
   for(int off=16;off>0;off>>=1) acc+=__shfl_xor(acc,off);
   if(lane==0) logits[row]=acc*h2f(scales[row]);
+}
+
+__global__ void __launch_bounds__(256) int6_gemv_kernel(const uint8_t* __restrict__ payload,
+        const uint16_t* __restrict__ scales, const float* __restrict__ x,
+        float* __restrict__ logits, int V, int H){
+  int warp=threadIdx.x>>5, lane=threadIdx.x&31;
+  int row=blockIdx.x*8+warp; if(row>=V) return;
+  int rb=H*6/8;
+  int ngrp=H/8;
+  const uint8_t* pr=payload+(int64_t)row*rb;
+  float acc=0.f;
+  for(int g=lane;g<ngrp;g+=32){
+    const uint8_t* b=pr+g*6;
+    uint64_t v=(uint64_t)b[0] | ((uint64_t)b[1]<<8) | ((uint64_t)b[2]<<16) |
+               ((uint64_t)b[3]<<24) | ((uint64_t)b[4]<<32) | ((uint64_t)b[5]<<40);
+    #pragma unroll
+    for(int i=0;i<8;i++){
+      int q=(int)((v>>(i*6))&63u);
+      if(q>=32) q-=64;
+      acc+=(float)q*x[g*8+i];
+    }
+  }
+  for(int off=16;off>0;off>>=1) acc+=__shfl_xor(acc,off);
+  if(lane==0) logits[row]=acc*h2f(scales[row]);
+}
+
+// ---------------- exp140 prefill fused Hadamard kernels ----------------
+// Normalized Sylvester Hadamard on 128-element blocks in shared memory.
+DEV_INLINE void had128_block(float* s, int d){
+  float v=s[d];
+  for(int h=1; h<128; h<<=1){
+    __syncthreads();
+    float o=s[d^h];
+    __syncthreads();
+    v=(d&h)?(o-v):(v+o);
+    s[d]=v;
+  }
+}
+
+// xrot_up = had_lastdim(x * din) -> BF16 [T, N], N multiple of 128.
+__global__ void __launch_bounds__(128) prefill_had_in_kernel(const uint16_t* __restrict__ x,
+        const float* __restrict__ din, uint16_t* __restrict__ out, int T, int N){
+  int b=blockIdx.x; int t=blockIdx.y; int d=threadIdx.x;
+  if(t>=T) return;
+  __shared__ float s[128];
+  int col=b*128+d;
+  s[d]=bf2f(x[(int64_t)t*N+col])*din[col];
+  had128_block(s,d);
+  out[(int64_t)t*N+col]=f2bf(s[d]*0.08838834764831845f);
+}
+
+// MoE down input: v = relu2(y[:, :active]) padded to M, * din, Hadamard128 -> BF16 [n, M].
+__global__ void __launch_bounds__(128) prefill_moe_down_had_kernel(const uint16_t* __restrict__ y,
+        const float* __restrict__ din, uint16_t* __restrict__ out, int n, int M, int active){
+  int b=blockIdx.x; int t=blockIdx.y; int d=threadIdx.x;
+  if(t>=n) return;
+  __shared__ float s[128];
+  int col=b*128+d;
+  float v=0.f;
+  if(col<active){
+    float yv=bf2f(y[(int64_t)t*M+col]);
+    yv=yv>0.f?yv:0.f;
+    v=yv*yv*din[col];
+  }
+  s[d]=v;
+  had128_block(s,d);
+  out[(int64_t)t*M+col]=f2bf(s[d]*0.08838834764831845f);
+}
+
+// ---------------- exp140 Col128 4.0 bpw dense lm_head GEMV ----------------
+__global__ void __launch_bounds__(128) col128_dense_dot_k8_kernel(const uint16_t* __restrict__ packed,
+        const float* __restrict__ xrot, float* __restrict__ part, int ntr, int ncg, int N,
+        const uint16_t* __restrict__ lut){
+  __shared__ uint16_t s_lut[1024];
+  int tid=threadIdx.x;
+  for(int i=tid;i<1024;i+=128) s_lut[i]=lut[i];
+  __syncthreads();
+  int lane=tid&31, group=tid>>4;
+  int lane16=tid&15, half=lane&16;
+  int prev_lane=half | ((lane16-1)&15);
+  int tr=blockIdx.x*8+group;
+  if(tr>=ntr) return;
+  int M=ntr*128;
+  const uint32_t* prow=(const uint32_t*)packed + (size_t)tr*ncg*16*8;
+  col128_dot_body_g<8,8>(prow,xrot,s_lut,part,tr,0,1,ncg,M,lane16,prev_lane,0,N);
+}
+
+__global__ void __launch_bounds__(128) col128_dense_row_transform_kernel(const float* __restrict__ part,
+        const uint16_t* __restrict__ su, const float* __restrict__ dout,
+        float* __restrict__ out, int ntr, float delta){
+  int tr=blockIdx.x; int tid=threadIdx.x;
+  int m=tr*128+tid;
+  float z=part[m]*delta*h2f(su[m]);
+  __shared__ float s[128];
+  s[tid]=z; __syncthreads();
+  for(int h=1;h<128;h<<=1){
+    float a=s[tid]; float b=s[tid^h];
+    __syncthreads();
+    s[tid]=(tid&h)?(b-a):(a+b);
+    __syncthreads();
+  }
+  out[m]=s[tid]*0.08838834764831845f*dout[m];
 }
 
 // ---------------- host launchers ----------------
@@ -666,13 +923,15 @@ void launch_col128_prep_x(torch::Tensor x, torch::Tensor din, torch::Tensor sv_a
 }
 void launch_col128_dot(torch::Tensor packed_all, torch::Tensor offs, torch::Tensor idx,
                        torch::Tensor karr, torch::Tensor larr, torch::Tensor xrot, torch::Tensor part,
-                       int64_t ntr, int64_t ncg, int64_t M, int64_t sk, int64_t N, torch::Tensor tab){
+                       int64_t ntr, int64_t ncg, int64_t M, int64_t sk, int64_t N, torch::Tensor tab,
+                       torch::Tensor lut){
   int64_t groups=6*ntr*sk;
   int64_t blocks=(groups+7)/8;
   col128_dot_kernel<<<(int)blocks,128,0,cur_stream()>>>((const uint16_t*)packed_all.data_ptr(),
       (const int64_t*)offs.data_ptr(), (const int32_t*)idx.data_ptr(), (const int32_t*)karr.data_ptr(),
       (const int32_t*)larr.data_ptr(), xrot.data_ptr<float>(), part.data_ptr<float>(),
-      (int)ntr,(int)ncg,(int)M,(int)sk,(int)N,(const uint32_t*)tab.data_ptr());
+      (int)ntr,(int)ncg,(int)M,(int)sk,(int)N,(const uint32_t*)tab.data_ptr(),
+      (const uint16_t*)lut.data_ptr());
 }
 void launch_col128_row_transform(torch::Tensor part, torch::Tensor su_all, torch::Tensor delta_all,
                                  torch::Tensor idx, torch::Tensor dout, torch::Tensor weights,
@@ -691,20 +950,62 @@ void launch_moe_reduce(torch::Tensor shared_out, torch::Tensor ye, torch::Tensor
 void launch_dequant_col128_wprime(torch::Tensor packed, torch::Tensor su, torch::Tensor dout,
         torch::Tensor sv, torch::Tensor outT, int64_t M, int64_t N, int64_t k, int64_t L, double delta, torch::Tensor tab){
   int ntr=M/128; int ncg=N/8; dim3 grid(ntr,(ncg+15)/16);
-  if(k==5){
+  const uint32_t* tp=(const uint32_t*)tab.data_ptr();
+  if(k==4){
+    dequant_col128_wprime_kernel<4,10><<<grid,256,0,cur_stream()>>>((const uint16_t*)packed.data_ptr(),
+        (const uint16_t*)su.data_ptr(), dout.data_ptr<float>(), (const uint16_t*)sv.data_ptr(),
+        (uint16_t*)outT.data_ptr(), (int)M,(int)N,(float)delta,tp);
+  } else if(k==5){
     dequant_col128_wprime_kernel<5,9><<<grid,256,0,cur_stream()>>>((const uint16_t*)packed.data_ptr(),
         (const uint16_t*)su.data_ptr(), dout.data_ptr<float>(), (const uint16_t*)sv.data_ptr(),
-        (uint16_t*)outT.data_ptr(), (int)M,(int)N,(float)delta,(const uint32_t*)tab.data_ptr());
-  } else {
+        (uint16_t*)outT.data_ptr(), (int)M,(int)N,(float)delta,tp);
+  } else if(k==6){
     dequant_col128_wprime_kernel<6,8><<<grid,256,0,cur_stream()>>>((const uint16_t*)packed.data_ptr(),
         (const uint16_t*)su.data_ptr(), dout.data_ptr<float>(), (const uint16_t*)sv.data_ptr(),
-        (uint16_t*)outT.data_ptr(), (int)M,(int)N,(float)delta,(const uint32_t*)tab.data_ptr());
+        (uint16_t*)outT.data_ptr(), (int)M,(int)N,(float)delta,tp);
+  } else if(k==7){
+    dequant_col128_wprime_global_kernel<7,8><<<grid,256,0,cur_stream()>>>((const uint16_t*)packed.data_ptr(),
+        (const uint16_t*)su.data_ptr(), dout.data_ptr<float>(), (const uint16_t*)sv.data_ptr(),
+        (uint16_t*)outT.data_ptr(), (int)M,(int)N,(float)delta,tp+16384);
+  } else {
+    dequant_col128_wprime_global_kernel<8,8><<<grid,256,0,cur_stream()>>>((const uint16_t*)packed.data_ptr(),
+        (const uint16_t*)su.data_ptr(), dout.data_ptr<float>(), (const uint16_t*)sv.data_ptr(),
+        (uint16_t*)outT.data_ptr(), (int)M,(int)N,(float)delta,tp+49152);
   }
+}
+void launch_prefill_had_in(torch::Tensor x, torch::Tensor din, torch::Tensor out, int64_t T, int64_t N){
+  dim3 grid((int)(N/128),(int)T);
+  prefill_had_in_kernel<<<grid,128,0,cur_stream()>>>((const uint16_t*)x.data_ptr(), din.data_ptr<float>(),
+      (uint16_t*)out.data_ptr(), (int)T,(int)N);
+}
+void launch_prefill_moe_down_had(torch::Tensor y, torch::Tensor din, torch::Tensor out,
+        int64_t n, int64_t M, int64_t active){
+  dim3 grid((int)(M/128),(int)n);
+  prefill_moe_down_had_kernel<<<grid,128,0,cur_stream()>>>((const uint16_t*)y.data_ptr(),
+      din.data_ptr<float>(), (uint16_t*)out.data_ptr(), (int)n,(int)M,(int)active);
 }
 void launch_int5_gemv(torch::Tensor payload, torch::Tensor scales, torch::Tensor x, torch::Tensor logits,
                       int64_t V, int64_t H){
   int64_t blocks=(V+7)/8;
   int5_gemv_kernel<<<(int)blocks,256,0,cur_stream()>>>((const uint8_t*)payload.data_ptr(),
+      (const uint16_t*)scales.data_ptr(), x.data_ptr<float>(), logits.data_ptr<float>(), (int)V,(int)H);
+}
+void launch_col128_dense_dot_k8(torch::Tensor packed, torch::Tensor xrot, torch::Tensor part,
+        int64_t ntr, int64_t ncg, int64_t N, torch::Tensor lut){
+  int blocks=(int)((ntr+7)/8);
+  col128_dense_dot_k8_kernel<<<blocks,128,0,cur_stream()>>>((const uint16_t*)packed.data_ptr(),
+      xrot.data_ptr<float>(), part.data_ptr<float>(), (int)ntr,(int)ncg,(int)N,
+      (const uint16_t*)lut.data_ptr());
+}
+void launch_col128_dense_row_transform(torch::Tensor part, torch::Tensor su, torch::Tensor dout,
+        torch::Tensor out, int64_t ntr, double delta){
+  col128_dense_row_transform_kernel<<<(int)ntr,128,0,cur_stream()>>>(part.data_ptr<float>(),
+      (const uint16_t*)su.data_ptr(), dout.data_ptr<float>(), out.data_ptr<float>(), (int)ntr, (float)delta);
+}
+void launch_int6_gemv(torch::Tensor payload, torch::Tensor scales, torch::Tensor x, torch::Tensor logits,
+                      int64_t V, int64_t H){
+  int64_t blocks=(V+7)/8;
+  int6_gemv_kernel<<<(int)blocks,256,0,cur_stream()>>>((const uint8_t*)payload.data_ptr(),
       (const uint16_t*)scales.data_ptr(), x.data_ptr<float>(), logits.data_ptr<float>(), (int)V,(int)H);
 }
 
@@ -729,5 +1030,10 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m){
   m.def("col128_row_transform",&launch_col128_row_transform);
   m.def("moe_reduce",&launch_moe_reduce);
   m.def("dequant_col128_wprime",&launch_dequant_col128_wprime);
+  m.def("prefill_had_in",&launch_prefill_had_in);
+  m.def("prefill_moe_down_had",&launch_prefill_moe_down_had);
   m.def("int5_gemv",&launch_int5_gemv);
+  m.def("int6_gemv",&launch_int6_gemv);
+  m.def("col128_dense_dot_k8",&launch_col128_dense_dot_k8);
+  m.def("col128_dense_row_transform",&launch_col128_dense_row_transform);
 }

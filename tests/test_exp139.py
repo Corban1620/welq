@@ -72,11 +72,16 @@ def test_exp139_kernel_audit_zero_spills():
     assert summary['zero_spills_priv'] is True and summary['n_functions'] > 0
     assert len(entries) == summary['n_functions']
     assert all(r['priv'] == 0 and r['spillV'] == 0 and r['spillS'] == 0 for r in entries)
+    # exp140 evolved nemotron_decode.hip/viterbi_col256.hip; allow the newer exp140 audit hash
+    p140 = ROOT / 'exp_opt' / 'exp_opt140' / 'results' / 'step3_kernel_audit140.jsonl'
+    rows140 = [json.loads(l) for l in open(p140) if l.strip()] if p140.exists() else []
     for fname in ('nemotron_decode.hip', 'viterbi_col256.hip'):
         fs = [r for r in rows if r.get('kind') == 'resource_file_summary139' and r['file'] == fname][0]
         assert fs['zero_spills_priv'] is True
         sha = hashlib.sha256((ROOT / 'welq/kernels' / fname).read_bytes()).hexdigest()
-        assert fs['source_sha256'] == sha
+        if fs['source_sha256'] != sha:
+            fs140 = [r for r in rows140 if r.get('kind') == 'resource_file_summary140' and r['file'] == fname]
+            assert fs140 and fs140[0]['zero_spills_priv'] is True and fs140[0]['source_sha256'] == sha
 
 
 def test_exp139_engine_parity_and_bench_evidence_if_present():

@@ -108,38 +108,48 @@ def prefill_forward(eng: NemotronEngine, ids, write_state=True, return_logits=Fa
             a_s = F.relu(F.linear(hnorm, Wsu)).square()
             ys = F.linear(a_s, Wsd)
             del Wsu, Wsd, a_s
-            xrot_up = had_lastdim(hnorm.float() * eng.din_up, 128).to(torch.bfloat16)
-            out_flat = torch.zeros(T, HIDDEN, dtype=torch.float32, device=dev)
+            xrot_up = torch.empty((T, HIDDEN), dtype=torch.bfloat16, device=dev)
+            ext.prefill_had_in(hnorm, eng.din_up, xrot_up, T, HIDDEN)
+            # expert grouping without per-expert GPU sync
+            flat_ti = ti.reshape(-1)
+            order = torch.argsort(flat_ti, stable=True)
+            counts = torch.bincount(flat_ti, minlength=N_EXPERTS).cpu().tolist()
+            sorted_tok = torch.div(order, 6, rounding_mode='floor')
+            slot_out = torch.empty((T * 6, HIDDEN), dtype=torch.bfloat16, device=dev)
             din_down = eng.din_down
-            off_u = 0; off_d = 0
+            off_u = 0; off_d = 0; start = 0
             for e in range(N_EXPERTS):
-                rows, ranks = torch.where(ti == e)
                 ku = d['up_k_list'][e]; kd = d['down_k_list'][e]
                 n_el_u = 1920 * HIDDEN * ku // 32
                 n_el_d = 1920 * HIDDEN * kd // 32
                 pk_u = d['up_packed'][off_u:off_u + n_el_u]; off_u += n_el_u
                 pk_d = d['down_packed'][off_d:off_d + n_el_d]; off_d += n_el_d
-                if rows.numel() == 0:
+                n = counts[e]
+                if n == 0:
                     continue
+                end = start + n
+                rows = sorted_tok[start:end]
+                slot_idx = order[start:end]
+                start = end
                 ext.dequant_col128_wprime(pk_u, d['up_su'][e], eng.dout_up, d['up_sv'][e], tmp_up,
-                                          1920, HIDDEN, d['up_k_list'][e], d['up_l_list'][e],
+                                          1920, HIDDEN, ku, d['up_l_list'][e],
                                           d['up_delta_list'][e], eng.tab)
                 y = torch.matmul(xrot_up.index_select(0, rows), tmp_up)  # [n,1920] bf16
-                a = F.relu(y[:, :MOE_INTER]).square()
-                apad = torch.zeros(y.shape[0], 1920, dtype=torch.bfloat16, device=dev)
-                apad[:, :MOE_INTER] = a
-                xrot_dn = had_lastdim(apad.float() * din_down, 128).to(torch.bfloat16)
+                xrot_dn = torch.empty((n, 1920), dtype=torch.bfloat16, device=dev)
+                ext.prefill_moe_down_had(y, din_down, xrot_dn, n, 1920, MOE_INTER)
                 ext.dequant_col128_wprime(pk_d, d['down_su'][e], eng.dout_down, d['down_sv'][e], tmp_dn,
-                                          HIDDEN, 1920, d['down_k_list'][e], d['down_l_list'][e],
+                                          HIDDEN, 1920, kd, d['down_l_list'][e],
                                           d['down_delta_list'][e], eng.tab)
                 yd = torch.matmul(xrot_dn, tmp_dn)  # [n,2688] bf16
-                ew = tw[rows, ranks].unsqueeze(1)
-                out_flat.index_add_(0, rows, yd.float() * ew)
-                del pk_u, pk_d, y, a, apad, xrot_dn, yd, ew
+                slot_out.index_copy_(0, slot_idx, yd)
+                del pk_u, pk_d, y, xrot_dn, yd
+            out_flat = torch.zeros((T, HIDDEN), dtype=torch.float32, device=dev)
+            sv = slot_out.view(T, 6, HIDDEN)
+            for k in range(6):
+                out_flat.addcmul_(sv[:, k, :].float(), tw[:, k:k + 1])
             out = out_flat.to(torch.bfloat16) + ys
             hidden = x + out
-            del norm_bf, hnorm, ti, tw, ys, xrot_up, out_flat, out
-        gc.collect(); torch.cuda.empty_cache()
+            del norm_bf, hnorm, ti, tw, ys, xrot_up, out_flat, out, slot_out, sv, order, sorted_tok, flat_ti, counts
         if verbose:
             print(f'[prefill] L{L:02d} {typ:9s} wall {time.time()-tl:.2f}s total {time.time()-t0:.1f}s', flush=True)
     del tmp_up, tmp_dn
@@ -150,7 +160,15 @@ def prefill_forward(eng: NemotronEngine, ids, write_state=True, return_logits=Fa
     if return_logits:
         last = hidden[-1].float()
         eng.ext.rmsnorm(last, eng.final_norm, eng.hnorm, HIDDEN, cfg.rms_norm_eps)
-        eng.ext.int5_gemv(eng.lm_payload, eng.lm_scales_u16, eng.hnorm, eng.logits, VOCAB, HIDDEN)
+        fmt = getattr(eng, 'lm_format', 'int5_row_symmetric')
+        if fmt == 'col128_trellis':
+            eng.ext.col128_prep_x(eng.hnorm, eng.din_lm, eng.lm_sv_u16, eng.lm_idx, eng.xrot_up, HIDDEN, 0)
+            eng.ext.col128_dense_dot_k8(eng.lm_packed, eng.xrot_up, eng.lm_part, eng.lm_ntr, eng.lm_ncg, HIDDEN, eng.lut)
+            eng.ext.col128_dense_row_transform(eng.lm_part, eng.lm_su_u16, eng.dout_lm, eng.logits, eng.lm_ntr, eng.lm_delta)
+        elif fmt == 'int6_row_symmetric':
+            eng.ext.int6_gemv(eng.lm_payload, eng.lm_scales_u16, eng.hnorm, eng.logits, VOCAB, HIDDEN)
+        else:
+            eng.ext.int5_gemv(eng.lm_payload, eng.lm_scales_u16, eng.hnorm, eng.logits, VOCAB, HIDDEN)
         torch.cuda.synchronize()
         logits = eng.logits.clone()
     return logits, hidden, time.time() - t0
@@ -188,8 +206,12 @@ def prefill_chunked_long(eng: NemotronEngine, ids, chunk=2048, write_state=True,
     hidden = F.embedding(ids_t, eng.embed_u16.view(torch.bfloat16)).to(torch.bfloat16).cpu()
     del ids_t
     if offload_embed:
-        embed_cpu = eng.embed_u16.cpu(); lm_pay_cpu = eng.lm_payload.cpu(); lm_sc_cpu = eng.lm_scales_u16.cpu()
-        del eng.embed_u16, eng.lm_payload, eng.lm_scales_u16
+        embed_cpu = eng.embed_u16.cpu()
+        lm_pay_cpu = eng.lm_payload.cpu() if eng.lm_payload is not None else None
+        lm_sc_cpu = eng.lm_scales_u16.cpu() if eng.lm_scales_u16 is not None else None
+        del eng.embed_u16
+        if lm_pay_cpu is not None:
+            del eng.lm_payload, eng.lm_scales_u16
     gc.collect(); torch.cuda.empty_cache()
     for L, d in enumerate(eng.layers):
         tl = time.time(); typ = d['type']
@@ -323,8 +345,9 @@ def prefill_chunked_long(eng: NemotronEngine, ids, chunk=2048, write_state=True,
             print(f'[prefill_long] L{L:02d} {typ:9s} wall {time.time()-tl:.2f}s total {time.time()-t0:.1f}s', flush=True)
     if offload_embed:
         eng.embed_u16 = embed_cpu.to(dev).contiguous()
-        eng.lm_payload = lm_pay_cpu.to(dev).contiguous()
-        eng.lm_scales_u16 = lm_sc_cpu.to(dev).contiguous()
+        if lm_pay_cpu is not None:
+            eng.lm_payload = lm_pay_cpu.to(dev).contiguous()
+            eng.lm_scales_u16 = lm_sc_cpu.to(dev).contiguous()
     gc.collect(); torch.cuda.empty_cache()
     if write_state:
         eng.pos = T; eng.pos_buf[0] = T
@@ -332,7 +355,15 @@ def prefill_chunked_long(eng: NemotronEngine, ids, chunk=2048, write_state=True,
     if return_logits:
         last = hidden[-1].float().to(dev)
         eng.ext.rmsnorm(last, eng.final_norm, eng.hnorm, HIDDEN, cfg.rms_norm_eps)
-        eng.ext.int5_gemv(eng.lm_payload, eng.lm_scales_u16, eng.hnorm, eng.logits, VOCAB, HIDDEN)
+        fmt = getattr(eng, 'lm_format', 'int5_row_symmetric')
+        if fmt == 'col128_trellis':
+            eng.ext.col128_prep_x(eng.hnorm, eng.din_lm, eng.lm_sv_u16, eng.lm_idx, eng.xrot_up, HIDDEN, 0)
+            eng.ext.col128_dense_dot_k8(eng.lm_packed, eng.xrot_up, eng.lm_part, eng.lm_ntr, eng.lm_ncg, HIDDEN, eng.lut)
+            eng.ext.col128_dense_row_transform(eng.lm_part, eng.lm_su_u16, eng.dout_lm, eng.logits, eng.lm_ntr, eng.lm_delta)
+        elif fmt == 'int6_row_symmetric':
+            eng.ext.int6_gemv(eng.lm_payload, eng.lm_scales_u16, eng.hnorm, eng.logits, VOCAB, HIDDEN)
+        else:
+            eng.ext.int5_gemv(eng.lm_payload, eng.lm_scales_u16, eng.hnorm, eng.logits, VOCAB, HIDDEN)
         torch.cuda.synchronize()
         logits = eng.logits.clone()
     return logits, hidden, time.time() - t0
