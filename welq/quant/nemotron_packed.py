@@ -57,13 +57,21 @@ def decode_welq_col128(packed, su, sv, Delta, meta, device='cuda:0', build_dir=N
     return W[0].contiguous()
 
 
+def _decode_spine(ld, name, device='cuda:0', dtype=torch.bfloat16):
+    if 'int6' in ld:
+        ent = ld['int6'][name]
+        return unpack_int6_rows(ent['payload'], ent['scale']).to(device, dtype=dtype)
+    ent = ld['int8'][name]
+    return decode_int8(ent['q'], ent['scale'], device, dtype=dtype)
+
+
 @torch.no_grad()
 def dequantize_layer(ld, L, cfg, device='cuda:0', build_dir=None):
     typ = cfg.layer_types[L] if cfg is not None and hasattr(cfg, 'layer_types') else LAYER_TYPES[L]
-    fixed = ld['fixed']; int8 = ld['int8']
+    fixed = ld['fixed']
     w = {'block_norm': fixed['norm'].to(device, dtype=torch.bfloat16).contiguous()}
     if typ == 'mamba':
-        w['in_proj_q'] = decode_int8(int8['in_proj_q']['q'], int8['in_proj_q']['scale'], device)
+        w['in_proj_q'] = _decode_spine(ld, 'in_proj_q', device)
         w['in_proj_dt'] = fixed['in_proj_dt'].to(device, dtype=torch.bfloat16).contiguous()
         w['conv1d_w'] = fixed['conv1d_w'].to(device, dtype=torch.bfloat16).contiguous()
         w['conv1d_b'] = fixed['conv1d_b'].to(device, dtype=torch.bfloat16).contiguous()
@@ -71,15 +79,15 @@ def dequantize_layer(ld, L, cfg, device='cuda:0', build_dir=None):
         w['A_log'] = fixed['A_log'].to(device, dtype=torch.bfloat16).contiguous()
         w['D'] = fixed['D'].to(device, dtype=torch.bfloat16).contiguous()
         w['mixer_norm'] = fixed['mixer_norm'].to(device, dtype=torch.bfloat16).contiguous()
-        w['out_proj'] = decode_int8(int8['out_proj']['q'], int8['out_proj']['scale'], device)
+        w['out_proj'] = _decode_spine(ld, 'out_proj', device)
     elif typ == 'attention':
         for k in ('q_proj', 'k_proj', 'v_proj', 'o_proj'):
-            w[k] = decode_int8(int8[k]['q'], int8[k]['scale'], device)
+            w[k] = _decode_spine(ld, k, device)
     elif typ == 'moe':
         w['gate_w'] = fixed['gate_w'].to(device, dtype=torch.bfloat16).contiguous()
         w['gate_b'] = fixed['gate_b'].to(device, dtype=torch.float32).contiguous()
-        w['shared_up'] = decode_int8(int8['shared_up']['q'], int8['shared_up']['scale'], device)
-        w['shared_down'] = decode_int8(int8['shared_down']['q'], int8['shared_down']['scale'], device)
+        w['shared_up'] = _decode_spine(ld, 'shared_up', device)
+        w['shared_down'] = _decode_spine(ld, 'shared_down', device)
         up = [None] * N_EXPERTS; dn = [None] * N_EXPERTS
         for e in range(N_EXPERTS):
             eu = ld['welq']['expert_up'][str(e)]

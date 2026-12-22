@@ -1,0 +1,1 @@
+{"base_bytes": 176428292, "base_mse": 604.1618041992188, "kind": "head141", "mse_reduction_pct": 41.645, "residual_cols": 2672, "residual_mse": 352.5574165508151, "rscale_bytes": 262144, "rscale_mean": 0.0004630993353202939, "sha256": "a920585b1c24ec2fb0d16bcb531d5f9cd5b6cd43775dc1e3617f394c7ef44ba5", "signs_bytes": 43778048, "tensor_bytes": 220468484, "wall_s": 2.4}

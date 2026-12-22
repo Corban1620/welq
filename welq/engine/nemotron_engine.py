@@ -74,6 +74,13 @@ class NemotronEngine:
             self.din_lm = deterministic_signs(HIDDEN, 42, self.dev)
             self.dout_lm = deterministic_signs(VOCAB, 42, self.dev)
             self.lm_idx = torch.zeros(6, dtype=torch.int32, device=self.dev)
+            self.lm_has_res = ('signs' in lm)
+            if self.lm_has_res:
+                self.lm_signs = lm['signs'].to(self.dev, dtype=torch.uint8).contiguous()
+                self.lm_rscale = lm['rscale'].to(self.dev, dtype=torch.float16).contiguous().view(torch.uint16)
+                self.lm_res_cols = int(lm_meta.get('residual_cols', 2672))
+            else:
+                self.lm_signs = None; self.lm_rscale = None; self.lm_res_cols = 0
             self.lm_payload = None; self.lm_scales_u16 = None
         else:
             self.lm_payload = lm['payload'].to(self.dev, dtype=torch.uint8).contiguous()
@@ -103,11 +110,17 @@ class NemotronEngine:
             ld = load_struct_safetensors(self.ckpt / f'layer_{L:02d}.safetensors')
             typ = self.cfg.layer_types[L]
             d = {'type': typ}
-            fixed = ld['fixed']; int8 = ld['int8']
+            fixed = ld['fixed']; spine_i6 = ('int6' in ld)
+            sp = ld['int6'] if spine_i6 else ld['int8']
+            d['spine_int6'] = spine_i6
             d['norm'] = fixed['norm'].to(self.dev, dtype=torch.float32).contiguous()
             if typ == 'mamba':
-                d['in_proj_q'] = int8['in_proj_q']['q'].to(self.dev, dtype=torch.int8).contiguous()
-                d['in_proj_s'] = int8['in_proj_q']['scale'].to(self.dev, dtype=torch.float16).contiguous().view(torch.uint16)
+                if spine_i6:
+                    d['in_proj_q'] = sp['in_proj_q']['payload'].to(self.dev, dtype=torch.uint8).contiguous()
+                    d['in_proj_s'] = sp['in_proj_q']['scale'].to(self.dev, dtype=torch.float16).contiguous().view(torch.uint16)
+                else:
+                    d['in_proj_q'] = sp['in_proj_q']['q'].to(self.dev, dtype=torch.int8).contiguous()
+                    d['in_proj_s'] = sp['in_proj_q']['scale'].to(self.dev, dtype=torch.float16).contiguous().view(torch.uint16)
                 d['in_proj_dt'] = fixed['in_proj_dt'].to(self.dev, dtype=torch.bfloat16).contiguous().view(torch.uint16)
                 d['conv_w'] = fixed['conv1d_w'].to(self.dev, dtype=torch.float32).reshape(6144, 4).contiguous()
                 d['conv_b'] = fixed['conv1d_b'].to(self.dev, dtype=torch.float32).contiguous()
@@ -115,15 +128,22 @@ class NemotronEngine:
                 d['A_log'] = fixed['A_log'].to(self.dev, dtype=torch.float32).contiguous()
                 d['D'] = fixed['D'].to(self.dev, dtype=torch.float32).contiguous()
                 d['mixer_norm'] = fixed['mixer_norm'].to(self.dev, dtype=torch.float32).contiguous()
-                d['out_proj_q'] = int8['out_proj']['q'].to(self.dev, dtype=torch.int8).contiguous()
-                d['out_proj_s'] = int8['out_proj']['scale'].to(self.dev, dtype=torch.float16).contiguous().view(torch.uint16)
+                if spine_i6:
+                    d['out_proj_q'] = sp['out_proj']['payload'].to(self.dev, dtype=torch.uint8).contiguous()
+                    d['out_proj_s'] = sp['out_proj']['scale'].to(self.dev, dtype=torch.float16).contiguous().view(torch.uint16)
+                else:
+                    d['out_proj_q'] = sp['out_proj']['q'].to(self.dev, dtype=torch.int8).contiguous()
+                    d['out_proj_s'] = sp['out_proj']['scale'].to(self.dev, dtype=torch.float16).contiguous().view(torch.uint16)
                 d['conv_state'] = torch.zeros(6144, 4, dtype=torch.float32, device=self.dev)
                 d['ssm_state'] = torch.zeros(64, 64, 128, dtype=torch.float32, device=self.dev)
                 self.mamba_layers.append(d)
             elif typ == 'attention':
                 for k in ('q_proj', 'k_proj', 'v_proj', 'o_proj'):
-                    d[k + '_q'] = int8[k]['q'].to(self.dev, dtype=torch.int8).contiguous()
-                    d[k + '_s'] = int8[k]['scale'].to(self.dev, dtype=torch.float16).contiguous().view(torch.uint16)
+                    if spine_i6:
+                        d[k + '_q'] = sp[k]['payload'].to(self.dev, dtype=torch.uint8).contiguous()
+                    else:
+                        d[k + '_q'] = sp[k]['q'].to(self.dev, dtype=torch.int8).contiguous()
+                    d[k + '_s'] = sp[k]['scale'].to(self.dev, dtype=torch.float16).contiguous().view(torch.uint16)
                 if self.kv_dtype == 'int4':
                     d['kc'] = torch.zeros(2, self.max_ctx, 64, dtype=torch.uint8, device=self.dev)
                     d['vc'] = torch.zeros(2, self.max_ctx, 64, dtype=torch.uint8, device=self.dev)
@@ -136,15 +156,17 @@ class NemotronEngine:
             elif typ == 'moe':
                 d['gate_w'] = fixed['gate_w'].to(self.dev, dtype=torch.float32).contiguous()
                 d['gate_b'] = fixed['gate_b'].to(self.dev, dtype=torch.float32).contiguous()
-                d['shared_up_q'] = int8['shared_up']['q'].to(self.dev, dtype=torch.int8).contiguous()
-                d['shared_up_s'] = int8['shared_up']['scale'].to(self.dev, dtype=torch.float16).contiguous().view(torch.uint16)
-                d['shared_down_q'] = int8['shared_down']['q'].to(self.dev, dtype=torch.int8).contiguous()
-                d['shared_down_s'] = int8['shared_down']['scale'].to(self.dev, dtype=torch.float16).contiguous().view(torch.uint16)
+                for nm in ('shared_up', 'shared_down'):
+                    if spine_i6:
+                        d[nm + '_q'] = sp[nm]['payload'].to(self.dev, dtype=torch.uint8).contiguous()
+                    else:
+                        d[nm + '_q'] = sp[nm]['q'].to(self.dev, dtype=torch.int8).contiguous()
+                    d[nm + '_s'] = sp[nm]['scale'].to(self.dev, dtype=torch.float16).contiguous().view(torch.uint16)
                 em = self.wcfg['expert_meta'][str(L)]
                 for direction, M, N, outkey in (('up', 1920, HIDDEN, 'up'), ('down', HIDDEN, 1920, 'down')):
                     mats = ld['welq'][f'expert_{direction}']
                     packed_list = []; su_list = []; sv_list = []; de_list = []
-                    karr = []; larr = []
+                    karr = []; k2arr = []; larr = []
                     offs = []; off = 0
                     for e in range(N_EXPERTS):
                         mat = mats[str(e)]
@@ -156,7 +178,7 @@ class NemotronEngine:
                         sv_list.append(mat['sv'].to(torch.float16))
                         de_list.append(float(mat['Delta'].float().reshape(-1)[0]))
                         meta = em[str(e)][direction]
-                        karr.append(int(meta['k'])); larr.append(int(meta['L']))
+                        karr.append(int(meta['k'])); k2arr.append(int(meta.get('k_alt', 0) or 0)); larr.append(int(meta['L']))
                     flat = torch.empty(off, dtype=torch.uint16, device=self.dev)
                     cur = 0
                     for pl in packed_list:
@@ -165,17 +187,18 @@ class NemotronEngine:
                     d[f'{outkey}_packed'] = flat
                     d[f'{outkey}_offs'] = torch.tensor(offs, dtype=torch.int64, device=self.dev)
                     d[f'{outkey}_k'] = torch.tensor(karr, dtype=torch.int32, device=self.dev)
+                    d[f'{outkey}_k2'] = torch.tensor(k2arr, dtype=torch.int32, device=self.dev)
                     d[f'{outkey}_l'] = torch.tensor(larr, dtype=torch.int32, device=self.dev)
                     d[f'{outkey}_su'] = torch.stack(su_list).to(self.dev, dtype=torch.float16).contiguous().view(torch.uint16)
                     d[f'{outkey}_sv'] = torch.stack(sv_list).to(self.dev, dtype=torch.float16).contiguous().view(torch.uint16)
                     d[f'{outkey}_delta'] = torch.tensor(de_list, dtype=torch.float32, device=self.dev)
-                    d[f'{outkey}_k_list'] = karr; d[f'{outkey}_l_list'] = larr
+                    d[f'{outkey}_k_list'] = karr; d[f'{outkey}_k2_list'] = k2arr; d[f'{outkey}_l_list'] = larr
                     d[f'{outkey}_delta_list'] = de_list
                     del packed_list, su_list, sv_list
                 self.moe_layers = getattr(self, 'moe_layers', [])
                 self.moe_layers.append(d)
             self.layers.append(d)
-            del ld, fixed, int8
+            del ld, fixed, sp
             if self.verbose and (L + 1) % 8 == 0:
                 print(f'[nemotron_engine] loaded L{L+1}/52 wall {time.time()-t0:.1f}s '
                       f'vram {torch.cuda.memory_allocated()/2**30:.2f}GiB', flush=True)
@@ -225,40 +248,59 @@ class NemotronEngine:
             typ = d['type']
             e.rmsnorm(self.hidden, d['norm'], self.hnorm, HIDDEN, eps)
             if typ == 'mamba':
-                e.int8_gemv(d['in_proj_q'], d['in_proj_s'], self.hnorm, self.proj, 10240, HIDDEN, 0)
+                if d.get('spine_int6'):
+                    e.int6_gemv(d['in_proj_q'], d['in_proj_s'], self.hnorm, self.proj, 10240, HIDDEN)
+                else:
+                    e.int8_gemv(d['in_proj_q'], d['in_proj_s'], self.hnorm, self.proj, 10240, HIDDEN, 0)
                 e.bf16_gemv(d['in_proj_dt'], self.hnorm, self.proj, 64, HIDDEN, 10240)
                 e.mamba_conv(self.proj_bc, d['conv_state'], d['conv_w'], d['conv_b'], self.convout, 6144)
                 e.mamba_ssm(self.convout, self.proj_dt, d['dt_bias'], d['A_log'], d['D'],
                             d['ssm_state'], self.scan)
                 e.rmsnorm_gated(self.scan, self.proj_gate, d['mixer_norm'], self.scan_out, 4096, 512, eps)
-                e.int8_gemv(d['out_proj_q'], d['out_proj_s'], self.scan_out, self.outtmp, HIDDEN, 4096, 0)
+                if d.get('spine_int6'):
+                    e.int6_gemv(d['out_proj_q'], d['out_proj_s'], self.scan_out, self.outtmp, HIDDEN, 4096)
+                else:
+                    e.int8_gemv(d['out_proj_q'], d['out_proj_s'], self.scan_out, self.outtmp, HIDDEN, 4096, 0)
                 e.add_inplace(self.hidden, self.outtmp, HIDDEN)
             elif typ == 'attention':
-                e.int8_gemv(d['q_proj_q'], d['q_proj_s'], self.hnorm, self.qbuf, 4096, HIDDEN, 0)
-                e.int8_gemv(d['k_proj_q'], d['k_proj_s'], self.hnorm, self.kbuf, 256, HIDDEN, 0)
-                e.int8_gemv(d['v_proj_q'], d['v_proj_s'], self.hnorm, self.vbuf, 256, HIDDEN, 0)
+                if d.get('spine_int6'):
+                    e.int6_gemv(d['q_proj_q'], d['q_proj_s'], self.hnorm, self.qbuf, 4096, HIDDEN)
+                    e.int6_gemv(d['k_proj_q'], d['k_proj_s'], self.hnorm, self.kbuf, 256, HIDDEN)
+                    e.int6_gemv(d['v_proj_q'], d['v_proj_s'], self.hnorm, self.vbuf, 256, HIDDEN)
+                else:
+                    e.int8_gemv(d['q_proj_q'], d['q_proj_s'], self.hnorm, self.qbuf, 4096, HIDDEN, 0)
+                    e.int8_gemv(d['k_proj_q'], d['k_proj_s'], self.hnorm, self.kbuf, 256, HIDDEN, 0)
+                    e.int8_gemv(d['v_proj_q'], d['v_proj_s'], self.hnorm, self.vbuf, 256, HIDDEN, 0)
                 if self.kv_dtype == 'int4':
                     e.kv_append_int4(self.kbuf, self.vbuf, d['kc'], d['vc'], d['ks'], d['vs'], self.pos_buf, self.max_ctx)
                     e.attention_int4(self.qbuf, d['kc'], d['vc'], d['ks'], d['vs'], self.attnbuf, self.pos_buf, self.max_ctx)
                 else:
                     e.kv_append(self.kbuf, self.vbuf, d['kc'], d['vc'], self.pos_buf, self.max_ctx)
                     e.attention(self.qbuf, d['kc'], d['vc'], self.attnbuf, self.attn_part, self.attn_m, self.attn_l, self.pos_buf, self.max_ctx)
-                e.int8_gemv(d['o_proj_q'], d['o_proj_s'], self.attnbuf, self.outtmp, HIDDEN, 4096, 0)
+                if d.get('spine_int6'):
+                    e.int6_gemv(d['o_proj_q'], d['o_proj_s'], self.attnbuf, self.outtmp, HIDDEN, 4096)
+                else:
+                    e.int8_gemv(d['o_proj_q'], d['o_proj_s'], self.attnbuf, self.outtmp, HIDDEN, 4096, 0)
                 e.add_inplace(self.hidden, self.outtmp, HIDDEN)
             else:
                 e.router_logits(d['gate_w'], self.hnorm, self.router_logits, HIDDEN)
                 e.router_topk(self.router_logits, d['gate_b'], self.top_idx, self.top_w)
-                e.int8_gemv(d['shared_up_q'], d['shared_up_s'], self.hnorm, self.su_out, SHARED_INTER, HIDDEN, 0)
-                e.relu2(self.su_out, SHARED_INTER)
-                e.int8_gemv(d['shared_down_q'], d['shared_down_s'], self.su_out, self.moe_shared, HIDDEN, SHARED_INTER, 0)
+                if d.get('spine_int6'):
+                    e.int6_gemv(d['shared_up_q'], d['shared_up_s'], self.hnorm, self.su_out, SHARED_INTER, HIDDEN)
+                    e.relu2(self.su_out, SHARED_INTER)
+                    e.int6_gemv(d['shared_down_q'], d['shared_down_s'], self.su_out, self.moe_shared, HIDDEN, SHARED_INTER)
+                else:
+                    e.int8_gemv(d['shared_up_q'], d['shared_up_s'], self.hnorm, self.su_out, SHARED_INTER, HIDDEN, 0)
+                    e.relu2(self.su_out, SHARED_INTER)
+                    e.int8_gemv(d['shared_down_q'], d['shared_down_s'], self.su_out, self.moe_shared, HIDDEN, SHARED_INTER, 0)
                 e.col128_prep_x(self.hnorm, self.din_up, d['up_sv'], self.top_idx, self.xrot_up, HIDDEN, 0)
-                e.col128_dot(d['up_packed'], d['up_offs'], self.top_idx, d['up_k'], d['up_l'],
+                e.col128_dot(d['up_packed'], d['up_offs'], self.top_idx, d['up_k'], d['up_k2'], d['up_l'],
                              self.xrot_up, self.part_up, 15, HIDDEN // 8, 1920, 8, HIDDEN, self.tab, self.lut)
                 e.col128_row_transform(self.part_up, d['up_su'], d['up_delta'], self.top_idx,
                                        self.dout_up, self.dummy_w, self.x_down, 1920, 8, 0, 1856, 1920)
                 e.col128_prep_x(self.x_down, self.din_down, d['down_sv'], self.top_idx,
                                 self.xrot_down, 1920, 1)
-                e.col128_dot(d['down_packed'], d['down_offs'], self.top_idx, d['down_k'], d['down_l'],
+                e.col128_dot(d['down_packed'], d['down_offs'], self.top_idx, d['down_k'], d['down_k2'], d['down_l'],
                              self.xrot_down, self.part_down, HIDDEN // 128, 1920 // 8, HIDDEN, 8, 1920, self.tab, self.lut)
                 e.col128_row_transform(self.part_down, d['down_su'], d['down_delta'], self.top_idx,
                                        self.dout_down, self.dummy_w, self.moe_ye, HIDDEN, 8, 1, HIDDEN, HIDDEN)
@@ -269,6 +311,8 @@ class NemotronEngine:
             e.col128_prep_x(self.hnorm, self.din_lm, self.lm_sv_u16, self.lm_idx, self.xrot_up, HIDDEN, 0)
             e.col128_dense_dot_k8(self.lm_packed, self.xrot_up, self.lm_part, self.lm_ntr, self.lm_ncg, HIDDEN, self.lut)
             e.col128_dense_row_transform(self.lm_part, self.lm_su_u16, self.dout_lm, self.logits, self.lm_ntr, self.lm_delta)
+            if self.lm_has_res:
+                e.col128_residual_sign(self.lm_signs, self.lm_rscale, self.hnorm, self.logits, VOCAB, self.lm_res_cols)
         elif self.lm_format == 'int6_row_symmetric':
             e.int6_gemv(self.lm_payload, self.lm_scales_u16, self.hnorm, self.logits, VOCAB, HIDDEN)
         else:

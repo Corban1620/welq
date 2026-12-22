@@ -1,0 +1,5 @@
+{"ctx": 128, "kind": "speed_k0_141", "kv_dtype": "fp32", "load_s": 3.94, "ms_per_tok": 8.288, "peak_alloc_gib": 12.2631, "peak_reserved_gib": 12.3594, "tok_s": 120.65, "tokens": 128, "wall_s": 1.0609}
+{"ctx": 2048, "kind": "speed_k0_141", "kv_dtype": "fp32", "load_s": 3.94, "ms_per_tok": 8.411, "peak_alloc_gib": 12.2631, "peak_reserved_gib": 12.3594, "tok_s": 118.89, "tokens": 128, "wall_s": 1.0767}
+{"ctx": 8192, "kind": "speed_k0_141", "kv_dtype": "fp32", "load_s": 3.94, "ms_per_tok": 8.715, "peak_alloc_gib": 12.2631, "peak_reserved_gib": 12.3594, "tok_s": 114.75, "tokens": 128, "wall_s": 1.1155}
+{"kind": "speed_prefill_141", "pass_speed": true, "path": "pure-BF16 layer-major dequant+chunked attention", "peak_alloc_gib": 12.7048, "peak_reserved_gib": 12.9473, "target_tok_s": 2100.0, "tok_s": 2173.42, "tokens": 2048, "wall_s": 0.9423}
+{"kind": "speed_prefill_141", "pass_speed": true, "path": "pure-BF16 layer-major dequant+chunked attention", "peak_alloc_gib": 13.5689, "peak_reserved_gib": 14.0586, "target_tok_s": 3000.0, "tok_s": 3187.51, "tokens": 8192, "wall_s": 2.57}

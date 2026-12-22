@@ -34,6 +34,14 @@ def dequant_int8_bf16(q, scale_u16, dev):
     return (q.to(dev).float() * sc[:, None]).to(torch.bfloat16).contiguous()
 
 
+def dequant_int6_bf16(ext, payload, scale_u16, dev, M, N):
+    p = payload.to(dev, dtype=torch.uint8).contiguous()
+    s = scale_u16.to(dev, dtype=torch.uint16).contiguous()
+    out = torch.empty((M, N), dtype=torch.bfloat16, device=dev)
+    ext.dequant_int6_rows(p, s, out.view(torch.uint16), M, N)
+    return out
+
+
 @torch.no_grad()
 def prefill_forward(eng: NemotronEngine, ids, write_state=True, return_logits=False,
                     chunk_attn=True, verbose=False):
@@ -52,7 +60,12 @@ def prefill_forward(eng: NemotronEngine, ids, write_state=True, return_logits=Fa
         typ = d['type']
         x = hidden
         if typ == 'mamba':
-            W_in_q = dequant_int8_bf16(d['in_proj_q'], d['in_proj_s'], dev)
+            if d.get('spine_int6'):
+                W_in_q = dequant_int6_bf16(ext, d['in_proj_q'], d['in_proj_s'], dev, 10240, HIDDEN)
+                W_out = dequant_int6_bf16(ext, d['out_proj_q'], d['out_proj_s'], dev, HIDDEN, 4096)
+            else:
+                W_in_q = dequant_int8_bf16(d['in_proj_q'], d['in_proj_s'], dev)
+                W_out = dequant_int8_bf16(d['out_proj_q'], d['out_proj_s'], dev)
             W_in = torch.cat([W_in_q, d['in_proj_dt'].view(torch.bfloat16)], dim=0)
             w = dict(block_norm=d['norm'].to(torch.bfloat16),
                      in_proj=W_in,
@@ -62,7 +75,7 @@ def prefill_forward(eng: NemotronEngine, ids, write_state=True, return_logits=Fa
                      A_log=d['A_log'].to(torch.bfloat16),
                      D=d['D'].to(torch.bfloat16),
                      mixer_norm=d['mixer_norm'].to(torch.bfloat16),
-                     out_proj=dequant_int8_bf16(d['out_proj_q'], d['out_proj_s'], dev))
+                     out_proj=W_out)
             h = rms_norm(x, w['block_norm'], cfg.rms_norm_eps)
             from welq.models.nemotron_h import mamba_ssd_scan
             if write_state:
@@ -75,10 +88,16 @@ def prefill_forward(eng: NemotronEngine, ids, write_state=True, return_logits=Fa
             hidden = x + y
             del W_in_q, W_in, w, h, scan, y
         elif typ == 'attention':
-            Wq = dequant_int8_bf16(d['q_proj_q'], d['q_proj_s'], dev)
-            Wk = dequant_int8_bf16(d['k_proj_q'], d['k_proj_s'], dev)
-            Wv = dequant_int8_bf16(d['v_proj_q'], d['v_proj_s'], dev)
-            Wo = dequant_int8_bf16(d['o_proj_q'], d['o_proj_s'], dev)
+            if d.get('spine_int6'):
+                Wq = dequant_int6_bf16(ext, d['q_proj_q'], d['q_proj_s'], dev, 4096, HIDDEN)
+                Wk = dequant_int6_bf16(ext, d['k_proj_q'], d['k_proj_s'], dev, 256, HIDDEN)
+                Wv = dequant_int6_bf16(ext, d['v_proj_q'], d['v_proj_s'], dev, 256, HIDDEN)
+                Wo = dequant_int6_bf16(ext, d['o_proj_q'], d['o_proj_s'], dev, HIDDEN, 4096)
+            else:
+                Wq = dequant_int8_bf16(d['q_proj_q'], d['q_proj_s'], dev)
+                Wk = dequant_int8_bf16(d['k_proj_q'], d['k_proj_s'], dev)
+                Wv = dequant_int8_bf16(d['v_proj_q'], d['v_proj_s'], dev)
+                Wo = dequant_int8_bf16(d['o_proj_q'], d['o_proj_s'], dev)
             h = rms_norm(x, d['norm'].to(torch.bfloat16), cfg.rms_norm_eps)
             q = F.linear(h, Wq).reshape(T, 32, 128).transpose(0, 1).unsqueeze(0).contiguous()
             k = F.linear(h, Wk).reshape(T, 2, 128).transpose(0, 1).unsqueeze(0).contiguous()
@@ -103,8 +122,12 @@ def prefill_forward(eng: NemotronEngine, ids, write_state=True, return_logits=Fa
             norm_bf = d['norm'].to(torch.bfloat16)
             hnorm = rms_norm(x, norm_bf, cfg.rms_norm_eps)
             ti, tw = router_topk(hnorm, d['gate_w'].to(torch.bfloat16), d['gate_b'], cfg)
-            Wsu = dequant_int8_bf16(d['shared_up_q'], d['shared_up_s'], dev)
-            Wsd = dequant_int8_bf16(d['shared_down_q'], d['shared_down_s'], dev)
+            if d.get('spine_int6'):
+                Wsu = dequant_int6_bf16(ext, d['shared_up_q'], d['shared_up_s'], dev, SHARED_INTER, HIDDEN)
+                Wsd = dequant_int6_bf16(ext, d['shared_down_q'], d['shared_down_s'], dev, HIDDEN, SHARED_INTER)
+            else:
+                Wsu = dequant_int8_bf16(d['shared_up_q'], d['shared_up_s'], dev)
+                Wsd = dequant_int8_bf16(d['shared_down_q'], d['shared_down_s'], dev)
             a_s = F.relu(F.linear(hnorm, Wsu)).square()
             ys = F.linear(a_s, Wsd)
             del Wsu, Wsd, a_s
@@ -119,9 +142,9 @@ def prefill_forward(eng: NemotronEngine, ids, write_state=True, return_logits=Fa
             din_down = eng.din_down
             off_u = 0; off_d = 0; start = 0
             for e in range(N_EXPERTS):
-                ku = d['up_k_list'][e]; kd = d['down_k_list'][e]
-                n_el_u = 1920 * HIDDEN * ku // 32
-                n_el_d = 1920 * HIDDEN * kd // 32
+                ku = d['up_k_list'][e]; k2u = d['up_k2_list'][e]; kd = d['down_k_list'][e]; k2d = d['down_k2_list'][e]
+                n_el_u = (1920 * HIDDEN * (ku + k2u)) // 64 if k2u else (1920 * HIDDEN * ku) // 32
+                n_el_d = (1920 * HIDDEN * (kd + k2d)) // 64 if k2d else (1920 * HIDDEN * kd) // 32
                 pk_u = d['up_packed'][off_u:off_u + n_el_u]; off_u += n_el_u
                 pk_d = d['down_packed'][off_d:off_d + n_el_d]; off_d += n_el_d
                 n = counts[e]
@@ -132,13 +155,13 @@ def prefill_forward(eng: NemotronEngine, ids, write_state=True, return_logits=Fa
                 slot_idx = order[start:end]
                 start = end
                 ext.dequant_col128_wprime(pk_u, d['up_su'][e], eng.dout_up, d['up_sv'][e], tmp_up,
-                                          1920, HIDDEN, ku, d['up_l_list'][e],
+                                          1920, HIDDEN, ku, k2u, d['up_l_list'][e],
                                           d['up_delta_list'][e], eng.tab)
                 y = torch.matmul(xrot_up.index_select(0, rows), tmp_up)  # [n,1920] bf16
                 xrot_dn = torch.empty((n, 1920), dtype=torch.bfloat16, device=dev)
                 ext.prefill_moe_down_had(y, din_down, xrot_dn, n, 1920, MOE_INTER)
                 ext.dequant_col128_wprime(pk_d, d['down_su'][e], eng.dout_down, d['down_sv'][e], tmp_dn,
-                                          HIDDEN, 1920, kd, d['down_l_list'][e],
+                                          HIDDEN, 1920, kd, k2d, d['down_l_list'][e],
                                           d['down_delta_list'][e], eng.tab)
                 yd = torch.matmul(xrot_dn, tmp_dn)  # [n,2688] bf16
                 slot_out.index_copy_(0, slot_idx, yd)
@@ -165,6 +188,8 @@ def prefill_forward(eng: NemotronEngine, ids, write_state=True, return_logits=Fa
             eng.ext.col128_prep_x(eng.hnorm, eng.din_lm, eng.lm_sv_u16, eng.lm_idx, eng.xrot_up, HIDDEN, 0)
             eng.ext.col128_dense_dot_k8(eng.lm_packed, eng.xrot_up, eng.lm_part, eng.lm_ntr, eng.lm_ncg, HIDDEN, eng.lut)
             eng.ext.col128_dense_row_transform(eng.lm_part, eng.lm_su_u16, eng.dout_lm, eng.logits, eng.lm_ntr, eng.lm_delta)
+            if getattr(eng, 'lm_has_res', False):
+                eng.ext.col128_residual_sign(eng.lm_signs, eng.lm_rscale, eng.hnorm, eng.logits, VOCAB, eng.lm_res_cols)
         elif fmt == 'int6_row_symmetric':
             eng.ext.int6_gemv(eng.lm_payload, eng.lm_scales_u16, eng.hnorm, eng.logits, VOCAB, HIDDEN)
         else:
@@ -217,14 +242,19 @@ def prefill_chunked_long(eng: NemotronEngine, ids, chunk=2048, write_state=True,
         tl = time.time(); typ = d['type']
         new_hidden = torch.empty_like(hidden)
         if typ == 'mamba':
-            W_in_q = dequant_int8_bf16(d['in_proj_q'], d['in_proj_s'], dev)
+            if d.get('spine_int6'):
+                W_in_q = dequant_int6_bf16(ext, d['in_proj_q'], d['in_proj_s'], dev, 10240, HIDDEN)
+                W_out = dequant_int6_bf16(ext, d['out_proj_q'], d['out_proj_s'], dev, HIDDEN, 4096)
+            else:
+                W_in_q = dequant_int8_bf16(d['in_proj_q'], d['in_proj_s'], dev)
+                W_out = dequant_int8_bf16(d['out_proj_q'], d['out_proj_s'], dev)
             W_in = torch.cat([W_in_q, d['in_proj_dt'].view(torch.bfloat16)], dim=0)
             norm_bf = d['norm'].to(torch.bfloat16)
             w = dict(block_norm=norm_bf, in_proj=W_in,
                      conv1d_w=d['conv_w'].reshape(6144,1,4).to(torch.bfloat16), conv1d_b=d['conv_b'].to(torch.bfloat16),
                      dt_bias=d['dt_bias'].to(torch.bfloat16), A_log=d['A_log'].to(torch.bfloat16),
                      D=d['D'].to(torch.bfloat16), mixer_norm=d['mixer_norm'].to(torch.bfloat16),
-                     out_proj=dequant_int8_bf16(d['out_proj_q'], d['out_proj_s'], dev))
+                     out_proj=W_out)
             from welq.models.nemotron_h import mamba_ssd_scan
             ssm_state = d['ssm_state']; conv_state = d['conv_state']
             if not write_state:
@@ -242,10 +272,16 @@ def prefill_chunked_long(eng: NemotronEngine, ids, chunk=2048, write_state=True,
                 del x, h, scan, y
             del W_in_q, W_in, w, norm_bf
         elif typ == 'attention':
-            Wq = dequant_int8_bf16(d['q_proj_q'], d['q_proj_s'], dev)
-            Wk = dequant_int8_bf16(d['k_proj_q'], d['k_proj_s'], dev)
-            Wv = dequant_int8_bf16(d['v_proj_q'], d['v_proj_s'], dev)
-            Wo = dequant_int8_bf16(d['o_proj_q'], d['o_proj_s'], dev)
+            if d.get('spine_int6'):
+                Wq = dequant_int6_bf16(ext, d['q_proj_q'], d['q_proj_s'], dev, 4096, HIDDEN)
+                Wk = dequant_int6_bf16(ext, d['k_proj_q'], d['k_proj_s'], dev, 256, HIDDEN)
+                Wv = dequant_int6_bf16(ext, d['v_proj_q'], d['v_proj_s'], dev, 256, HIDDEN)
+                Wo = dequant_int6_bf16(ext, d['o_proj_q'], d['o_proj_s'], dev, HIDDEN, 4096)
+            else:
+                Wq = dequant_int8_bf16(d['q_proj_q'], d['q_proj_s'], dev)
+                Wk = dequant_int8_bf16(d['k_proj_q'], d['k_proj_s'], dev)
+                Wv = dequant_int8_bf16(d['v_proj_q'], d['v_proj_s'], dev)
+                Wo = dequant_int8_bf16(d['o_proj_q'], d['o_proj_s'], dev)
             norm_bf = d['norm'].to(torch.bfloat16)
             kc, vc = d['kc'], d['vc']
             KB = 512
@@ -296,21 +332,26 @@ def prefill_chunked_long(eng: NemotronEngine, ids, chunk=2048, write_state=True,
             del Wq, Wk, Wv, Wo, norm_bf
         else:
             norm_bf = d['norm'].to(torch.bfloat16)
-            Wsu = dequant_int8_bf16(d['shared_up_q'], d['shared_up_s'], dev)
-            Wsd = dequant_int8_bf16(d['shared_down_q'], d['shared_down_s'], dev)
+            if d.get('spine_int6'):
+                Wsu = dequant_int6_bf16(ext, d['shared_up_q'], d['shared_up_s'], dev, SHARED_INTER, HIDDEN)
+                Wsd = dequant_int6_bf16(ext, d['shared_down_q'], d['shared_down_s'], dev, HIDDEN, SHARED_INTER)
+            else:
+                Wsu = dequant_int8_bf16(d['shared_up_q'], d['shared_up_s'], dev)
+                Wsd = dequant_int8_bf16(d['shared_down_q'], d['shared_down_s'], dev)
             Wup_buf = torch.empty(N_EXPERTS, HIDDEN, 1920, dtype=torch.bfloat16, device=dev)
             Wdn_buf = torch.empty(N_EXPERTS, 1920, HIDDEN, dtype=torch.bfloat16, device=dev)
             # dequantize all experts once for this layer
             off_u = 0; off_d = 0
             for e in range(N_EXPERTS):
-                ku = d['up_k_list'][e]; kd = d['down_k_list'][e]
-                n_el_u = 1920 * HIDDEN * ku // 32; n_el_d = 1920 * HIDDEN * kd // 32
+                ku = d['up_k_list'][e]; k2u = d['up_k2_list'][e]; kd = d['down_k_list'][e]; k2d = d['down_k2_list'][e]
+                n_el_u = (1920 * HIDDEN * (ku + k2u)) // 64 if k2u else (1920 * HIDDEN * ku) // 32
+                n_el_d = (1920 * HIDDEN * (kd + k2d)) // 64 if k2d else (1920 * HIDDEN * kd) // 32
                 pk_u = d['up_packed'][off_u:off_u + n_el_u]; off_u += n_el_u
                 pk_d = d['down_packed'][off_d:off_d + n_el_d]; off_d += n_el_d
                 ext.dequant_col128_wprime(pk_u, d['up_su'][e], eng.dout_up, d['up_sv'][e], Wup_buf[e],
-                                          1920, HIDDEN, ku, d['up_l_list'][e], d['up_delta_list'][e], eng.tab)
+                                          1920, HIDDEN, ku, k2u, d['up_l_list'][e], d['up_delta_list'][e], eng.tab)
                 ext.dequant_col128_wprime(pk_d, d['down_su'][e], eng.dout_down, d['down_sv'][e], Wdn_buf[e],
-                                          HIDDEN, 1920, kd, d['down_l_list'][e], d['down_delta_list'][e], eng.tab)
+                                          HIDDEN, 1920, kd, k2d, d['down_l_list'][e], d['down_delta_list'][e], eng.tab)
             din_down = eng.din_down
             for s0 in range(0, T, chunk):
                 s1 = min(T, s0 + chunk); C = s1 - s0
@@ -360,6 +401,8 @@ def prefill_chunked_long(eng: NemotronEngine, ids, chunk=2048, write_state=True,
             eng.ext.col128_prep_x(eng.hnorm, eng.din_lm, eng.lm_sv_u16, eng.lm_idx, eng.xrot_up, HIDDEN, 0)
             eng.ext.col128_dense_dot_k8(eng.lm_packed, eng.xrot_up, eng.lm_part, eng.lm_ntr, eng.lm_ncg, HIDDEN, eng.lut)
             eng.ext.col128_dense_row_transform(eng.lm_part, eng.lm_su_u16, eng.dout_lm, eng.logits, eng.lm_ntr, eng.lm_delta)
+            if getattr(eng, 'lm_has_res', False):
+                eng.ext.col128_residual_sign(eng.lm_signs, eng.lm_rscale, eng.hnorm, eng.logits, VOCAB, eng.lm_res_cols)
         elif fmt == 'int6_row_symmetric':
             eng.ext.int6_gemv(eng.lm_payload, eng.lm_scales_u16, eng.hnorm, eng.logits, VOCAB, HIDDEN)
         else:

@@ -1,0 +1,1 @@
+{"batch": 8, "cal": "cal_mix_nemotron", "kind": "build_summary141", "layers": 52, "ldlq_damp": 0.001, "ldlq_passes": 2, "status": "PASS", "tokens": 65536, "wall_s": 3687.5, "windows": 32}

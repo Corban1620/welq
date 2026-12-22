@@ -441,7 +441,7 @@ void launch_viterbi_mode(torch::Tensor X, torch::Tensor emit_u32, torch::Tensor 
   // Engram V2 T64
   DISP(64,4,8,0) DISP(64,5,8,0) DISP(64,6,8,0)
   // exp139/140 Col128 (T=64) matrix rates 2.0/2.5/2.75/3.0/3.5/4.0
-  DISP(64,10,4,0) DISP(64,9,5,0) DISP(64,10,5,6) DISP(64,8,6,0) DISP(64,8,7,0) DISP(64,8,8,0)
+  DISP(64,10,4,0) DISP(64,10,4,5) DISP(64,9,5,0) DISP(64,10,5,6) DISP(64,8,6,0) DISP(64,8,7,0) DISP(64,8,8,0)
   #undef DISP
   TORCH_CHECK(false,"unsupported (T,L,k,k2)",T,L,k,k2);
 }
@@ -470,7 +470,7 @@ void launch_decode_multi2(torch::Tensor words, torch::Tensor emit_u32, torch::Te
   DISP(128,10,4,5) DISP(128,10,5,6)
   DISP(64,4,8,0) DISP(64,5,8,0) DISP(64,6,8,0)
   // exp139/140 Col128 (T=64) matrix rates 2.0/2.5/2.75/3.0/3.5/4.0
-  DISP(64,10,4,0) DISP(64,9,5,0) DISP(64,10,5,6) DISP(64,8,6,0) DISP(64,8,7,0) DISP(64,8,8,0)
+  DISP(64,10,4,0) DISP(64,10,4,5) DISP(64,9,5,0) DISP(64,10,5,6) DISP(64,8,6,0) DISP(64,8,7,0) DISP(64,8,8,0)
   #undef DISP
   TORCH_CHECK(false,"unsupported decode (T,L,k,k2)",T,L,k,k2);
 }

@@ -412,6 +412,58 @@ DEV_INLINE uint32_t emit_hash_u32(uint32_t W, const uint16_t* __restrict__ lut){
   return v0 | (v1 << 16);
 }
 
+DEV_INLINE uint64_t extract_bits_u16(const uint16_t* __restrict__ p, int nwords, int bit, int width){
+  int wi=bit>>4, off=bit&15;
+  uint64_t v=(wi<nwords)?((uint64_t)p[wi]>>off):0ULL;
+  if(wi+1<nwords) v|=((uint64_t)p[wi+1])<<(16-off);
+  if(wi+2<nwords) v|=((uint64_t)p[wi+2])<<(32-off);
+  return v&((1ULL<<width)-1ULL);
+}
+
+template<int K0,int K1,int L>
+DEV_INLINE void col128_dot_body_frac(const uint16_t* __restrict__ prow, const float* __restrict__ xrot,
+        const uint16_t* __restrict__ lut, float* __restrict__ part,
+        int tr, int seg, int sk, int ncg, int M, int lane16, int prev_lane, int slot, int N){
+  constexpr int LW=K0+K1;
+  constexpr int SB=2*LW;
+  float acc[8];
+  #pragma unroll
+  for(int i=0;i<8;i++) acc[i]=0.f;
+  int base=ncg/sk, rem=ncg-base*sk;
+  int cg0=seg*base+(seg<rem?seg:rem);
+  int cg1=cg0+base+(seg<rem?1:0);
+  for(int cg=cg0; cg<cg1; cg++){
+    const uint16_t* p=prow+((size_t)cg*16+lane16)*LW;
+    uint16_t w[LW];
+    #pragma unroll
+    for(int j=0;j<LW;j++) w[j]=p[j];
+    #pragma unroll
+    for(int c=0;c<8;c++){
+      uint64_t segv=extract_bits_u16(w,LW,c*SB,SB);
+      uint32_t top=(uint32_t)extract_bits_u16(w,LW,c*SB+SB-L,L);
+      uint32_t prev=ds_prev(top,prev_lane);
+      uint64_t bits=(segv<<L)|prev;
+      float xe=xrot[slot*N+cg*8+c];
+      #pragma unroll
+      for(int sl=0;sl<4;sl++){
+        int kt=(sl&1)?K1:K0;
+        uint32_t mask=(1u<<(L+kt))-1u;
+        uint32_t Wd=(uint32_t)(bits&mask);
+        bits>>=kt;
+        uint32_t wb=emit_hash_u32(Wd,lut);
+        __half2 hv=*reinterpret_cast<const __half2*>(&wb);
+        float2 f=__half22float2(hv);
+        acc[sl*2+0]=fmaf(f.x,xe,acc[sl*2+0]);
+        acc[sl*2+1]=fmaf(f.y,xe,acc[sl*2+1]);
+      }
+    }
+  }
+  int row0=tr*128+lane16*8;
+  float* po=part+((size_t)(slot*sk+seg)*M)+row0;
+  #pragma unroll
+  for(int i=0;i<8;i++) po[i]=acc[i];
+}
+
 template<int K,int L>
 DEV_INLINE void col128_dot_body_g(const uint32_t* __restrict__ prow, const float* __restrict__ xrot,
         const uint16_t* __restrict__ lut, float* __restrict__ part,
@@ -456,7 +508,8 @@ DEV_INLINE void col128_dot_body_g(const uint32_t* __restrict__ prow, const float
 
 __global__ void __launch_bounds__(128) col128_dot_kernel(const uint16_t* __restrict__ packed_all,
         const int64_t* __restrict__ offs, const int32_t* __restrict__ idx,
-        const int32_t* __restrict__ karr, const int32_t* __restrict__ larr,
+        const int32_t* __restrict__ karr, const int32_t* __restrict__ k2arr,
+        const int32_t* __restrict__ larr,
         const float* __restrict__ xrot, float* __restrict__ part,
         int ntr, int ncg, int M, int sk, int N, const uint32_t* __restrict__ tab,
         const uint16_t* __restrict__ lut){
@@ -474,13 +527,19 @@ __global__ void __launch_bounds__(128) col128_dot_kernel(const uint16_t* __restr
     int rem=work-slot*ntr*sk;
     int tr=rem/sk, seg=rem-tr*sk;
     int e=idx[slot];
-    int k=karr[e];
-    const uint32_t* prow=(const uint32_t*)(packed_all + offs[e]) + (size_t)tr*ncg*16*k;
-    if(k==4)      col128_dot_body<4,10>(prow,xrot,s_tab,part,tr,seg,sk,ncg,M,lane16,prev_lane,slot,N);
-    else if(k==5) col128_dot_body<5,9>(prow,xrot,s_tab,part,tr,seg,sk,ncg,M,lane16,prev_lane,slot,N);
-    else if(k==6) col128_dot_body<6,8>(prow,xrot,s_tab,part,tr,seg,sk,ncg,M,lane16,prev_lane,slot,N);
-    else if(k==7) col128_dot_body_g<7,8>(prow,xrot,lut,part,tr,seg,sk,ncg,M,lane16,prev_lane,slot,N);
-    else          col128_dot_body_g<8,8>(prow,xrot,lut,part,tr,seg,sk,ncg,M,lane16,prev_lane,slot,N);
+    int k=karr[e]; int k2=k2arr[e];
+    if(k2!=0){
+      const uint16_t* prow=(const uint16_t*)(packed_all + offs[e]) + (size_t)tr*ncg*16*(k+k2);
+      if(k==4 && k2==5) col128_dot_body_frac<4,5,10>(prow,xrot,lut,part,tr,seg,sk,ncg,M,lane16,prev_lane,slot,N);
+      else              col128_dot_body_frac<5,6,10>(prow,xrot,lut,part,tr,seg,sk,ncg,M,lane16,prev_lane,slot,N);
+    } else {
+      const uint32_t* prow=(const uint32_t*)(packed_all + offs[e]) + (size_t)tr*ncg*16*k;
+      if(k==4)      col128_dot_body<4,10>(prow,xrot,s_tab,part,tr,seg,sk,ncg,M,lane16,prev_lane,slot,N);
+      else if(k==5) col128_dot_body<5,9>(prow,xrot,s_tab,part,tr,seg,sk,ncg,M,lane16,prev_lane,slot,N);
+      else if(k==6) col128_dot_body<6,8>(prow,xrot,s_tab,part,tr,seg,sk,ncg,M,lane16,prev_lane,slot,N);
+      else if(k==7) col128_dot_body_g<7,8>(prow,xrot,lut,part,tr,seg,sk,ncg,M,lane16,prev_lane,slot,N);
+      else          col128_dot_body_g<8,8>(prow,xrot,lut,part,tr,seg,sk,ncg,M,lane16,prev_lane,slot,N);
+    }
   }
 }
 
@@ -679,6 +738,73 @@ DEV_INLINE void col128_dequant_body_g(const uint16_t* __restrict__ packed,
   }
 }
 
+template<int K0,int K1,int L>
+DEV_INLINE void col128_dequant_body_frac(const uint16_t* __restrict__ packed,
+        const uint16_t* __restrict__ su, const float* __restrict__ dout,
+        const uint16_t* __restrict__ sv, uint16_t* __restrict__ outT,
+        const uint32_t* __restrict__ gtab, int tr, int cg, int ncg, int M, int N,
+        int lane16, int prev_lane, float delta){
+  constexpr int LW=K0+K1; constexpr int SB=2*LW;
+  const uint16_t* p=packed+((size_t)tr*ncg+cg)*16*LW+(size_t)lane16*LW;
+  uint16_t w[LW];
+  #pragma unroll
+  for(int j=0;j<LW;j++) w[j]=p[j];
+  int row0=tr*128+lane16*8;
+  float suv[8], dov[8];
+  #pragma unroll
+  for(int i=0;i<8;i++){ suv[i]=h2f(su[row0+i]); dov[i]=dout[row0+i]; }
+  int col0=cg*8;
+  #pragma unroll
+  for(int c=0;c<8;c++){
+    uint64_t segv=extract_bits_u16(w,LW,c*SB,SB);
+    uint32_t top=(uint32_t)extract_bits_u16(w,LW,c*SB+SB-L,L);
+    uint32_t prev=ds_prev(top,prev_lane);
+    uint64_t bits=(segv<<L)|prev;
+    float b[8];
+    #pragma unroll
+    for(int sl=0;sl<4;sl++){
+      int kt=(sl&1)?K1:K0;
+      uint32_t mask=(1u<<(L+kt))-1u;
+      uint32_t Wd=(uint32_t)(bits&mask); bits>>=kt;
+      uint32_t wb=gtab[Wd];
+      __half2 hv=*reinterpret_cast<const __half2*>(&wb);
+      float2 f=__half22float2(hv);
+      b[sl*2+0]=f.x*suv[sl*2+0]; b[sl*2+1]=f.y*suv[sl*2+1];
+    }
+    #pragma unroll
+    for(int h=1;h<8;h<<=1){
+      #pragma unroll
+      for(int i=0;i<8;i++){ if((i&h)==0){ float u=b[i],v=b[i|h]; b[i]=u+v; b[i|h]=u-v; } }
+    }
+    #pragma unroll
+    for(int st=0;st<4;st++){
+      int xm=1<<st;
+      #pragma unroll
+      for(int i=0;i<8;i++){
+        float oth=__shfl_xor(b[i],xm); float u=b[i];
+        b[i]=(lane16 & xm)?(oth-u):(u+oth);
+      }
+    }
+    float svf=h2f(sv[col0+c]);
+    #pragma unroll
+    for(int i=0;i<8;i++) outT[(size_t)(col0+c)*M+row0+i]=f32_to_bf16_bits(b[i]*0.08838834764831845f*dov[i]*svf*delta);
+  }
+}
+
+template<int K0,int K1,int L>
+__global__ void __launch_bounds__(256) dequant_col128_wprime_frac_kernel(const uint16_t* __restrict__ packed,
+        const uint16_t* __restrict__ su, const float* __restrict__ dout,
+        const uint16_t* __restrict__ sv, uint16_t* __restrict__ outT,
+        int M, int N, float delta, const uint32_t* __restrict__ gtab){
+  int tid=threadIdx.x;
+  int lane16=tid&15; int half=tid&16;
+  int prev_lane=half | ((lane16-1)&15);
+  int group=tid>>4; int ncg=N>>3;
+  int cg=blockIdx.y*16+group;
+  if(cg>=ncg) return;
+  col128_dequant_body_frac<K0,K1,L>(packed,su,dout,sv,outT,gtab,blockIdx.x,cg,ncg,M,N,lane16,prev_lane,delta);
+}
+
 template<int K,int L>
 __global__ void __launch_bounds__(256) dequant_col128_wprime_global_kernel(const uint16_t* __restrict__ packed,
         const uint16_t* __restrict__ su, const float* __restrict__ dout,
@@ -763,6 +889,27 @@ __global__ void __launch_bounds__(256) int6_gemv_kernel(const uint8_t* __restric
   if(lane==0) logits[row]=acc*h2f(scales[row]);
 }
 
+// ---------------- exp141 INT6 row-symmetric spine dequant ----------------
+__global__ void __launch_bounds__(256) dequant_int6_rows_kernel(const uint8_t* __restrict__ payload,
+        const uint16_t* __restrict__ scales, uint16_t* __restrict__ out, int V, int H){
+  int row=blockIdx.x;
+  if(row>=V) return;
+  int rb=H*6/8; int ngrp=H/8;
+  const uint8_t* pr=payload+(int64_t)row*rb;
+  float sc=h2f(scales[row]);
+  for(int g=threadIdx.x; g<ngrp; g+=blockDim.x){
+    const uint8_t* b=pr+g*6;
+    uint64_t v=(uint64_t)b[0] | ((uint64_t)b[1]<<8) | ((uint64_t)b[2]<<16) |
+               ((uint64_t)b[3]<<24) | ((uint64_t)b[4]<<32) | ((uint64_t)b[5]<<40);
+    #pragma unroll
+    for(int i=0;i<8;i++){
+      int q=(int)((v>>(i*6))&63u);
+      if(q>=32) q-=64;
+      out[(int64_t)row*H+g*8+i]=f2bf((float)q*sc);
+    }
+  }
+}
+
 // ---------------- exp140 prefill fused Hadamard kernels ----------------
 // Normalized Sylvester Hadamard on 128-element blocks in shared memory.
 DEV_INLINE void had128_block(float* s, int d){
@@ -839,6 +986,26 @@ __global__ void __launch_bounds__(128) col128_dense_row_transform_kernel(const f
     __syncthreads();
   }
   out[m]=s[tid]*0.08838834764831845f*dout[m];
+}
+
+__global__ void __launch_bounds__(256) col128_residual_sign_gemv_kernel(const uint8_t* __restrict__ signs,
+        const uint16_t* __restrict__ rscale, const float* __restrict__ x, float* __restrict__ logits,
+        int V, int Nres){
+  int warp=threadIdx.x>>5, lane=threadIdx.x&31;
+  int row=blockIdx.x*8+warp; if(row>=V) return;
+  int nb=Nres>>3;
+  const uint8_t* pr=signs+(int64_t)row*nb;
+  float acc=0.f;
+  for(int b=lane;b<nb;b+=32){
+    uint32_t v=pr[b]; int col=b*8;
+    #pragma unroll
+    for(int i=0;i<8;i++){
+      float xi=x[col+i];
+      acc += ((v>>i)&1u)?xi:-xi;
+    }
+  }
+  for(int off=16;off>0;off>>=1) acc+=__shfl_xor(acc,off);
+  if(lane==0) logits[row]+=acc*h2f(rscale[row]);
 }
 
 // ---------------- host launchers ----------------
@@ -922,14 +1089,14 @@ void launch_col128_prep_x(torch::Tensor x, torch::Tensor din, torch::Tensor sv_a
       (const uint16_t*)sv_all.data_ptr(), (const int32_t*)idx.data_ptr(), xrot.data_ptr<float>(), (int)N, (int)per_slot);
 }
 void launch_col128_dot(torch::Tensor packed_all, torch::Tensor offs, torch::Tensor idx,
-                       torch::Tensor karr, torch::Tensor larr, torch::Tensor xrot, torch::Tensor part,
+                       torch::Tensor karr, torch::Tensor k2arr, torch::Tensor larr, torch::Tensor xrot, torch::Tensor part,
                        int64_t ntr, int64_t ncg, int64_t M, int64_t sk, int64_t N, torch::Tensor tab,
                        torch::Tensor lut){
   int64_t groups=6*ntr*sk;
   int64_t blocks=(groups+7)/8;
   col128_dot_kernel<<<(int)blocks,128,0,cur_stream()>>>((const uint16_t*)packed_all.data_ptr(),
       (const int64_t*)offs.data_ptr(), (const int32_t*)idx.data_ptr(), (const int32_t*)karr.data_ptr(),
-      (const int32_t*)larr.data_ptr(), xrot.data_ptr<float>(), part.data_ptr<float>(),
+      (const int32_t*)k2arr.data_ptr(), (const int32_t*)larr.data_ptr(), xrot.data_ptr<float>(), part.data_ptr<float>(),
       (int)ntr,(int)ncg,(int)M,(int)sk,(int)N,(const uint32_t*)tab.data_ptr(),
       (const uint16_t*)lut.data_ptr());
 }
@@ -948,9 +1115,21 @@ void launch_moe_reduce(torch::Tensor shared_out, torch::Tensor ye, torch::Tensor
       weights.data_ptr<float>(), out.data_ptr<float>(), (int)M);
 }
 void launch_dequant_col128_wprime(torch::Tensor packed, torch::Tensor su, torch::Tensor dout,
-        torch::Tensor sv, torch::Tensor outT, int64_t M, int64_t N, int64_t k, int64_t L, double delta, torch::Tensor tab){
+        torch::Tensor sv, torch::Tensor outT, int64_t M, int64_t N, int64_t k, int64_t k2, int64_t L, double delta, torch::Tensor tab){
   int ntr=M/128; int ncg=N/8; dim3 grid(ntr,(ncg+15)/16);
   const uint32_t* tp=(const uint32_t*)tab.data_ptr();
+  if(k2!=0){
+    if(k==4 && k2==5) {
+      dequant_col128_wprime_frac_kernel<4,5,10><<<grid,256,0,cur_stream()>>>((const uint16_t*)packed.data_ptr(),
+        (const uint16_t*)su.data_ptr(), dout.data_ptr<float>(), (const uint16_t*)sv.data_ptr(),
+        (uint16_t*)outT.data_ptr(), (int)M,(int)N,(float)delta,tp+16384);
+    } else {
+      dequant_col128_wprime_frac_kernel<5,6,10><<<grid,256,0,cur_stream()>>>((const uint16_t*)packed.data_ptr(),
+        (const uint16_t*)su.data_ptr(), dout.data_ptr<float>(), (const uint16_t*)sv.data_ptr(),
+        (uint16_t*)outT.data_ptr(), (int)M,(int)N,(float)delta,tp+49152);
+    }
+    return;
+  }
   if(k==4){
     dequant_col128_wprime_kernel<4,10><<<grid,256,0,cur_stream()>>>((const uint16_t*)packed.data_ptr(),
         (const uint16_t*)su.data_ptr(), dout.data_ptr<float>(), (const uint16_t*)sv.data_ptr(),
@@ -1002,11 +1181,22 @@ void launch_col128_dense_row_transform(torch::Tensor part, torch::Tensor su, tor
   col128_dense_row_transform_kernel<<<(int)ntr,128,0,cur_stream()>>>(part.data_ptr<float>(),
       (const uint16_t*)su.data_ptr(), dout.data_ptr<float>(), out.data_ptr<float>(), (int)ntr, (float)delta);
 }
+void launch_col128_residual_sign(torch::Tensor signs, torch::Tensor rscale, torch::Tensor x,
+                                 torch::Tensor logits, int64_t V, int64_t Nres){
+  int blocks=(int)((V+7)/8);
+  col128_residual_sign_gemv_kernel<<<blocks,256,0,cur_stream()>>>((const uint8_t*)signs.data_ptr(),
+      (const uint16_t*)rscale.data_ptr(), x.data_ptr<float>(), logits.data_ptr<float>(), (int)V,(int)Nres);
+}
 void launch_int6_gemv(torch::Tensor payload, torch::Tensor scales, torch::Tensor x, torch::Tensor logits,
                       int64_t V, int64_t H){
   int64_t blocks=(V+7)/8;
   int6_gemv_kernel<<<(int)blocks,256,0,cur_stream()>>>((const uint8_t*)payload.data_ptr(),
       (const uint16_t*)scales.data_ptr(), x.data_ptr<float>(), logits.data_ptr<float>(), (int)V,(int)H);
+}
+
+void launch_dequant_int6_rows(torch::Tensor payload, torch::Tensor scales, torch::Tensor out, int64_t V, int64_t H){
+  dequant_int6_rows_kernel<<<(int)V,256,0,cur_stream()>>>((const uint8_t*)payload.data_ptr(),
+      (const uint16_t*)scales.data_ptr(), (uint16_t*)out.data_ptr(), (int)V,(int)H);
 }
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m){
@@ -1034,6 +1224,8 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m){
   m.def("prefill_moe_down_had",&launch_prefill_moe_down_had);
   m.def("int5_gemv",&launch_int5_gemv);
   m.def("int6_gemv",&launch_int6_gemv);
+  m.def("dequant_int6_rows",&launch_dequant_int6_rows);
   m.def("col128_dense_dot_k8",&launch_col128_dense_dot_k8);
   m.def("col128_dense_row_transform",&launch_col128_dense_row_transform);
+  m.def("col128_residual_sign",&launch_col128_residual_sign);
 }

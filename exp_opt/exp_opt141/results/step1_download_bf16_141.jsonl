@@ -1,0 +1,2 @@
+{"free_gib": 82.3699, "kind": "bf16_download_start141", "ts": 1797853489.9898114}
+{"free_after_gib": 23.5313, "free_before_gib": 82.3699, "kind": "bf16_download_done141", "n_files": 31, "repo": "nvidia/Nemotron-Labs-Cascade-3-30B-A3B", "snapshot": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/hf_cache/hub/models--nvidia--Nemotron-Labs-Cascade-3-30B-A3B/snapshots/69f8b672dd1512d2c3025183798d2276ef400c52", "total_bytes": 63175434438, "total_gib": 58.837, "wall_s": 576.4}

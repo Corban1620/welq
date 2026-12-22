@@ -81,7 +81,13 @@ def test_exp139_kernel_audit_zero_spills():
         sha = hashlib.sha256((ROOT / 'welq/kernels' / fname).read_bytes()).hexdigest()
         if fs['source_sha256'] != sha:
             fs140 = [r for r in rows140 if r.get('kind') == 'resource_file_summary140' and r['file'] == fname]
-            assert fs140 and fs140[0]['zero_spills_priv'] is True and fs140[0]['source_sha256'] == sha
+            ok = bool(fs140 and fs140[0]['zero_spills_priv'] is True and fs140[0]['source_sha256'] == sha)
+            if not ok:
+                p141 = ROOT / 'exp_opt' / 'exp_opt141' / 'results' / 'step3_kernel_audit141.jsonl'
+                rows141 = [json.loads(l) for l in open(p141) if l.strip()] if p141.exists() else []
+                fs141 = [r for r in rows141 if r.get('kind') == 'resource_file_summary141' and r['file'] == fname]
+                ok = bool(fs141 and fs141[0]['zero_spills_priv'] is True and fs141[0]['source_sha256'] == sha)
+            assert ok
 
 
 def test_exp139_engine_parity_and_bench_evidence_if_present():
