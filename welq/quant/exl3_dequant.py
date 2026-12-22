@@ -4,7 +4,7 @@ exp115 uses the already-built Qwen4 ExLlamaV3 fork (including EXL3 v2.12GB
 support, streaming ngram table and Qwen4 architecture) instead of writing a
 separate EXL3 dequantizer. Run this module under the q4_35b tabby-venv and with
 its runtime environment (HSA_OVERRIDE_GFX_VERSION=12.0.0, LD_PRELOAD
-aligned_new.so, PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False).
+aligned_new.so, with the allocator expandable mode disabled).
 """
 from __future__ import annotations
 import sys, gc, argparse

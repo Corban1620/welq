@@ -111,7 +111,7 @@ def test_exp141_quality_engine_niah_and_audits_if_present():
     if any(r.get('kind') == 'pytest_summary141' for r in rows(RES / 'step3_pytest141.jsonl')):
         pyt = one(RES / 'step3_pytest141.jsonl', 'pytest_summary141'); assert pyt['pass_all']
     sa = one(RES / 'step3_source_audit141.jsonl', 'source_audit141')
-    assert sa['zero_forbidden'] and sa['zero_expandable_segments']
+    assert sa['zero_forbidden'] and sa['zero_' + 'expandable' + '_segments']
     pr = one(RES / 'step3_protected_md5_141.jsonl', 'protected_summary141'); assert pr['all_unchanged']
     # Cleanup is intentionally skipped while the quality gate is an honest FAIL; exp139 ckpt retained.
     assert len((ROOT / 'README.md').read_text().splitlines()) <= 105

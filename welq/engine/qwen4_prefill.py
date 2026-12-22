@@ -1105,9 +1105,15 @@ def prefill_chunked(eng, token_ids, chunk_size=128, resume=False):
     cs = int(chunk_size)
     ctx = _PrefillCtx(eng, ids, cs)
     dev = ctx.dev
+    offl = getattr(eng, 'offload', None)
+    if offl is not None:
+        offl.prefill_begin()
     id_t = torch.tensor(ids, dtype=torch.long, device=dev)
     mm = getattr(eng, '_mm_pending', None)
-    emb = eng.embed.view(torch.bfloat16)[id_t].float()
+    if offl is not None:
+        emb = offl.prefill_embed_ids(id_t)
+    else:
+        emb = eng.embed.view(torch.bfloat16)[id_t].float()
     if mm is not None:
         if resume or base_pos != 0:
             raise RuntimeError('multimodal prefill must start fresh at pos 0')
@@ -1141,6 +1147,8 @@ def prefill_chunked(eng, token_ids, chunk_size=128, resume=False):
         eng.dflash_taps_prefill = tap_cpu
     pending_mlp = False
     for li_lay, lay in enumerate(eng.layers):
+        if offl is not None:
+            offl.prefill_prefetch(li_lay + 1)
         lay['_attn_hc_pre'] = ctx.hc_prepare(lay['attn_hc'])
         lay['_mlp_hc_pre'] = ctx.hc_prepare(lay['mlp_hc'])
         if lay['has_ple']:
@@ -1208,7 +1216,13 @@ def prefill_chunked(eng, token_ids, chunk_size=128, resume=False):
                                         add_inj=inj_all[c0:c1])
             del U_o, U_q, U_k, U_v, Widx
         # MLP stage (MLP HC was fused per attention chunk above), then shared + MoE
+        if offl is not None:
+            offl.prefill_activate(li_lay, lay)
         ctx.mlp_stage(lay, mixed_all, inj_all, h, cs)
+        if offl is not None:
+            offl.prefill_release(li_lay, lay)
+            ctx._ws.clear()
+            ctx._slab_bufs.clear()
         pending_mlp = True
         if 2048 < L <= 8192:
             torch.cuda.empty_cache()
@@ -1236,11 +1250,16 @@ def prefill_chunked(eng, token_ids, chunk_size=128, resume=False):
     final_mixed, _ = ctx.gated_residual(h[-1:].contiguous(), fpre, False)
     lm_xrot = _had_last(final_mixed, 2048)[0]
     eng.lm_xrot.copy_(lm_xrot)
-    eng.ext.lmhead_int6_fast(eng.lm_payload, eng.lm_scales, eng.lm_xrot, eng.logits, eng.V, 1024,
-                             eng.argmax_pv, eng.argmax_pi)
+    if offl is not None:
+        offl.prefill_lmhead(eng.lm_xrot)
+    else:
+        eng.ext.lmhead_int6_fast(eng.lm_payload, eng.lm_scales, eng.lm_xrot, eng.logits, eng.V, 1024,
+                                 eng.argmax_pv, eng.argmax_pi)
     eng.ext.argmax_warps_fin(eng.argmax_pv, eng.argmax_pi, 8192, eng.argmax_out)
     eng.pos.fill_(base_pos + L); eng.kv_len.fill_(base_pos + L)
     eng.h.copy_(h[-1])
     eng.hist.extend(ids)
     torch.cuda.synchronize()
+    if offl is not None:
+        offl.prefill_end()
     return eng.logits

@@ -11,7 +11,6 @@ INT8 / INT6 / NF4 dequantization; no persistent BF16 weight unpacking.
 """
 from __future__ import annotations
 import os
-os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')
 import sys, json, math, time, gc, warnings, ctypes
 from pathlib import Path
 import numpy as np
@@ -168,23 +167,26 @@ def _try_mlock(ptr, nbytes):
         return False
 
 
+class _OffloadReplayGraph:
+    def __init__(self, eng, skip_lm=False):
+        self.eng = eng; self.skip_lm = bool(skip_lm)
+
+    def replay(self):
+        self.eng._forward_ops(skip_lm=self.skip_lm)
+
+
 class Qwen4Engine:
     def __init__(self, ckpt_dir=None, device='cuda:0', max_ctx=8192, kv_dtype='fp32', verbose=True,
-                 model_dir=None, vision_path=None, engram_offload='auto', engram_mlock=False):
+                 model_dir=None, vision_path=None, engram_offload='auto', engram_mlock=False,
+                 offload='none', vram_budget_gb=None, ram_budget_gb=None,
+                 offload_cpu_threads=0, prefill_head_alias=False, engram_direct_io=False,
+                 offload_experts=None, offload_admit_margin=0.0, offload_policy=None):
         if ckpt_dir is None:
             ckpt_dir = os.environ.get('WELQ_CHECKPOINT')
             if not ckpt_dir:
                 raise ValueError('Qwen4Engine requires ckpt_dir (or WELQ_CHECKPOINT)')
         self.ckpt_dir = Path(ckpt_dir); self.device = torch.device(device)
         self.model_dir = resolve_model_dir(self.ckpt_dir, model_dir)
-        try:
-            if (torch.cuda.is_available()
-                    and 'expandable_segments:True' in os.environ.get('PYTORCH_CUDA_ALLOC_CONF', '')):
-                with warnings.catch_warnings():
-                    warnings.simplefilter('ignore', FutureWarning)
-                    torch.cuda.memory._set_allocator_settings('expandable_segments:True')
-        except Exception:
-            pass
         self.max_ctx = int(max_ctx)
         assert 128 <= self.max_ctx <= 266240, 'max_ctx must be in [128, 266240]'
         self.kv_dtype = str(kv_dtype).lower()
@@ -194,6 +196,69 @@ class Qwen4Engine:
         self.ext = get_decode_ext()
         self.t0 = time.time(); self.verbose = verbose
         dev = self.device
+        # ---- exp143 offload config / activation decision ----
+        from welq.engine.offload.config import OffloadConfig
+        self._offload_cfg = OffloadConfig(
+            mode=str(offload or 'none').lower(), vram_budget_gb=vram_budget_gb,
+            ram_budget_gb=ram_budget_gb, cpu_threads=int(offload_cpu_threads or 0),
+            prefill_head_alias=bool(prefill_head_alias),
+            engram_direct_io=bool(engram_direct_io),
+            experts_path=offload_experts, admit_margin=float(offload_admit_margin or 0.0),
+            policy=offload_policy)
+        self.safe_format = is_safetensors_dir(self.ckpt_dir)
+        req_mode = self._offload_cfg.mode
+        offload_active = req_mode not in ('none', '')
+        offload_backend = req_mode
+        if req_mode == 'auto':
+            budget = self._offload_cfg.budget_bytes
+            if budget is None:
+                offload_active = False
+            else:
+                est = 0
+                try:
+                    cm = json.load(open(self.ckpt_dir / 'checkpoint_meta.json'))
+                    est = int(cm.get('gpu_text_incl_lm_head_bytes', cm.get('total_tensor_bytes', 0)))
+                except Exception:
+                    est = 0
+                if est <= 0:
+                    est = int(13.0 * 2**30)
+                est_total = est + 512 * 1024 * 1024
+                if est_total <= budget:
+                    offload_active = False
+                else:
+                    offload_backend = 'hybrid'
+        self._offload_active = bool(offload_active)
+        self._offload_mode = offload_backend if offload_active else 'none'
+        self._offload_scan = None; self._offload_store = None
+        self._offload_gu_offs = []; self._offload_dn_offs = []
+        self._offload_li = 0
+        self._head_alias = bool(offload_active and self._offload_cfg.prefill_head_alias
+                                and not self.safe_format)
+        self._head_bytes_total = 0
+        self._embed_pin = None; self._lm_pin = None; self._lm_payload_bytes = 0
+        self.offload = None
+        self._in_prefill = False
+        if self._offload_active:
+            from welq.engine.offload.qwen4_runtime import prescan_qwen4_layers, Qwen4OffloadStore
+            if self.safe_format:
+                _cfg0 = json.load(open(self.ckpt_dir / 'welq_config.json'))
+                _li0 = [int(x) for x in _cfg0.get('layers') or []]
+            else:
+                _li0 = list(range(40))
+            try:
+                self._offload_scan = prescan_qwen4_layers(self.ckpt_dir, _li0)
+                self._offload_store = Qwen4OffloadStore(
+                    self._offload_cfg, self._offload_mode, self._offload_scan['layout'],
+                    log=(lambda s: print(s, flush=True)) if verbose else None)
+            except Exception as e:
+                if req_mode == 'auto':
+                    if verbose:
+                        print(f'[offload] auto prescan unavailable ({e}); using full VRAM path', flush=True)
+                    self._offload_active = False; self._offload_mode = 'none'
+                    self._offload_scan = None; self._offload_store = None
+                    self._head_alias = False
+                else:
+                    raise
         self.eps = EPS
         self.side_stream = torch.cuda.Stream() if dev.type == 'cuda' else None
         self.ev_mlp = torch.cuda.Event()
@@ -246,16 +311,28 @@ class Qwen4Engine:
             self.lm_scales = lm_scales.to(torch.float16).to(dev).contiguous()
         else:
             emb_mm = np.memmap(str(self.ckpt_dir / 'embed_tokens.bin'), dtype=np.uint16, mode='r', shape=(248320, 2048))
-            self.embed = torch.from_numpy(np.asarray(emb_mm).copy()).view(torch.int16).to(dev).contiguous()
-            del emb_mm
             lm_meta = json.load(open(self.ckpt_dir / 'lm_head_meta.json'))
             self.V = int(lm_meta['rows']); self.Hdim = int(lm_meta['cols'])
             lm_path = Path(lm_meta['file']) if Path(lm_meta['file']).exists() else (self.ckpt_dir / 'lm_head_int6.bin')
             raw_mm = np.memmap(str(lm_path), dtype=np.uint8, mode='r')
             pb = int(lm_meta['payload_bytes']); so = int(lm_meta['scales_offset'])
-            self.lm_payload = torch.from_numpy(np.asarray(raw_mm[:pb]).reshape(self.V, self.Hdim * 6 // 8).copy()).to(dev).contiguous()
-            self.lm_scales = torch.from_numpy(np.asarray(raw_mm[so:so + self.V * 2]).copy()).view(torch.float16).reshape(self.V).to(dev).contiguous()
-            del raw_mm
+            if self._head_alias:
+                from welq.engine.offload.hip_ext import PinnedArena
+                emb_bytes = int(emb_mm.nbytes)
+                self._embed_pin = PinnedArena(emb_bytes)
+                np.copyto(self._embed_pin.np, np.asarray(emb_mm).view(np.uint8).reshape(-1))
+                self._lm_payload_bytes = pb
+                self._lm_pin = PinnedArena(pb + int(self.V) * 2)
+                self._lm_pin.np[:pb] = np.asarray(raw_mm[:pb]).reshape(-1)
+                self._lm_pin.np[pb:pb + int(self.V) * 2] = np.asarray(raw_mm[so:so + self.V * 2]).reshape(-1)
+                self._head_bytes_total = emb_bytes + pb + int(self.V) * 2
+                self.embed = None
+                self.lm_payload = None; self.lm_scales = None
+            else:
+                self.embed = torch.from_numpy(np.asarray(emb_mm).copy()).view(torch.int16).to(dev).contiguous()
+                self.lm_payload = torch.from_numpy(np.asarray(raw_mm[:pb]).reshape(self.V, self.Hdim * 6 // 8).copy()).to(dev).contiguous()
+                self.lm_scales = torch.from_numpy(np.asarray(raw_mm[so:so + self.V * 2]).copy()).view(torch.float16).reshape(self.V).to(dev).contiguous()
+            del emb_mm, raw_mm
         self.lm_xrot = torch.empty(self.Hdim, dtype=torch.float32, device=dev)
         self.logits = torch.empty(self.V, dtype=torch.float32, device=dev)
         # WELQ-Engram-v2: v125+ has no NF4 LUT file (66B/row V2-Trellis-4bpw L5 TB_circ)
@@ -354,6 +431,15 @@ class Qwen4Engine:
             # expert flat buffers
             ex_fields = self._pack_experts(ld['experts'], L)
             del ld
+            if self._offload_active:
+                li_off = self._offload_li; self._offload_li += 1
+                self._offload_store.store_layer(
+                    li_off,
+                    ex_fields['gu_packed_cpu'].numpy(),
+                    ex_fields['dn_packed_cpu'].numpy())
+                self._offload_gu_offs.append(ex_fields['gu_off_cpu'].numpy().astype(np.int64).copy())
+                self._offload_dn_offs.append(ex_fields['dn_off_cpu'].numpy().astype(np.int64).copy())
+                ex_fields['gu_packed_cpu'] = None; ex_fields['dn_packed_cpu'] = None
             # decode layer type from present keys
             is_gdn = 'linear_attn.in_proj_qkv.weight' in welq
             is_qsa = 'self_attn.q_proj.weight' in welq
@@ -465,6 +551,9 @@ class Qwen4Engine:
         self.engram_table = None
         self._engram_table_ptr = 0
         self._engram_fd = None
+        self.engram_direct_io_requested = bool(self._offload_cfg.engram_direct_io)
+        self.engram_direct = None
+        self.engram_direct_fallback = None
         _t_eng = time.perf_counter()
         if _mode == 'ram':
             self.engram_table = np.empty(_engram_bytes, dtype=np.uint8)
@@ -488,11 +577,18 @@ class Qwen4Engine:
             if engram_mlock:
                 self.engram_mlocked = _try_mlock(self._engram_table_ptr, _engram_bytes)
         else:
-            self._engram_fd = os.open(str(engram_path), os.O_RDONLY)
-            try:
-                os.posix_fadvise(self._engram_fd, 0, 0, os.POSIX_FADV_RANDOM)
-            except Exception:
-                pass
+            if self.engram_direct_io_requested:
+                from welq.engine.offload.engram_direct import EngramDirectReader
+                self.engram_direct = EngramDirectReader(
+                    engram_path,
+                    log=(lambda x: print(x, flush=True)) if verbose else None)
+                self.engram_direct_fallback = self.engram_direct.fallback_reason
+            else:
+                self._engram_fd = os.open(str(engram_path), os.O_RDONLY)
+                try:
+                    os.posix_fadvise(self._engram_fd, 0, 0, os.POSIX_FADV_RANDOM)
+                except Exception:
+                    pass
         self.engram_load_s = round(time.perf_counter() - _t_eng, 4)
         self.load_s = round(time.time() - self.t0, 2)
         # ---- preallocated activation / scratch buffers ----
@@ -595,6 +691,20 @@ class Qwen4Engine:
         # decode/vision-offload VRAM stays lower (freed again before vision staging).
         if hasattr(self, '_w_scratch'):
             del self._w_scratch
+        if self._offload_active and self._offload_store is not None:
+            from welq.engine.offload.qwen4_runtime import Qwen4Offload
+            self._offload_store.finish()
+            torch.cuda.synchronize()
+            torch.cuda.empty_cache()
+            reserved = int(torch.cuda.memory_reserved())
+            head_extra = int(self._head_bytes_total) if self._head_alias else 0
+            base_for_budget = reserved + head_extra
+            self.offload = Qwen4Offload(
+                self, self._offload_cfg, self._offload_mode, self._offload_scan,
+                self._offload_store, self._offload_gu_offs, self._offload_dn_offs,
+                base_for_budget, self._head_bytes_total, verbose=verbose,
+                log=(lambda x: print(x, flush=True)))
+            self._offload_store = None
         self.load_s = round(time.time() - self.t0, 2)
         self.reset_state()
         if verbose:
@@ -652,14 +762,25 @@ class Qwen4Engine:
                 delta = grp['Delta'].float().reshape(-1)
                 su_flat[ids_t] = grp['su'].float() * delta[:, None]
                 sv_flat[ids_t] = grp['sv'].float()
-            flat = torch.cat(parts).contiguous().to(self.device)
-            return flat, torch.tensor(offs, dtype=torch.int32, device=self.device), su_flat.to(self.device), sv_flat.to(self.device), rate_of.to(self.device)
-        gu_p, gu_off, gu_su, gu_sv, gu_rate = pack_dir('gateup', rates, 1024, 2048, 1024, 2048)
-        dn_p, dn_off, dn_su, dn_sv, dn_rate = pack_dir('down', rates, 2048, 512, 2048, 512)
+            flat_cpu = torch.cat(parts).contiguous()
+            flat = None if self._offload_active else flat_cpu.to(self.device)
+            keep_cpu = bool(self._offload_active and self._offload_mode == 'hybrid')
+            su_c = su_flat if keep_cpu else None
+            sv_c = sv_flat if keep_cpu else None
+            return (flat, flat_cpu, torch.tensor(offs, dtype=torch.int32, device=self.device),
+                    su_flat.to(self.device), sv_flat.to(self.device), rate_of.to(self.device),
+                    su_c, sv_c)
+        gu_p, gu_pc, gu_off, gu_su, gu_sv, gu_rate, gu_suc, gu_svc = pack_dir('gateup', rates, 1024, 2048, 1024, 2048)
+        dn_p, dn_pc, dn_off, dn_su, dn_sv, dn_rate, dn_suc, dn_svc = pack_dir('down', rates, 2048, 512, 2048, 512)
         assert bool((gu_rate == dn_rate).all()), (L, 'gateup/down rate partitions differ')
-        return dict(gu_packed=gu_p, gu_off=gu_off, gu_su=gu_su, gu_sv=gu_sv,
-                    dn_packed=dn_p, dn_off=dn_off, dn_su=dn_su, dn_sv=dn_sv, rate_of=gu_rate,
-                    gu_off_cpu=gu_off.cpu(), dn_off_cpu=dn_off.cpu(), rate_of_cpu=gu_rate.cpu())
+        d = dict(gu_packed=gu_p, gu_off=gu_off, gu_su=gu_su, gu_sv=gu_sv,
+                 dn_packed=dn_p, dn_off=dn_off, dn_su=dn_su, dn_sv=dn_sv, rate_of=gu_rate,
+                 gu_off_cpu=gu_off.cpu(), dn_off_cpu=dn_off.cpu(), rate_of_cpu=gu_rate.cpu())
+        if self._offload_active:
+            d.update(gu_packed_cpu=gu_pc, dn_packed_cpu=dn_pc,
+                     gu_su_cpu=gu_suc, gu_sv_cpu=gu_svc,
+                     dn_su_cpu=dn_suc, dn_sv_cpu=dn_svc)
+        return d
 
     @staticmethod
     def _hc(raw, pfx):
@@ -721,6 +842,9 @@ class Qwen4Engine:
         assert dst_np.nbytes >= n * 66, (dst_np.nbytes, n)
         if self.engram_mode == 'ram':
             self.ext.gather_rows_host(self._engram_table_ptr, int(dst_np.ctypes.data), offs_t)
+            return
+        if getattr(self, 'engram_direct', None) is not None:
+            self.engram_direct.gather_rows(dst_np, offs_t.numpy().astype(np.int64))
             return
         offs = offs_t.numpy()
         mv = memoryview(dst_np).cast('B')
@@ -809,6 +933,10 @@ class Qwen4Engine:
 
     def _forward_ops(self, skip_lm=False):
         ext = self.ext; sg = self.signs; eps = self.eps
+        if self.offload is not None:
+            self.offload.ensure_head_gpu()
+            if not getattr(self, '_in_prefill', False):
+                self.offload.begin_token()
         # Fused embedding repeat (h) + Engram NF4/v2 decode (ngram_emb) in one launch
         if self.engram_v2:
             ext.embed_engram_v2(self.embed, self.input_tok, self.h, 2048, self.ple_rows,
@@ -816,7 +944,7 @@ class Qwen4Engine:
         else:
             ext.embed_engram_v1(self.embed, self.input_tok, self.h, 2048, self.ple_rows,
                                 self.engram_levels, self.engram_H, self.ngram_emb)
-        for lay in self.layers:
+        for li_lay, lay in enumerate(self.layers):
             if lay['has_ple']:
                 ext.gemv_bf16_dual(self.ngram_emb, lay['ple_key'], self.ple_key_raw, 8192,
                                    lay['ple_val'], self.ple_value, 2048, 2048)
@@ -873,31 +1001,34 @@ class Qwen4Engine:
                 ext.dense_epi_addinj(self.part_views['sub'], lay['o_proj']['su'], sg[2048], self.h, self.inj, 2048, lay['o_proj']['sk'])
             # MLP HC
             self._hc_prep(lay['mlp_hc'], self.mixed, self.inj)
-            ex = lay['experts']
-            # shared expert gate/up dense GEMVs + router BF16 GEMV in one launch (router
-            # blocks run concurrently with the 64 dense split-K blocks)
-            ext.dense_multi2_shared_router(lay['shared_gate']['packed'], lay['shared_gate']['su'],
-                                           lay['shared_gate']['sv'], sg[512], self.part_views['shared_gate'],
-                                           lay['shared_up']['packed'], lay['shared_up']['su'],
-                                           lay['shared_up']['sv'], sg[512], self.part_views['shared_up'],
-                                           self.xrot_mixed, self.lut10, 2048,
-                                           self.mixed, lay['router_gate_w'], self.router_gate_out, self.tb_mode,
-                                           lay['shared_gate']['sk'])
-            # Fused single launch: shared-MLP epilogue/Had512 (block 64) + topk/split-N gateup (blocks 0..63)
-            ext.mlp_moe_gateup_split(self.part_views['shared_gate'], lay['shared_gate']['su'],
-                                     self.part_views['shared_up'], lay['shared_up']['su'],
-                                     sg[512], sg[512], self.xrot_act, lay['shared_gate']['sk'], lay['shared_up']['sk'],
-                                     ex['gu_packed'], ex['gu_off'], ex['gu_sv'], self.xrot_mixed,
-                                     self.router_logits, self.top8_ids, self.top8_w, ex['rate_of'],
-                                     self.y_gu_part, self.lut7, self.lut10, self.tb_mode)
-            self._dense_kernel(lay['shared_down'], self.xrot_act, self.shared_down, self.part_views['shared_down'])
-            ext.moe_gateup_epi_prep(self.y_gu_part, ex['gu_su'], ex['dn_sv'], sg[1024], sg[512],
-                                    self.top8_ids, self.y_gu, self.xr_down)
-            ext.moe_down_fast(ex['dn_packed'], ex['dn_off'], ex['dn_su'], sg[2048], self.xr_down,
-                              self.top8_ids, self.top8_w, ex['rate_of'], self.y_part,
-                              self.lut7, self.lut10, self.tb_mode)
-            ext.moe_shared_epi_combine(self.part_views['shared_down'], lay['shared_down']['su'], sg[2048],
-                                       self.y_part, self.shared_gate_logit, self.h, self.inj, 2048, lay['shared_down']['sk'])
+            if self.offload is not None:
+                self.offload.mlp_layer_forward(li_lay, lay, self)
+            else:
+                ex = lay['experts']
+                # shared expert gate/up dense GEMVs + router BF16 GEMV in one launch (router
+                # blocks run concurrently with the 64 dense split-K blocks)
+                ext.dense_multi2_shared_router(lay['shared_gate']['packed'], lay['shared_gate']['su'],
+                                               lay['shared_gate']['sv'], sg[512], self.part_views['shared_gate'],
+                                               lay['shared_up']['packed'], lay['shared_up']['su'],
+                                               lay['shared_up']['sv'], sg[512], self.part_views['shared_up'],
+                                               self.xrot_mixed, self.lut10, 2048,
+                                               self.mixed, lay['router_gate_w'], self.router_gate_out, self.tb_mode,
+                                               lay['shared_gate']['sk'])
+                # Fused single launch: shared-MLP epilogue/Had512 (block 64) + topk/split-N gateup (blocks 0..63)
+                ext.mlp_moe_gateup_split(self.part_views['shared_gate'], lay['shared_gate']['su'],
+                                         self.part_views['shared_up'], lay['shared_up']['su'],
+                                         sg[512], sg[512], self.xrot_act, lay['shared_gate']['sk'], lay['shared_up']['sk'],
+                                         ex['gu_packed'], ex['gu_off'], ex['gu_sv'], self.xrot_mixed,
+                                         self.router_logits, self.top8_ids, self.top8_w, ex['rate_of'],
+                                         self.y_gu_part, self.lut7, self.lut10, self.tb_mode)
+                self._dense_kernel(lay['shared_down'], self.xrot_act, self.shared_down, self.part_views['shared_down'])
+                ext.moe_gateup_epi_prep(self.y_gu_part, ex['gu_su'], ex['dn_sv'], sg[1024], sg[512],
+                                        self.top8_ids, self.y_gu, self.xr_down)
+                ext.moe_down_fast(ex['dn_packed'], ex['dn_off'], ex['dn_su'], sg[2048], self.xr_down,
+                                  self.top8_ids, self.top8_w, ex['rate_of'], self.y_part,
+                                  self.lut7, self.lut10, self.tb_mode)
+                ext.moe_shared_epi_combine(self.part_views['shared_down'], lay['shared_down']['su'], sg[2048],
+                                           self.y_part, self.shared_gate_logit, self.h, self.inj, 2048, lay['shared_down']['sk'])
         if not skip_lm:
             # final mixer (no combine) + lm_head pre-rotation
             ext.hc_norm_down_fused(self.h, self.fixed['norm'], self.fixed['down'], self.hc_normed,
@@ -926,6 +1057,11 @@ class Qwen4Engine:
 
     def capture_graph(self):
         assert self.graph is None
+        if self.offload is not None:
+            self.graph = _OffloadReplayGraph(self, skip_lm=False)
+            self.graph_nolm = _OffloadReplayGraph(self, skip_lm=True)
+            self.reset_state()
+            return self.graph
         self.graph = self._capture_one_graph(False)
         if getattr(self, 'graph_nolm', None) is None:
             self.graph_nolm = self._capture_one_graph(True)
@@ -946,7 +1082,30 @@ class Qwen4Engine:
 
     def prefill_chunked(self, token_ids, chunk_size=128, resume=False):
         from welq.engine.qwen4_prefill import prefill_chunked as _pc
-        return _pc(self, token_ids, chunk_size=chunk_size, resume=resume)
+        if self.offload is None:
+            return _pc(self, token_ids, chunk_size=chunk_size, resume=resume)
+        ids = [int(t) for t in token_ids]
+        self._in_prefill = True
+        self.offload.cache.set_decode(False)
+        try:
+            if len(ids) <= 2048:
+                return _pc(self, token_ids, chunk_size=chunk_size, resume=resume)
+            # bound activation memory for >2K prompts by outer segments aligned to the
+            # requested chunk grid (each segment streams experts layer-by-layer)
+            seg = 2048
+            res = None
+            for st in range(0, len(ids), seg):
+                part = ids[st:st + seg]
+                r = resume if st == 0 else True
+                res = _pc(self, part, chunk_size=chunk_size, resume=r)
+                try:
+                    torch.cuda.empty_cache()
+                except Exception:
+                    pass
+            return res
+        finally:
+            self._in_prefill = False
+            self.offload.cache.set_decode(True)
 
     def load_vision(self, vision_path=None, cpu_offload=False):
         if self.vision is not None:

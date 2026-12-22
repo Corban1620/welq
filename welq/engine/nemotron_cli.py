@@ -110,12 +110,19 @@ def run_main(argv=None):
     ap.add_argument('--top-p', type=float, default=0.95)
     ap.add_argument('--top-k', type=int, default=0)
     ap.add_argument('--enable-thinking', action='store_true')
+    from welq.engine.offload.config import add_offload_args, config_from_args
+    add_offload_args(ap)
     a = ap.parse_args(argv)
     tok = load_tok(a.checkpoint)
     msgs = [{'role': 'user', 'content': a.prompt}]
     text = render_prompt(tok, msgs, enable_thinking=a.enable_thinking)
     ids = [int(x) for x in tok(text, add_special_tokens=False)['input_ids']]
-    eng = NemotronEngine(a.checkpoint, max_ctx=a.max_ctx, verbose=True)
+    oc = config_from_args(a)
+    eng = NemotronEngine(a.checkpoint, max_ctx=a.max_ctx, verbose=True,
+                         offload=oc.mode, vram_budget_gb=oc.vram_budget_gb,
+                         ram_budget_gb=oc.ram_budget_gb, offload_cpu_threads=oc.cpu_threads,
+                         offload_experts=oc.experts_path, offload_admit_margin=oc.admit_margin,
+                         offload_policy=oc.policy)
     eng.capture_graph(); eng.reset_state()
     out = generate_text(eng, tok, ids, a.max_tokens, a.temperature, a.top_p, a.top_k,
                         stop_ids={int(getattr(tok, 'eos_token_id', 11) or 11)})
@@ -192,9 +199,16 @@ def serve_main(argv=None):
     ap.add_argument('--host', default='127.0.0.1')
     ap.add_argument('--port', type=int, default=8080)
     ap.add_argument('--max-ctx', type=int, default=8192)
+    from welq.engine.offload.config import add_offload_args, config_from_args
+    add_offload_args(ap)
     a = ap.parse_args(argv)
     tok = load_tok(a.checkpoint)
-    eng = NemotronEngine(a.checkpoint, max_ctx=a.max_ctx, verbose=True)
+    oc = config_from_args(a)
+    eng = NemotronEngine(a.checkpoint, max_ctx=a.max_ctx, verbose=True,
+                         offload=oc.mode, vram_budget_gb=oc.vram_budget_gb,
+                         ram_budget_gb=oc.ram_budget_gb, offload_cpu_threads=oc.cpu_threads,
+                         offload_experts=oc.experts_path, offload_admit_margin=oc.admit_margin,
+                         offload_policy=oc.policy)
     eng.capture_graph(); eng.reset_state()
     class Srv:
         pass

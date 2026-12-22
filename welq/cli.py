@@ -10,7 +10,6 @@ Legacy `python -m welq.cli --checkpoint ...` (no subcommand) maps to `run`.
 """
 from __future__ import annotations
 import os
-os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')
 import argparse, sys, time
 from pathlib import Path
 import torch
@@ -100,6 +99,8 @@ def _add_engine_args(ap, include_prompt=True, include_bench=False):
                     help='WELQ-Engram-v2 host storage backend (default auto)')
     ap.add_argument('--engram-mlock', action='store_true',
                     help='Attempt to mlock the --engram-offload ram table')
+    from welq.engine.offload.config import add_offload_args
+    add_offload_args(ap)
     ap.add_argument('--image', action='append', default=None,
                     help='Local image path for multimodal prompt (repeatable)')
     ap.add_argument('--vision', action='store_true', help='Enable shared Qwen4 vision tower for --image')
@@ -194,10 +195,18 @@ def _run_cmd(args):
     if len(ids) > args.max_ctx:
         raise SystemExit(f'prompt is {len(ids)} tokens > --max-ctx {args.max_ctx}')
     t_load = time.perf_counter()
+    from welq.engine.offload.config import config_from_args
+    oc = config_from_args(args)
     eng = Qwen4Engine(args.checkpoint, max_ctx=args.max_ctx, kv_dtype=args.kv_dtype,
                       verbose=False, model_dir=model_dir, vision_path=vp,
                       engram_offload=getattr(args, 'engram_offload', 'auto'),
-                      engram_mlock=bool(getattr(args, 'engram_mlock', False)))
+                      engram_mlock=bool(getattr(args, 'engram_mlock', False)),
+                      offload=oc.mode, vram_budget_gb=oc.vram_budget_gb,
+                      ram_budget_gb=oc.ram_budget_gb, offload_cpu_threads=oc.cpu_threads,
+                      prefill_head_alias=oc.prefill_head_alias,
+                      engram_direct_io=oc.engram_direct_io,
+                      offload_experts=oc.experts_path, offload_admit_margin=oc.admit_margin,
+                      offload_policy=oc.policy)
     if getattr(args, 'vision_cpu_offload', False) and (getattr(args, 'image', None) or getattr(args, 'vision', False)):
         eng.load_vision(cpu_offload=True)
     eng.reset_state(); eng.capture_graph(); eng.reset_state()
@@ -295,8 +304,17 @@ def _chat_cmd(args):
     if vp is None and getattr(args, 'vision', False):
         from welq.engine.qwen4_vision import default_vision_path
         vp = str(default_vision_path())
+    from welq.engine.offload.config import config_from_args
+    oc = config_from_args(args)
     eng = Qwen4Engine(args.checkpoint, max_ctx=args.max_ctx, kv_dtype=args.kv_dtype,
-                      verbose=False, model_dir=model_dir, vision_path=vp)
+                      verbose=False, model_dir=model_dir, vision_path=vp,
+                      engram_offload=getattr(args, 'engram_offload', 'auto'),
+                      engram_direct_io=oc.engram_direct_io,
+                      offload=oc.mode, vram_budget_gb=oc.vram_budget_gb,
+                      ram_budget_gb=oc.ram_budget_gb, offload_cpu_threads=oc.cpu_threads,
+                      prefill_head_alias=oc.prefill_head_alias,
+                      offload_experts=oc.experts_path, offload_admit_margin=oc.admit_margin,
+                      offload_policy=oc.policy)
     if getattr(args, 'vision_cpu_offload', False) and (getattr(args, 'image', None) or getattr(args, 'vision', False)):
         eng.load_vision(cpu_offload=True)
     eng.reset_state(); eng.capture_graph(); eng.reset_state()

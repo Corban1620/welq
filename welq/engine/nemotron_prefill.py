@@ -50,6 +50,20 @@ def prefill_forward(eng: NemotronEngine, ids, write_state=True, return_logits=Fa
     cfg = eng.cfg
     t0 = time.time()
     T = len(ids)
+    if getattr(eng, 'offload', None) is not None:
+        # offload engines run sequential decode steps (staged experts, no GPU-resident flat buffers)
+        if hasattr(eng, 'reset_state'):
+            eng.reset_state()
+        eng._in_prefill = True
+        eng.offload.cache.set_decode(False)
+        try:
+            for tid in ids:
+                eng.step(int(tid), use_graph=True)
+        finally:
+            eng._in_prefill = False
+            eng.offload.cache.set_decode(True)
+        logits = eng.logits.clone() if return_logits else None
+        return logits, eng.hidden.unsqueeze(0), time.time() - t0
     ids_t = torch.tensor(ids, dtype=torch.long, device=dev)
     hidden = F.embedding(ids_t, eng.embed_u16.view(torch.bfloat16)).to(torch.bfloat16)
     # reusable expert dequant buffers

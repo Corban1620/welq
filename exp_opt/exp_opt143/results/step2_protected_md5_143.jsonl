@@ -1,0 +1,12 @@
+{"kind": "protected_md5_143", "md5": null, "n_files": null, "note": "exp133 baseline snapshot", "tag": "v127", "tree_md5": null, "unchanged": true}
+{"kind": "protected_md5_143", "md5": null, "n_files": null, "note": "exp133 baseline snapshot", "tag": "v128", "tree_md5": null, "unchanged": true}
+{"kind": "protected_md5_143", "md5": "31ad6df8b96fbd18d9c983183fd9fc79", "n_files": null, "note": "exp141 protected baseline md5", "tag": "welq_engram_v2", "tree_md5": null, "unchanged": true}
+{"kind": "protected_md5_143", "md5": "e9df76d2bb726a99d686ba71170701d7", "n_files": null, "note": "exp141 protected baseline md5", "tag": "lm_head_int6_v127", "tree_md5": null, "unchanged": true}
+{"kind": "protected_md5_143", "md5": "e9df76d2bb726a99d686ba71170701d7", "n_files": null, "note": "exp141 protected baseline md5", "tag": "lm_head_int6_v128", "tree_md5": null, "unchanged": true}
+{"kind": "protected_md5_143", "md5": "3daf20e4f3618781fcfceda39dbce2e9", "n_files": null, "note": "exp141 protected baseline md5", "tag": "mtp_welq", "tree_md5": null, "unchanged": true}
+{"kind": "protected_md5_143", "md5": "23db3f26649d4aed0485fa40c8f5e43e", "n_files": null, "note": "exp141 protected baseline md5", "tag": "vision_welq", "tree_md5": null, "unchanged": true}
+{"kind": "protected_md5_143", "md5": null, "n_files": 62, "note": "file-count snapshot 62 vs exp141 62", "tag": "muse_30b", "tree_md5": "74868e35479882c1342ab7fd6fbbc6e5", "unchanged": true}
+{"kind": "protected_md5_143", "md5": null, "n_files": 1, "note": "file-count snapshot 1 vs exp141 1", "tag": "muse_assistant", "tree_md5": "a45aa8660ac726705a1e39dacbe141b5", "unchanged": true}
+{"kind": "protected_md5_143", "md5": "d61571d4b6bd044944ffb57624b7d65d", "n_files": null, "note": "exp141 protected baseline md5", "tag": "v95", "tree_md5": null, "unchanged": true}
+{"kind": "protected_md5_143", "md5": null, "n_files": 64, "note": "SHA256SUMS 54 safetensors verified", "tag": "exp141_cascade3", "tree_md5": "cd827ddabc37924c983e1559f165e7c4", "unchanged": true}
+{"all_unchanged": true, "kind": "protected_summary143", "tags": 11}

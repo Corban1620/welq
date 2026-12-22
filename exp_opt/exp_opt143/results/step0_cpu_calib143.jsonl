@@ -1,0 +1,31 @@
+{"K": 4, "L": 10, "down_us": 55.24, "expert_us": 164.15, "gateup_us": 102.87, "kind": "cpu_qwen4", "rate": 2.0, "threads": 4, "threads_eff": 4}
+{"K": 4, "L": 10, "down_us": 41.47, "expert_us": 112.62, "gateup_us": 71.64, "kind": "cpu_qwen4", "rate": 2.0, "threads": 8, "threads_eff": 8}
+{"K": 4, "L": 10, "down_us": 43.33, "expert_us": 118.89, "gateup_us": 67.9, "kind": "cpu_qwen4", "rate": 2.0, "threads": 16, "threads_eff": 16}
+{"K": 5, "L": 9, "down_us": 61.51, "expert_us": 178.96, "gateup_us": 114.96, "kind": "cpu_qwen4", "rate": 2.5, "threads": 4, "threads_eff": 4}
+{"K": 5, "L": 9, "down_us": 44.29, "expert_us": 120.0, "gateup_us": 71.44, "kind": "cpu_qwen4", "rate": 2.5, "threads": 8, "threads_eff": 8}
+{"K": 5, "L": 9, "down_us": 46.32, "expert_us": 124.27, "gateup_us": 72.82, "kind": "cpu_qwen4", "rate": 2.5, "threads": 16, "threads_eff": 16}
+{"K": 6, "L": 8, "down_us": 60.25, "expert_us": 177.65, "gateup_us": 113.57, "kind": "cpu_qwen4", "rate": 3.0, "threads": 4, "threads_eff": 4}
+{"K": 6, "L": 8, "down_us": 43.53, "expert_us": 119.13, "gateup_us": 71.1, "kind": "cpu_qwen4", "rate": 3.0, "threads": 8, "threads_eff": 8}
+{"K": 6, "L": 8, "down_us": 45.51, "expert_us": 122.46, "gateup_us": 70.96, "kind": "cpu_qwen4", "rate": 3.0, "threads": 16, "threads_eff": 16}
+{"copy_us": 47.72, "gpu_us": 37.78, "kind": "pcie_gpu_qwen4", "misses": 1, "pcie_gpu_us": 85.5, "wall_sync_us": 120.96}
+{"copy_us": 89.42, "gpu_us": 36.32, "kind": "pcie_gpu_qwen4", "misses": 2, "pcie_gpu_us": 125.74, "wall_sync_us": 174.41}
+{"copy_us": 129.26, "gpu_us": 33.64, "kind": "pcie_gpu_qwen4", "misses": 3, "pcie_gpu_us": 162.9, "wall_sync_us": 198.36}
+{"copy_us": 170.66, "gpu_us": 34.94, "kind": "pcie_gpu_qwen4", "misses": 4, "pcie_gpu_us": 205.6, "wall_sync_us": 239.26}
+{"copy_us": 211.98, "gpu_us": 48.8, "kind": "pcie_gpu_qwen4", "misses": 5, "pcie_gpu_us": 260.78, "wall_sync_us": 293.99}
+{"copy_us": 253.42, "gpu_us": 48.96, "kind": "pcie_gpu_qwen4", "misses": 6, "pcie_gpu_us": 302.38, "wall_sync_us": 336.87}
+{"copy_us": 294.52, "gpu_us": 49.1, "kind": "pcie_gpu_qwen4", "misses": 7, "pcie_gpu_us": 343.62, "wall_sync_us": 389.15}
+{"copy_us": 335.6, "gpu_us": 49.66, "kind": "pcie_gpu_qwen4", "misses": 8, "pcie_gpu_us": 385.26, "wall_sync_us": 420.02}
+{"copy_us": 129.04, "gpu_us_est": 13.67, "kind": "pcie_gpu_cascade3_est", "misses": 1, "pcie_gpu_us_est": 142.71, "per_expert_gpu_us": 13.67}
+{"copy_us": 289.64, "gpu_us_est": 27.33, "kind": "pcie_gpu_cascade3_est", "misses": 2, "pcie_gpu_us_est": 316.97, "per_expert_gpu_us": 13.67}
+{"copy_us": 410.76, "gpu_us_est": 41.0, "kind": "pcie_gpu_cascade3_est", "misses": 3, "pcie_gpu_us_est": 451.76, "per_expert_gpu_us": 13.67}
+{"copy_us": 523.28, "gpu_us_est": 54.67, "kind": "pcie_gpu_cascade3_est", "misses": 4, "pcie_gpu_us_est": 577.95, "per_expert_gpu_us": 13.67}
+{"copy_us": 636.88, "gpu_us_est": 68.33, "kind": "pcie_gpu_cascade3_est", "misses": 5, "pcie_gpu_us_est": 705.22, "per_expert_gpu_us": 13.67}
+{"copy_us": 757.48, "gpu_us_est": 82.0, "kind": "pcie_gpu_cascade3_est", "misses": 6, "pcie_gpu_us_est": 839.48, "per_expert_gpu_us": 13.67}
+{"copy_us": 877.08, "gpu_us_est": 95.67, "kind": "pcie_gpu_cascade3_est", "misses": 7, "pcie_gpu_us_est": 972.75, "per_expert_gpu_us": 13.67}
+{"copy_us": 997.13, "gpu_us_est": 109.33, "kind": "pcie_gpu_cascade3_est", "misses": 8, "pcie_gpu_us_est": 1106.46, "per_expert_gpu_us": 13.67}
+{"L": 9, "direction": "up", "dot_us": 196.0, "expert": 0, "k": 5, "k_alt": 0, "kind": "cpu_cascade3", "layer": 1, "threads": 8}
+{"L": 9, "direction": "down", "dot_us": 188.35, "expert": 0, "k": 5, "k_alt": 0, "kind": "cpu_cascade3", "layer": 10, "threads": 8}
+{"L": 10, "direction": "up", "dot_us": 266.5, "expert": 1, "k": 5, "k_alt": 6, "kind": "cpu_cascade3", "layer": 10, "threads": 8}
+{"L": 10, "direction": "down", "dot_us": 257.76, "expert": 0, "k": 4, "k_alt": 5, "kind": "cpu_cascade3", "layer": 1, "threads": 8}
+{"down_225_us": 257.76, "down_25_us": 188.35, "kind": "cpu_cascade3_pair", "threads": 8, "up_25_us": 196.0, "up_275_us": 266.5, "up_down_25_us": 384.34}
+{"cpu_expert_us_16t": 121.87, "cpu_expert_us_8t": 117.25, "cpu_miss_cap": 1, "gpu_layer_budget_us": 205.71, "kind": "split_ratio", "note": "CPU is assigned only to non-admitted (scratch) misses; cap derived from cpu_expert_us fitting inside the per-layer GPU window", "pcie_gpu_us_per_miss_2p5": 85.5, "split_ratio": 0.125}

@@ -17,9 +17,20 @@ from welq.kernels.nemotron_decode import get_nemotron_ext
 ROOT = Path(__file__).resolve().parents[2]
 
 
+class _NemOffloadReplay:
+    def __init__(self, eng):
+        self.eng = eng
+
+    def replay(self):
+        self.eng._ops()
+
+
 class NemotronEngine:
     def __init__(self, ckpt_dir, max_ctx=8192, build_dir=None, kernel_build_dir=None,
-                 verbose=False, kv_dtype='fp32'):
+                 verbose=False, kv_dtype='fp32', offload='none', vram_budget_gb=None,
+                 ram_budget_gb=None, offload_cpu_threads=0, prefill_head_alias=False,
+                 engram_direct_io=False, offload_experts=None, offload_admit_margin=0.0,
+                 offload_policy=None):
         self.ckpt = Path(ckpt_dir)
         self.wcfg = json.load(open(self.ckpt / 'welq_config.json'))
         self.cfg = NemotronConfig.from_json(self.ckpt / 'welq_config.json') if False else NemotronConfig(**{})
@@ -103,6 +114,48 @@ class NemotronEngine:
         self.dout_up = deterministic_signs(1920, 42, self.dev)
         self.din_down = deterministic_signs(1920, 42, self.dev)
         self.dout_down = deterministic_signs(HIDDEN, 42, self.dev)
+        # ---- exp143 offload config / prescan ----
+        from welq.engine.offload.config import OffloadConfig
+        self._offload_cfg = OffloadConfig(
+            mode=str(offload or 'none').lower(), vram_budget_gb=vram_budget_gb,
+            ram_budget_gb=ram_budget_gb, cpu_threads=int(offload_cpu_threads or 0),
+            prefill_head_alias=bool(prefill_head_alias),
+            engram_direct_io=bool(engram_direct_io),
+            experts_path=offload_experts, admit_margin=float(offload_admit_margin or 0.0),
+            policy=offload_policy)
+        req_mode = self._offload_cfg.mode
+        offload_active = req_mode not in ('none', '')
+        offload_mode = req_mode
+        if req_mode == 'auto':
+            budget = self._offload_cfg.budget_bytes
+            if budget is None:
+                offload_active = False
+            else:
+                est = 0
+                try:
+                    cm = json.load(open(self.ckpt / 'checkpoint_meta.json'))
+                    est = int(cm.get('text_layers_bytes', cm.get('total_ceiling', 0)))
+                except Exception:
+                    est = 0
+                if est <= 0:
+                    est = int(self.wcfg.get('allocation', {}).get('total_ceiling', 13.0 * 2**30))
+                if est + 512 * 1024 * 1024 <= budget:
+                    offload_active = False
+                else:
+                    offload_mode = 'hybrid'
+        self._offload_active = bool(offload_active)
+        self._offload_mode = offload_mode if offload_active else 'none'
+        self._offload_scan = None; self._offload_store = None
+        self._nem_up_offs = []; self._nem_dn_offs = []; self._offload_li = 0
+        self.offload = None
+        self._in_prefill = False
+        if self._offload_active:
+            from welq.engine.offload.nemotron_runtime import prescan_nemotron, NemotronOffloadStore
+            self._offload_scan = prescan_nemotron(self.wcfg)
+            self._offload_store = NemotronOffloadStore(
+                self._offload_cfg, self._offload_mode, self._offload_scan['layout'],
+                log=(lambda x: print(x, flush=True)) if verbose else None)
+            self._offload_scan['len_moe'] = len(self._offload_scan['moe_Ls'])
         self.layers = []
         self.attn_layers = []
         self.mamba_layers = []
@@ -154,6 +207,10 @@ class NemotronEngine:
                     d['vc'] = torch.zeros(2, self.max_ctx, 128, dtype=torch.float32, device=self.dev)
                 self.attn_layers.append(d)
             elif typ == 'moe':
+                moe_li_cur = self._offload_li
+                if self._offload_active:
+                    self._offload_li += 1
+                local_cpu = {}
                 d['gate_w'] = fixed['gate_w'].to(self.dev, dtype=torch.float32).contiguous()
                 d['gate_b'] = fixed['gate_b'].to(self.dev, dtype=torch.float32).contiguous()
                 for nm in ('shared_up', 'shared_down'):
@@ -179,11 +236,18 @@ class NemotronEngine:
                         de_list.append(float(mat['Delta'].float().reshape(-1)[0]))
                         meta = em[str(e)][direction]
                         karr.append(int(meta['k'])); k2arr.append(int(meta.get('k_alt', 0) or 0)); larr.append(int(meta['L']))
-                    flat = torch.empty(off, dtype=torch.uint16, device=self.dev)
-                    cur = 0
-                    for pl in packed_list:
-                        flat[cur:cur + pl.numel()].copy_(pl.to(self.dev))
-                        cur += pl.numel()
+                    if self._offload_active:
+                        flat = None
+                        flat_cpu = torch.cat([pl.reshape(-1) for pl in packed_list]).contiguous()
+                        local_cpu[outkey] = flat_cpu
+                        (self._nem_up_offs if outkey == 'up' else self._nem_dn_offs).append(
+                            np.asarray(offs, dtype=np.int64).copy())
+                    else:
+                        flat = torch.empty(off, dtype=torch.uint16, device=self.dev)
+                        cur = 0
+                        for pl in packed_list:
+                            flat[cur:cur + pl.numel()].copy_(pl.to(self.dev))
+                            cur += pl.numel()
                     d[f'{outkey}_packed'] = flat
                     d[f'{outkey}_offs'] = torch.tensor(offs, dtype=torch.int64, device=self.dev)
                     d[f'{outkey}_k'] = torch.tensor(karr, dtype=torch.int32, device=self.dev)
@@ -195,6 +259,10 @@ class NemotronEngine:
                     d[f'{outkey}_k_list'] = karr; d[f'{outkey}_k2_list'] = k2arr; d[f'{outkey}_l_list'] = larr
                     d[f'{outkey}_delta_list'] = de_list
                     del packed_list, su_list, sv_list
+                if self._offload_active:
+                    self._offload_store.store_layer(moe_li_cur,
+                        local_cpu['up'].numpy(), local_cpu['down'].numpy())
+                    del local_cpu
                 self.moe_layers = getattr(self, 'moe_layers', [])
                 self.moe_layers.append(d)
             self.layers.append(d)
@@ -235,13 +303,27 @@ class NemotronEngine:
         self.dummy_w = torch.zeros(6, dtype=torch.float32, device=self.dev)
         self.logits = torch.zeros(VOCAB, dtype=torch.float32, device=self.dev)
         self.tok_buf = torch.zeros(1, dtype=torch.int64, device=self.dev)
+        self._argmax_buf = torch.empty(1, dtype=torch.int64, device=self.dev)
         self.pos_buf = torch.zeros(1, dtype=torch.int32, device=self.dev)
         self.pos = 0
         self.graph = None
+        if self._offload_active and self._offload_store is not None:
+            from welq.engine.offload.nemotron_runtime import NemotronOffload
+            self._offload_store.finish()
+            torch.cuda.synchronize(); torch.cuda.empty_cache()
+            reserved = int(torch.cuda.memory_reserved())
+            self.offload = NemotronOffload(
+                self, self._offload_cfg, self._offload_mode, self._offload_scan,
+                self._offload_store, self._nem_up_offs, self._nem_dn_offs, reserved,
+                verbose=verbose, log=(lambda x: print(x, flush=True)))
+            self._offload_store = None
         self.load_s = time.time() - t0
 
     def _ops(self):
         e = self.ext
+        _off = self.offload
+        if _off is not None and not self._in_prefill:
+            _off.begin_token()
         e.embed_lookup(self.tok_buf, self.embed_u16, self.hidden, HIDDEN)
         eps = self.cfg.rms_norm_eps
         for L, d in enumerate(self.layers):
@@ -283,29 +365,32 @@ class NemotronEngine:
                     e.int8_gemv(d['o_proj_q'], d['o_proj_s'], self.attnbuf, self.outtmp, HIDDEN, 4096, 0)
                 e.add_inplace(self.hidden, self.outtmp, HIDDEN)
             else:
-                e.router_logits(d['gate_w'], self.hnorm, self.router_logits, HIDDEN)
-                e.router_topk(self.router_logits, d['gate_b'], self.top_idx, self.top_w)
-                if d.get('spine_int6'):
-                    e.int6_gemv(d['shared_up_q'], d['shared_up_s'], self.hnorm, self.su_out, SHARED_INTER, HIDDEN)
-                    e.relu2(self.su_out, SHARED_INTER)
-                    e.int6_gemv(d['shared_down_q'], d['shared_down_s'], self.su_out, self.moe_shared, HIDDEN, SHARED_INTER)
+                if _off is not None:
+                    _off.moe_forward(L, d, self)
                 else:
-                    e.int8_gemv(d['shared_up_q'], d['shared_up_s'], self.hnorm, self.su_out, SHARED_INTER, HIDDEN, 0)
-                    e.relu2(self.su_out, SHARED_INTER)
-                    e.int8_gemv(d['shared_down_q'], d['shared_down_s'], self.su_out, self.moe_shared, HIDDEN, SHARED_INTER, 0)
-                e.col128_prep_x(self.hnorm, self.din_up, d['up_sv'], self.top_idx, self.xrot_up, HIDDEN, 0)
-                e.col128_dot(d['up_packed'], d['up_offs'], self.top_idx, d['up_k'], d['up_k2'], d['up_l'],
-                             self.xrot_up, self.part_up, 15, HIDDEN // 8, 1920, 8, HIDDEN, self.tab, self.lut)
-                e.col128_row_transform(self.part_up, d['up_su'], d['up_delta'], self.top_idx,
-                                       self.dout_up, self.dummy_w, self.x_down, 1920, 8, 0, 1856, 1920)
-                e.col128_prep_x(self.x_down, self.din_down, d['down_sv'], self.top_idx,
-                                self.xrot_down, 1920, 1)
-                e.col128_dot(d['down_packed'], d['down_offs'], self.top_idx, d['down_k'], d['down_k2'], d['down_l'],
-                             self.xrot_down, self.part_down, HIDDEN // 128, 1920 // 8, HIDDEN, 8, 1920, self.tab, self.lut)
-                e.col128_row_transform(self.part_down, d['down_su'], d['down_delta'], self.top_idx,
-                                       self.dout_down, self.dummy_w, self.moe_ye, HIDDEN, 8, 1, HIDDEN, HIDDEN)
-                e.moe_reduce(self.moe_shared, self.moe_ye, self.top_w, self.moe_out, HIDDEN)
-                e.add_inplace(self.hidden, self.moe_out, HIDDEN)
+                    e.router_logits(d['gate_w'], self.hnorm, self.router_logits, HIDDEN)
+                    e.router_topk(self.router_logits, d['gate_b'], self.top_idx, self.top_w)
+                    if d.get('spine_int6'):
+                        e.int6_gemv(d['shared_up_q'], d['shared_up_s'], self.hnorm, self.su_out, SHARED_INTER, HIDDEN)
+                        e.relu2(self.su_out, SHARED_INTER)
+                        e.int6_gemv(d['shared_down_q'], d['shared_down_s'], self.su_out, self.moe_shared, HIDDEN, SHARED_INTER)
+                    else:
+                        e.int8_gemv(d['shared_up_q'], d['shared_up_s'], self.hnorm, self.su_out, SHARED_INTER, HIDDEN, 0)
+                        e.relu2(self.su_out, SHARED_INTER)
+                        e.int8_gemv(d['shared_down_q'], d['shared_down_s'], self.su_out, self.moe_shared, HIDDEN, SHARED_INTER, 0)
+                    e.col128_prep_x(self.hnorm, self.din_up, d['up_sv'], self.top_idx, self.xrot_up, HIDDEN, 0)
+                    e.col128_dot(d['up_packed'], d['up_offs'], self.top_idx, d['up_k'], d['up_k2'], d['up_l'],
+                                 self.xrot_up, self.part_up, 15, HIDDEN // 8, 1920, 8, HIDDEN, self.tab, self.lut)
+                    e.col128_row_transform(self.part_up, d['up_su'], d['up_delta'], self.top_idx,
+                                           self.dout_up, self.dummy_w, self.x_down, 1920, 8, 0, 1856, 1920)
+                    e.col128_prep_x(self.x_down, self.din_down, d['down_sv'], self.top_idx,
+                                    self.xrot_down, 1920, 1)
+                    e.col128_dot(d['down_packed'], d['down_offs'], self.top_idx, d['down_k'], d['down_k2'], d['down_l'],
+                                 self.xrot_down, self.part_down, HIDDEN // 128, 1920 // 8, HIDDEN, 8, 1920, self.tab, self.lut)
+                    e.col128_row_transform(self.part_down, d['down_su'], d['down_delta'], self.top_idx,
+                                           self.dout_down, self.dummy_w, self.moe_ye, HIDDEN, 8, 1, HIDDEN, HIDDEN)
+                    e.moe_reduce(self.moe_shared, self.moe_ye, self.top_w, self.moe_out, HIDDEN)
+                    e.add_inplace(self.hidden, self.moe_out, HIDDEN)
         e.rmsnorm(self.hidden, self.final_norm, self.hnorm, HIDDEN, eps)
         if self.lm_format == 'col128_trellis':
             e.col128_prep_x(self.hnorm, self.din_lm, self.lm_sv_u16, self.lm_idx, self.xrot_up, HIDDEN, 0)
@@ -331,6 +416,9 @@ class NemotronEngine:
         self._ops()
 
     def capture_graph(self):
+        if self.offload is not None:
+            self.graph = _NemOffloadReplay(self)
+            return
         s = torch.cuda.Stream()
         s.wait_stream(torch.cuda.current_stream())
         with torch.cuda.stream(s):
@@ -355,11 +443,22 @@ class NemotronEngine:
         self.pos += 1
 
     def get_argmax(self):
-        return int(self.logits.argmax().item())
+        torch.argmax(self.logits, dim=0, out=self._argmax_buf)
+        return int(self._argmax_buf.item())
 
     def prefill(self, ids, use_graph=True):
         self.reset_state()
         cur = None
+        if self.offload is not None:
+            self._in_prefill = True
+            self.offload.cache.set_decode(False)
+            try:
+                for tid in ids:
+                    self.step(int(tid), use_graph=use_graph)
+            finally:
+                self._in_prefill = False
+                self.offload.cache.set_decode(True)
+            return self.get_argmax()
         for tid in ids:
             self.step(int(tid), use_graph=use_graph)
         return self.get_argmax()

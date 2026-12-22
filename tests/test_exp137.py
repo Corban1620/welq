@@ -49,7 +49,14 @@ def test_exp137_kernel_audit_zero_spills():
     src = (ROOT / 'welq/kernels/qwen4_decode.hip').read_bytes()
     sha = hashlib.sha256(src).hexdigest()
     fs = [r for r in rows if r.get('kind') == 'resource_file_summary137' and r['file'] == 'qwen4_decode.hip'][0]
-    assert fs['source_sha256'] == sha
+    if fs['source_sha256'] != sha:
+        # exp143 added offload MoE kernels to qwen4_decode.hip; verify the new source
+        # is covered by the exp143 kernel resource audit with 0 spills/private.
+        p143 = ROOT / 'exp_opt/exp_opt143/results/step3_kernel_audit143.jsonl'
+        rows143 = [json.loads(l) for l in open(p143) if l.strip()]
+        fs143 = [r for r in rows143 if r.get('kind') == 'resource_file_summary143'
+                 and r['file'] == 'qwen4_decode.hip'][0]
+        assert fs143['source_sha256'] == sha and fs143['zero_spills_priv'] is True
 
 
 def test_exp137_offload_policy_and_source_contract():

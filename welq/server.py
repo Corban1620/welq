@@ -8,7 +8,6 @@ tool_calls; /health reporting; usage with prompt_tokens, completion_tokens, cach
 """
 from __future__ import annotations
 import os
-os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')
 import argparse, json, re, threading, time, uuid, sys, queue, traceback
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
@@ -803,11 +802,21 @@ class WELQServer:
         self.vision_enabled = bool(self.vision_path and Path(self.vision_path).exists())
         self.processor = load_processor(self.model_dir) if self.vision_enabled else None
         t0 = time.perf_counter()
+        from welq.engine.offload.config import config_from_args
+        oc = config_from_args(args)
         self.eng = Qwen4Engine(args.checkpoint, max_ctx=args.max_ctx, kv_dtype=args.kv_dtype,
                                verbose=False, model_dir=str(self.model_dir),
                                vision_path=(str(self.vision_path) if self.vision_enabled else None),
                                engram_offload=getattr(args, 'engram_offload', 'auto'),
-                               engram_mlock=bool(getattr(args, 'engram_mlock', False)))
+                               engram_mlock=bool(getattr(args, 'engram_mlock', False)),
+                               offload=oc.mode, vram_budget_gb=oc.vram_budget_gb,
+                               ram_budget_gb=oc.ram_budget_gb,
+                               offload_cpu_threads=oc.cpu_threads,
+                               prefill_head_alias=oc.prefill_head_alias,
+                               engram_direct_io=oc.engram_direct_io,
+                               offload_experts=oc.experts_path,
+                               offload_admit_margin=oc.admit_margin,
+                               offload_policy=oc.policy)
         if self.vision_enabled:
             self.eng.load_vision(cpu_offload=self.vision_cpu_offload)
         self.eng.reset_state(); self.eng.capture_graph(); self.eng.reset_state()
@@ -1647,6 +1656,8 @@ def main(argv=None):
                     help='DSpark cumulative confidence threshold')
     ap.add_argument('--engram-offload', choices=['auto', 'ram', 'nvme'], default='auto')
     ap.add_argument('--engram-mlock', action='store_true')
+    from welq.engine.offload.config import add_offload_args
+    add_offload_args(ap)
     ap.add_argument('--default-max-tokens', type=int, default=512)
     ap.add_argument('--max-tokens', type=int, default=4096)
     ap.add_argument('--enable-thinking', action=argparse.BooleanOptionalAction, default=True,

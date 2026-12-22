@@ -3179,6 +3179,45 @@ __global__ void __launch_bounds__(512) moe_down_fast_mixed_kernel(
   else moe_down_fast_body<8,8,10,16,TBMODE>(packed,off,su,dout,xr_down,top8_ids,top8_weights,y_part,lut10,s_acc,tb_mode);
 }
 
+// ---------------- exp143 offload MoE kernels (external router ids/weights) ----------------
+template<int TBMODE=0>
+__global__ void __launch_bounds__(512) moe_gateup_split_off_kernel(
+        const uint32_t* __restrict__ packed, const uint32_t* __restrict__ off,
+        const float* __restrict__ sv, const float* __restrict__ xrot,
+        const int32_t* __restrict__ ids, const int8_t* __restrict__ rate_of,
+        float* __restrict__ part, const float* __restrict__ lut7,
+        const float* __restrict__ lut10, int tb_mode){
+  __shared__ float s_acc[16][32][8];
+  int ae=blockIdx.y;
+  int tr=blockIdx.x>>1, seg=blockIdx.x&1;
+  int e=ids[ae];
+  int r=rate_of[e];
+  if(r==0) moe_gateup_split_body<4,10,7,16,2,TBMODE>(packed,off,sv,xrot,e,tr,seg,lut7,s_acc,part,ae,tb_mode);
+  else if(r==1) moe_gateup_split_body<5,9,10,16,2,TBMODE>(packed,off,sv,xrot,e,tr,seg,lut10,s_acc,part,ae,tb_mode);
+  else if(r==2) moe_gateup_split_body<6,8,10,16,2,TBMODE>(packed,off,sv,xrot,e,tr,seg,lut10,s_acc,part,ae,tb_mode);
+  else if(r==3) moe_gateup_split_frac_body<5,6,10,10,16,2>(packed,off,sv,xrot,e,tr,seg,lut10,s_acc,part,ae);
+  else moe_gateup_split_body<8,8,10,16,2,TBMODE>(packed,off,sv,xrot,e,tr,seg,lut10,s_acc,part,ae,tb_mode);
+}
+
+template<int TBMODE=0>
+__global__ void __launch_bounds__(512) moe_down_fast_off_kernel(
+        const uint32_t* __restrict__ packed, const uint32_t* __restrict__ off,
+        const float* __restrict__ su, const float* __restrict__ dout,
+        const float* __restrict__ xr_down, const int32_t* __restrict__ top8_ids,
+        const float* __restrict__ top8_weights, const int8_t* __restrict__ rate_of,
+        float* __restrict__ y_part, const float* __restrict__ lut7,
+        const float* __restrict__ lut10, int tb_mode){
+  __shared__ float s_acc[16][32][8];
+  int ae=blockIdx.y;
+  int e=top8_ids[ae];
+  int r=rate_of[e];
+  if(r==0) moe_down_fast_body<4,10,7,16,TBMODE>(packed,off,su,dout,xr_down,top8_ids,top8_weights,y_part,lut7,s_acc,tb_mode);
+  else if(r==1) moe_down_fast_body<5,9,10,16,TBMODE>(packed,off,su,dout,xr_down,top8_ids,top8_weights,y_part,lut10,s_acc,tb_mode);
+  else if(r==2) moe_down_fast_body<6,8,10,16,TBMODE>(packed,off,su,dout,xr_down,top8_ids,top8_weights,y_part,lut10,s_acc,tb_mode);
+  else if(r==3) moe_down_fast_frac_body<5,6,10,10,16>(packed,off,su,dout,xr_down,top8_ids,top8_weights,y_part,lut10,s_acc);
+  else moe_down_fast_body<8,8,10,16,TBMODE>(packed,off,su,dout,xr_down,top8_ids,top8_weights,y_part,lut10,s_acc,tb_mode);
+}
+
 // ---------------- QSA kernels ----------------
 __global__ void __launch_bounds__(256) qsa_q_norm_rope_kernel(const float* __restrict__ qproj,
         const uint16_t* __restrict__ qnorm_w, const float* __restrict__ cos_tab,
@@ -5616,6 +5655,85 @@ void launch_gemv_int8(torch::Tensor x, torch::Tensor q, torch::Tensor scales, to
   gemv_int8_kernel<<<(int)((M+7)/8),256,0,cur_stream()>>>(x.data_ptr<float>(),q.data_ptr<int8_t>(),
     (const uint16_t*)scales.data_ptr(),y.data_ptr<float>(),(int)M,(int)N);
 }
+void launch_moe_gateup_split_off(torch::Tensor packed, torch::Tensor off,
+    torch::Tensor sv, torch::Tensor xrot, torch::Tensor ids, torch::Tensor rate_of,
+    torch::Tensor part, torch::Tensor lut7, torch::Tensor lut10, int64_t tb_mode){
+  dim3 g(8,8); hipStream_t st=cur_stream();
+  if(tb_mode==2){
+    moe_gateup_split_off_kernel<2><<<g,512,0,st>>>((const uint32_t*)packed.data_ptr(),
+      (const uint32_t*)off.data_ptr(),sv.data_ptr<float>(),xrot.data_ptr<float>(),
+      ids.data_ptr<int32_t>(),rate_of.data_ptr<int8_t>(),part.data_ptr<float>(),
+      (const float*)lut7.data_ptr(),(const float*)lut10.data_ptr(),(int)tb_mode);
+  } else {
+    moe_gateup_split_off_kernel<0><<<g,512,0,st>>>((const uint32_t*)packed.data_ptr(),
+      (const uint32_t*)off.data_ptr(),sv.data_ptr<float>(),xrot.data_ptr<float>(),
+      ids.data_ptr<int32_t>(),rate_of.data_ptr<int8_t>(),part.data_ptr<float>(),
+      (const float*)lut7.data_ptr(),(const float*)lut10.data_ptr(),(int)tb_mode);
+  }
+}
+
+void launch_moe_down_fast_off(torch::Tensor packed, torch::Tensor off,
+    torch::Tensor su, torch::Tensor dout, torch::Tensor xr_down, torch::Tensor ids,
+    torch::Tensor wts, torch::Tensor rate_of, torch::Tensor ypart,
+    torch::Tensor lut7, torch::Tensor lut10, int64_t tb_mode){
+  dim3 g(8,8); hipStream_t st=cur_stream();
+  if(tb_mode==2){
+    moe_down_fast_off_kernel<2><<<g,512,0,st>>>((const uint32_t*)packed.data_ptr(),
+      (const uint32_t*)off.data_ptr(),su.data_ptr<float>(),dout.data_ptr<float>(),
+      xr_down.data_ptr<float>(),ids.data_ptr<int32_t>(),wts.data_ptr<float>(),
+      rate_of.data_ptr<int8_t>(),ypart.data_ptr<float>(),(const float*)lut7.data_ptr(),
+      (const float*)lut10.data_ptr(),(int)tb_mode);
+  } else {
+    moe_down_fast_off_kernel<0><<<g,512,0,st>>>((const uint32_t*)packed.data_ptr(),
+      (const uint32_t*)off.data_ptr(),su.data_ptr<float>(),dout.data_ptr<float>(),
+      xr_down.data_ptr<float>(),ids.data_ptr<int32_t>(),wts.data_ptr<float>(),
+      rate_of.data_ptr<int8_t>(),ypart.data_ptr<float>(),(const float*)lut7.data_ptr(),
+      (const float*)lut10.data_ptr(),(int)tb_mode);
+  }
+}
+
+
+void launch_moe_gateup_split_off_n(torch::Tensor packed, torch::Tensor off,
+    torch::Tensor sv, torch::Tensor xrot, torch::Tensor ids, torch::Tensor rate_of,
+    torch::Tensor part, torch::Tensor lut7, torch::Tensor lut10, int64_t tb_mode, int64_t n_ae){
+  dim3 g(8, (unsigned)n_ae); hipStream_t st=cur_stream();
+  if(tb_mode==2)
+    moe_gateup_split_off_kernel<2><<<g,512,0,st>>>((const uint32_t*)packed.data_ptr(),
+      (const uint32_t*)off.data_ptr(),sv.data_ptr<float>(),xrot.data_ptr<float>(),
+      ids.data_ptr<int32_t>(),rate_of.data_ptr<int8_t>(),part.data_ptr<float>(),
+      (const float*)lut7.data_ptr(),(const float*)lut10.data_ptr(),(int)tb_mode);
+  else
+    moe_gateup_split_off_kernel<0><<<g,512,0,st>>>((const uint32_t*)packed.data_ptr(),
+      (const uint32_t*)off.data_ptr(),sv.data_ptr<float>(),xrot.data_ptr<float>(),
+      ids.data_ptr<int32_t>(),rate_of.data_ptr<int8_t>(),part.data_ptr<float>(),
+      (const float*)lut7.data_ptr(),(const float*)lut10.data_ptr(),(int)tb_mode);
+}
+void launch_moe_down_fast_off_n(torch::Tensor packed, torch::Tensor off,
+    torch::Tensor su, torch::Tensor dout, torch::Tensor xr_down, torch::Tensor ids,
+    torch::Tensor wts, torch::Tensor rate_of, torch::Tensor ypart,
+    torch::Tensor lut7, torch::Tensor lut10, int64_t tb_mode, int64_t n_ae){
+  dim3 g(8, (unsigned)n_ae); hipStream_t st=cur_stream();
+  if(tb_mode==2)
+    moe_down_fast_off_kernel<2><<<g,512,0,st>>>((const uint32_t*)packed.data_ptr(),
+      (const uint32_t*)off.data_ptr(),su.data_ptr<float>(),dout.data_ptr<float>(),
+      xr_down.data_ptr<float>(),ids.data_ptr<int32_t>(),wts.data_ptr<float>(),
+      rate_of.data_ptr<int8_t>(),ypart.data_ptr<float>(),(const float*)lut7.data_ptr(),
+      (const float*)lut10.data_ptr(),(int)tb_mode);
+  else
+    moe_down_fast_off_kernel<0><<<g,512,0,st>>>((const uint32_t*)packed.data_ptr(),
+      (const uint32_t*)off.data_ptr(),su.data_ptr<float>(),dout.data_ptr<float>(),
+      xr_down.data_ptr<float>(),ids.data_ptr<int32_t>(),wts.data_ptr<float>(),
+      rate_of.data_ptr<int8_t>(),ypart.data_ptr<float>(),(const float*)lut7.data_ptr(),
+      (const float*)lut10.data_ptr(),(int)tb_mode);
+}
+void launch_moe_gateup_epi_prep_n(torch::Tensor part, torch::Tensor gu_su, torch::Tensor dn_sv,
+    torch::Tensor dout1024, torch::Tensor din512, torch::Tensor ids, torch::Tensor y_gu,
+    torch::Tensor xr_down, int64_t n_ae){
+  moe_gateup_epi_prep_kernel<<<(int)n_ae,512,0,cur_stream()>>>(part.data_ptr<float>(),
+    gu_su.data_ptr<float>(),dn_sv.data_ptr<float>(),dout1024.data_ptr<float>(),
+    din512.data_ptr<float>(),ids.data_ptr<int32_t>(),y_gu.data_ptr<float>(),xr_down.data_ptr<float>());
+}
+
 void launch_router_topk(torch::Tensor logits, torch::Tensor ids, torch::Tensor wts){
   router_topk_kernel<<<1,32,0,cur_stream()>>>(logits.data_ptr<float>(),ids.data_ptr<int32_t>(),wts.data_ptr<float>());
 }
@@ -9049,6 +9167,11 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m){
   m.def("gather_rows_batch_host",&gather_rows_batch_host);
   m.def("moe_gateup_epi_prep",&launch_moe_gateup_epi_prep);
   m.def("moe_down_fast",&launch_moe_down_fast);
+  m.def("moe_gateup_split_off",&launch_moe_gateup_split_off);
+  m.def("moe_down_fast_off",&launch_moe_down_fast_off);
+  m.def("moe_gateup_split_off_n",&launch_moe_gateup_split_off_n);
+  m.def("moe_down_fast_off_n",&launch_moe_down_fast_off_n);
+  m.def("moe_gateup_epi_prep_n",&launch_moe_gateup_epi_prep_n);
   m.def("qsa_q_norm_rope",&launch_qsa_q_norm_rope);
   m.def("qsa_kv_norm_rope_cache",&launch_qsa_kv_norm_rope_cache);
   m.def("qsa_indexer_q",&launch_qsa_indexer_q);
