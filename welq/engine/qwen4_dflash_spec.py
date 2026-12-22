@@ -109,6 +109,8 @@ class Qwen4DFlashSession:
         else:
             for M in range(2, 9):
                 self._get_ver(M).ensure_backup_buffers()
+        if hasattr(self.eng, 'ensure_head_gpu'):
+            self.eng.ensure_head_gpu()  # DFlash draft graph needs target INT6 lm_head
         self.dflash.capture_graph()
         if cache is not None:
             # DFlash context cache is not part of PrefixStateCache; always cold prefill.

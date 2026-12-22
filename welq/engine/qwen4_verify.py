@@ -8,6 +8,7 @@ tail (<=65 MB total); QSA KV is truncated via pos/kv_len and rewritten by the ac
 prefix rerun through the normal B=1 graph.
 """
 from __future__ import annotations
+import os
 import numpy as np, torch, time, math
 EOS = 248044
 HIDDEN = 2048
@@ -69,6 +70,13 @@ class Qwen4Verify:
         self.qbuf_m = f((self.M, 4096)); self.gatebuf_m = f((self.M, 4096))
         self.qidx_m = f((self.M, 512)); self.qsa_scores_m = f((self.M, eng.max_groups))
         self.qsa_sel_m = torch.empty((self.M, 2051), dtype=torch.int32, device=dev)
+        self.cap_dspine = bool(getattr(engine, 'capture_dspine_state', False))
+        self.qsa_sel_by_lid = ({lid: torch.empty((self.M, 2051), dtype=torch.int32, device=dev)
+                                for lid in getattr(engine, '_dspine_qsa_lids', ())}
+                               if self.cap_dspine else {})
+        self.gdn_x_by_lid = ({lid: torch.empty((self.M, 2048), dtype=torch.float32, device=dev)
+                              for lid in getattr(engine, '_dspine_gdn_lids', ())}
+                             if self.cap_dspine else {})
         self.qsa_pacc = f(16 * 32 * 256); self.qsa_pm = f(16 * 32); self.qsa_pl = f(16 * 32)
         self.qsa_pacc_m = f((self.M, 512, 256))
         self.qsa_pm_m = f((self.M, 512)); self.qsa_pl_m = f((self.M, 512))
@@ -328,6 +336,8 @@ class Qwen4Verify:
                               M, 1, eps)
             if self.capture_taps and ((li - 1) in TAP_LAYERS):
                 self.dflash_taps[:, TAP_NEXT[li], :].copy_(self.mixed_m)
+            if self.cap_dspine and li in self.gdn_x_by_lid:
+                self.gdn_x_by_lid[li].copy_(self.mixed_m)
             if lay['type'] == 'gdn':
                 qkv = lay['qkv']; z = lay['z']; op = lay['oproj']
                 sqkv = self.save_qkv[gi]; sba = self.save_ba[gi]
@@ -365,19 +375,48 @@ class Qwen4Verify:
                 # exp132: run all M post_fused first (KV/tail/group_keys sequential update;
                 # group_keys changes only at slot3 of a group, which is excluded from earlier
                 # tokens' G_t bound), then one batched M-query score+parallel select.
-                for t in range(M):
-                    pos_t = self.pos_m[t:t + 1]
-                    ext.qsa_post_fused(self.qproj_m[t], lay['q_norm_w'], self.kproj_m[t], self.vproj_m[t],
-                                       lay['k_norm_w'], eng.cos_tab, eng.sin_tab, pos_t,
-                                       lay['kcache'], lay['vcache'], lay['kscale'], lay['vscale'],
-                                       self.qbuf_m[t], self.gatebuf_m[t], sqk[t], lay['idx_qln'],
-                                       lay['idx_kln'], self.qidx_m[t], lay['tail'], lay['group_keys'],
-                                       eps, eng.kv_mode)
-                ext.qsa_select_m(self.qidx_m, lay['group_keys'], self.qsa_scores_m, self.pos_m,
-                                 self.qsa_sel_m, eng.max_groups, M)
-                ext.qsa_attn_pass1_m(self.qbuf_m, lay['kcache'], lay['vcache'], lay['kscale'],
-                                     lay['vscale'], self.qsa_sel_m, self.pos_m, self.qsa_pacc_m,
-                                     self.qsa_pm_m, self.qsa_pl_m, eng.kv_mode, M)
+                _idx_dt = getattr(eng, 'qsa_indexer_dtype', 'fp32')
+                if _idx_dt != 'fp32':
+                    _base_pos = int(eng.pos.item())
+                    for t in range(M):
+                        pos_t = self.pos_m[t:t + 1]
+                        ext.qsa_post_fused_nogk(self.qproj_m[t], lay['q_norm_w'], self.kproj_m[t], self.vproj_m[t],
+                                                lay['k_norm_w'], eng.cos_tab, eng.sin_tab, pos_t,
+                                                lay['kcache'], lay['vcache'], lay['kscale'], lay['vscale'],
+                                                self.qbuf_m[t], self.gatebuf_m[t], sqk[t], lay['idx_qln'],
+                                                lay['idx_kln'], self.qidx_m[t], lay['tail'], eng._dummy_gk,
+                                                eps, eng.kv_mode)
+                        _pt = _base_pos + t
+                        if (_pt & 3) == 3:
+                            eng._store_group_key_from_tail(lay, _pt)
+                    eng._torch_qsa_select(lay, [_base_pos + t for t in range(M)],
+                                          self.qidx_m, self.qsa_sel_m, M)
+                else:
+                    for t in range(M):
+                        pos_t = self.pos_m[t:t + 1]
+                        ext.qsa_post_fused(self.qproj_m[t], lay['q_norm_w'], self.kproj_m[t], self.vproj_m[t],
+                                           lay['k_norm_w'], eng.cos_tab, eng.sin_tab, pos_t,
+                                           lay['kcache'], lay['vcache'], lay['kscale'], lay['vscale'],
+                                           self.qbuf_m[t], self.gatebuf_m[t], sqk[t], lay['idx_qln'],
+                                           lay['idx_kln'], self.qidx_m[t], lay['tail'], lay['group_keys'],
+                                           eps, eng.kv_mode)
+                    ext.qsa_select_m(self.qidx_m, lay['group_keys'], self.qsa_scores_m, self.pos_m,
+                                     self.qsa_sel_m, eng.max_groups, M)
+                if self.cap_dspine and li in self.qsa_sel_by_lid:
+                    self.qsa_sel_by_lid[li].copy_(self.qsa_sel_m)
+                if (getattr(eng, 'tiered_stage', None) is not None
+                        and int(self.pos_m[0].item()) >= 2048
+                        and (int(self.pos_m[0].item()) + 1) // 4 > 512):
+                    _src = (lay['kcache'], lay['vcache'], lay['kscale'], lay['vscale'])
+                    _k, _v, _ks, _vs, _sel = eng.tiered_stage.stage_multi(
+                        _src, self.qsa_sel_m, self.pos_m, M)
+                    ext.qsa_attn_pass1_m(self.qbuf_m, _k, _v, _ks, _vs, _sel,
+                                         self.pos_m, self.qsa_pacc_m, self.qsa_pm_m, self.qsa_pl_m,
+                                         eng.kv_mode, M)
+                else:
+                    ext.qsa_attn_pass1_m(self.qbuf_m, lay['kcache'], lay['vcache'], lay['kscale'],
+                                         lay['vscale'], self.qsa_sel_m, self.pos_m, self.qsa_pacc_m,
+                                         self.qsa_pm_m, self.qsa_pl_m, eng.kv_mode, M)
                 ext.qsa_attn_pass2_slots(self.qsa_pacc_m, self.qsa_pm_m, self.qsa_pl_m,
                                          self.attn_raw_m, M)
                 ext.gate_prewht4096_slots(self.attn_raw_m, self.gatebuf_m, sg4096,
@@ -437,10 +476,23 @@ class Qwen4Verify:
         eng.kv_len.copy_(self.kvl_bak)
         for L, snaps in self.ple_snaps.items():
             eng.layers[L]['ple_conv_state'].copy_(snaps[c - 1])
+        _idx_dt = getattr(eng, 'qsa_indexer_dtype', 'fp32')
         for qi_, (L, lay) in enumerate(self.qsa_layers):
             lay['tail'].copy_(self.tail_bak[L])
-            self.ext.qsa_tail_replay(self.save_qk_full[qi_], lay['tail'], lay['group_keys'],
-                                     lay['idx_kln'], eng.cos_tab, eng.sin_tab, eng.pos, c, self.eps)
+            if _idx_dt == 'fp32':
+                self.ext.qsa_tail_replay(self.save_qk_full[qi_], lay['tail'], lay['group_keys'],
+                                         lay['idx_kln'], eng.cos_tab, eng.sin_tab, eng.pos, c, self.eps)
+            else:
+                # Replay accepted-prefix tail/group keys in torch for bf16/fp8 indexer dtypes
+                # (qsa_tail_replay writes fp32 group_keys only).
+                _raw = self.save_qk_full[qi_]
+                _start = int(eng.pos.item())
+                for _t in range(c):
+                    _pos = _start + _t
+                    _slot = _pos & 3
+                    lay['tail'][_slot].copy_(_raw[_t, 512:640])
+                    if _slot == 3:
+                        eng._store_group_key_from_tail(lay, _pos)
         if self.gdn_layers:
             self.ext.gdn_conv_rollback(self.rb_conv_x, self.rb_conv_w, self.rb_conv_sin,
                                        self.rb_conv_sout, self.rb_conv_out, 8192, c)
@@ -470,7 +522,18 @@ class Qwen4Verify:
         self.eng.reset_state()
         self.bar_count.zero_(); self.bar_gen.zero_()
 
+    def _eager_verify(self):
+        eng = self.eng
+        return bool(getattr(eng, 'tiered_kv_host', None) is not None
+                    or getattr(eng, 'qsa_indexer_dtype', 'fp32') != 'fp32'
+                    or os.environ.get('WELQ_VERIFY_EAGER', '') == '1')
+
     def capture_graph(self):
+        eng = self.eng
+        if self._eager_verify():
+            # Tiered KV runs eager Python (host logical cache + GPU staging).
+            self.captured = True
+            return None
         assert self.graph is None
         eng = self.eng
         # fresh state for warmup/capture (does not touch hist; caller re-prefills after if needed)
@@ -497,6 +560,11 @@ class Qwen4Verify:
         """Stage and replay the fixed-M verify graph (no host-side commit)."""
         assert len(tokens) == self.M
         pre_us = self.pre_step(tokens)
+        if self._eager_verify():
+            self._forward_ops_m()
+            if sync:
+                torch.cuda.synchronize()
+            return pre_us
         if self.graph is None:
             self.capture_graph()
             raise RuntimeError('capture_graph() must be called before processing a prompt')
@@ -525,6 +593,7 @@ class Qwen4Verify:
             else:
                 self.bonus_m.fill_(bonus)
                 self._rollback_ops(c)
+                eng.hist = list(self.hist_before) + [int(x) for x in tokens[:c]]
             if sync:
                 torch.cuda.synchronize()
             rb_us = (time.perf_counter() - tr0) * 1e6

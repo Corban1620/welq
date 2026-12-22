@@ -180,7 +180,8 @@ class Qwen4Engine:
                  model_dir=None, vision_path=None, engram_offload='auto', engram_mlock=False,
                  offload='none', vram_budget_gb=None, ram_budget_gb=None,
                  offload_cpu_threads=0, prefill_head_alias=False, engram_direct_io=False,
-                 offload_experts=None, offload_admit_margin=0.0, offload_policy=None):
+                 offload_experts=None, offload_admit_margin=0.0, offload_policy=None,
+                 kv_vram_fraction=1.0, qsa_indexer_dtype='fp32'):
         if ckpt_dir is None:
             ckpt_dir = os.environ.get('WELQ_CHECKPOINT')
             if not ckpt_dir:
@@ -188,7 +189,13 @@ class Qwen4Engine:
         self.ckpt_dir = Path(ckpt_dir); self.device = torch.device(device)
         self.model_dir = resolve_model_dir(self.ckpt_dir, model_dir)
         self.max_ctx = int(max_ctx)
-        assert 128 <= self.max_ctx <= 266240, 'max_ctx must be in [128, 266240]'
+        assert 128 <= self.max_ctx <= 1049088, 'max_ctx must be in [128, 1049088]'
+        self.kv_vram_fraction = float(kv_vram_fraction)
+        assert 0.01 <= self.kv_vram_fraction <= 1.0, 'kv_vram_fraction must be in (0,1]'
+        self.qsa_indexer_dtype = str(qsa_indexer_dtype).lower()
+        assert self.qsa_indexer_dtype in ('fp32', 'bf16', 'fp8'), self.qsa_indexer_dtype
+        if self.max_ctx > 266240 and self.kv_vram_fraction >= 1.0:
+            raise ValueError('max_ctx > 266240 requires --kv-vram-fraction < 1.0 (tiered KV)')
         self.kv_dtype = str(kv_dtype).lower()
         assert self.kv_dtype in ('fp32', 'bf16', 'fp8', 'int4'), self.kv_dtype
         self.kv_mode = {'fp32': 0, 'bf16': 1, 'fp8': 2, 'int4': 3}[self.kv_dtype]
@@ -232,11 +239,12 @@ class Qwen4Engine:
         self._offload_scan = None; self._offload_store = None
         self._offload_gu_offs = []; self._offload_dn_offs = []
         self._offload_li = 0
-        self._head_alias = bool(offload_active and self._offload_cfg.prefill_head_alias
+        self._head_alias = bool(self._offload_cfg.prefill_head_alias
                                 and not self.safe_format)
         self._head_bytes_total = 0
         self._embed_pin = None; self._lm_pin = None; self._lm_payload_bytes = 0
         self.offload = None
+        self.head_alias_rt = None
         self._in_prefill = False
         if self._offload_active:
             from welq.engine.offload.qwen4_runtime import prescan_qwen4_layers, Qwen4OffloadStore
@@ -326,7 +334,13 @@ class Qwen4Engine:
                 self._lm_pin.np[:pb] = np.asarray(raw_mm[:pb]).reshape(-1)
                 self._lm_pin.np[pb:pb + int(self.V) * 2] = np.asarray(raw_mm[so:so + self.V * 2]).reshape(-1)
                 self._head_bytes_total = emb_bytes + pb + int(self.V) * 2
-                self.embed = None
+                if not self._offload_active:
+                    import ctypes
+                    _u16 = np.ctypeslib.as_array(
+                        (ctypes.c_uint16 * (emb_bytes // 2)).from_address(self._embed_pin.ptr))
+                    self.embed = torch.from_numpy(_u16.reshape(-1, 2048).view(np.int16))
+                else:
+                    self.embed = None
                 self.lm_payload = None; self.lm_scales = None
             else:
                 self.embed = torch.from_numpy(np.asarray(emb_mm).copy()).view(torch.int16).to(dev).contiguous()
@@ -385,6 +399,16 @@ class Qwen4Engine:
             self._non_layer_cache = None
         # ---- layers ----
         self.layers = []
+        self._dummy_gk = None
+        if self.qsa_indexer_dtype != 'fp32':
+            self._dummy_gk = torch.zeros((1, 128), dtype=torch.float32, device=dev)
+        self.tiered_kv_host = None
+        self.tiered_stage = None
+        if self.kv_vram_fraction < 1.0:
+            from .qwen4_kv_tiered import TieredKVHost, TieredKVStage
+            self.tiered_kv_host = TieredKVHost(self.max_ctx, self.kv_mode, dev)
+            if self.kv_mode == 3:
+                self.tiered_stage = TieredKVStage(dev)
         meta_keys = ('ple.ple_embedding.layer_multipliers', 'ple.ple_embedding.ngram_heads_offsets',
                      'ple.ple_embedding.ngram_heads_vocab_sizes')
         self.ple_meta = None
@@ -470,6 +494,23 @@ class Qwen4Engine:
                         'linear_attn.in_proj_a.weight','linear_attn.in_proj_b.weight'}
             else:
                 self.n_qsa += 1
+                if self.tiered_kv_host is not None:
+                    _hkv = self.tiered_kv_host.layer_tensors(L)
+                    _kv_t = dict(kcache=_hkv['kcache'], vcache=_hkv['vcache'],
+                                 kscale=_hkv['kscale'], vscale=_hkv['vscale'])
+                else:
+                    _kv_t = dict(
+                        kcache=torch.zeros((self.max_ctx, 2, 128 if self.kv_mode == 3 else 256),
+                                           dtype=torch.float32 if self.kv_mode == 0 else (torch.int16 if self.kv_mode == 1 else torch.uint8),
+                                           device=dev),
+                        vcache=torch.zeros((self.max_ctx, 2, 128 if self.kv_mode == 3 else 256),
+                                           dtype=torch.float32 if self.kv_mode == 0 else (torch.int16 if self.kv_mode == 1 else torch.uint8),
+                                           device=dev),
+                        kscale=torch.zeros((self.max_ctx, 2, 8) if self.kv_mode == 3 else (self.max_ctx, 2),
+                                           dtype=torch.float16, device=dev),
+                        vscale=torch.zeros((self.max_ctx, 2, 8) if self.kv_mode == 3 else (self.max_ctx, 2),
+                                           dtype=torch.float16, device=dev),
+                    )
                 lay.update(
                     q_proj=welq['self_attn.q_proj.weight'],
                     k_proj=welq['self_attn.k_proj.weight'],
@@ -481,18 +522,14 @@ class Qwen4Engine:
                     k_norm_w=raw['self_attn.k_norm.weight'].contiguous(),
                     idx_qln=raw['self_attn.indexer.q_layernorm.weight'].contiguous(),
                     idx_kln=raw['self_attn.indexer.k_layernorm.weight'].contiguous(),
-                    kcache=torch.zeros((self.max_ctx, 2, 128 if self.kv_mode == 3 else 256),
-                                       dtype=torch.float32 if self.kv_mode == 0 else (torch.int16 if self.kv_mode == 1 else torch.uint8),
-                                       device=dev),
-                    vcache=torch.zeros((self.max_ctx, 2, 128 if self.kv_mode == 3 else 256),
-                                       dtype=torch.float32 if self.kv_mode == 0 else (torch.int16 if self.kv_mode == 1 else torch.uint8),
-                                       device=dev),
-                    kscale=torch.zeros((self.max_ctx, 2, 8) if self.kv_mode == 3 else (self.max_ctx, 2),
-                                       dtype=torch.float16, device=dev),
-                    vscale=torch.zeros((self.max_ctx, 2, 8) if self.kv_mode == 3 else (self.max_ctx, 2),
-                                       dtype=torch.float16, device=dev),
-                    group_keys=torch.zeros((self.max_groups, 128), dtype=torch.float32, device=dev),
+                    group_keys=torch.zeros((self.max_groups, 128),
+                                           dtype=(torch.bfloat16 if self.qsa_indexer_dtype == 'bf16'
+                                                  else (torch.uint8 if self.qsa_indexer_dtype == 'fp8'
+                                                        else torch.float32)), device=dev),
+                    gscale=(torch.ones((self.max_groups,), dtype=torch.float16, device=dev)
+                            if self.qsa_indexer_dtype == 'fp8' else None),
                     tail=torch.zeros((4, 128), dtype=torch.float32, device=dev),
+                    **_kv_t,
                 )
                 lay['q_proj']['sk'] = 16
                 used = {'self_attn.q_norm.weight','self_attn.k_norm.weight',
@@ -681,6 +718,15 @@ class Qwen4Engine:
         self.dflash_taps_prefill = None
         self.decode_taps = None
         self.last_dflash_taps = None
+        # exp145 additive DSpine2 target-state capture (zero cost when disabled)
+        self.capture_dspine_state = False
+        self._dspine_qsa_lids = (23, 27, 31, 35, 39)
+        self._dspine_gdn_lids = (34, 38)
+        self._dspine_qidx_cap = {}
+        self._dspine_gdn_cap = {}
+        self._dspine_h_prev = None
+        self._dspine_gdn_dec = {}
+        self._dspine_qsa_sel_dec = {}
         self.graph = None
         self._warmed = False
         # Preload Step-2 prefill kernels + 67.2 MB (<=128 MB) dequant scratchpad now so the
@@ -705,6 +751,9 @@ class Qwen4Engine:
                 base_for_budget, self._head_bytes_total, verbose=verbose,
                 log=(lambda x: print(x, flush=True)))
             self._offload_store = None
+        if self._head_alias and not self._offload_active:
+            from welq.engine.offload.head_alias import HeadAliasRuntime
+            self.head_alias_rt = HeadAliasRuntime(self)
         self.load_s = round(time.time() - self.t0, 2)
         self.reset_state()
         if verbose:
@@ -792,6 +841,102 @@ class Qwen4Engine:
             'up': raw[pfx + '.input_mix_weight_up.weight'].contiguous(),
         }
 
+    # ---------------- tiered/indexer helpers ----------------
+    def _group_keys_float(self, lay, G):
+        gk = lay['group_keys']
+        dt = self.qsa_indexer_dtype
+        if dt == 'bf16':
+            return gk[:G].float()
+        if dt == 'fp8':
+            return gk[:G].view(torch.float8_e4m3fn).float() * lay['gscale'][:G].float().unsqueeze(1)
+        return gk[:G].float()
+
+    @torch.no_grad()
+    def _store_group_keys_chunk(self, lay, g0, gk):
+        dt = self.qsa_indexer_dtype
+        n = gk.shape[0]
+        if dt == 'bf16':
+            lay['group_keys'][g0:g0 + n].copy_(gk.to(torch.bfloat16))
+        elif dt == 'fp8':
+            am = gk.abs().amax(dim=-1).clamp_min(1e-12)
+            sc = (am / 448.0).to(torch.float16)
+            q = (gk.float() / sc.float().unsqueeze(-1)).clamp(-448.0, 448.0).to(torch.float8_e4m3fn)
+            lay['group_keys'][g0:g0 + n].copy_(q.view(torch.uint8))
+            lay['gscale'][g0:g0 + n].copy_(sc)
+        else:
+            lay['group_keys'][g0:g0 + n].copy_(gk)
+
+    @torch.no_grad()
+    def _store_group_key_from_tail(self, lay, pos_i):
+        tail = lay['tail']
+        mean = (tail[0] + tail[1] + tail[2] + tail[3]) * 0.25
+        inv = torch.rsqrt(mean.float().pow(2).mean() + self.eps)
+        kn = mean.float() * inv * (1.0 + lay['idx_kln'].float())
+        gp = int(pos_i) - 3
+        c = self.cos_tab[gp, :32].float()
+        s = self.sin_tab[gp, :32].float()
+        out = kn.clone()
+        out[:32] = kn[:32] * c - kn[32:64] * s
+        out[32:64] = kn[32:64] * c + kn[:32] * s
+        g = int(pos_i) >> 2
+        dt = self.qsa_indexer_dtype
+        if dt == 'bf16':
+            lay['group_keys'][g].copy_(out.to(torch.bfloat16))
+        elif dt == 'fp8':
+            am = out.abs().amax().clamp_min(1e-12)
+            sc = (am / 448.0).to(torch.float16)
+            q = (out / sc.float()).clamp(-448.0, 448.0).to(torch.float8_e4m3fn).view(torch.uint8)
+            lay['group_keys'][g].copy_(q)
+            lay['gscale'][g] = sc
+        else:
+            lay['group_keys'][g].copy_(out)
+
+    @torch.no_grad()
+    def _torch_qsa_select(self, lay, pos_vals, qidx_t, sel_out, M=1):
+        Gs = [min((int(p0) + 1) >> 2, self.max_groups) for p0 in pos_vals]
+        Gmax = max(Gs)
+        if Gmax <= 512:
+            return
+        raw_gk = lay['group_keys']
+        gsc = lay.get('gscale')
+        q = qidx_t.float().reshape(M, 4, 128)
+        dev = q.device
+        # chunked group-key scoring: bounded temporary memory (<=~16 MiB at 1M ctx)
+        sc = torch.empty((M, Gmax), dtype=torch.float32, device=dev)
+        chunk = 16384
+        dt = self.qsa_indexer_dtype
+        for a in range(0, Gmax, chunk):
+            b = min(Gmax, a + chunk)
+            if dt == 'fp8':
+                gk = raw_gk[a:b].view(torch.float8_e4m3fn).float() * gsc[a:b].float().unsqueeze(1)
+            else:
+                gk = raw_gk[a:b].float()
+            part = torch.relu(torch.matmul(q, gk.t())).sum(dim=1) * (128.0 ** -0.5)
+            sc[:, a:b].copy_(part)
+            del gk, part
+        tok4 = torch.arange(4, dtype=torch.int64, device=dev)
+        for r in range(M):
+            G = Gs[r]
+            s = sc[r, :G]
+            k = min(512, G)
+            order = torch.argsort(s, descending=True, stable=True)[:k]
+            tokens = (order[:, None] * 4 + tok4[None, :]).reshape(-1)
+            n = min(2048, tokens.numel())
+            if M == 1:
+                sel_out[:n].copy_(tokens[:n].to(torch.int32))
+                sel_out[n:2048].fill_(-1)
+                tailc = (int(pos_vals[r]) + 1) & 3
+                if tailc:
+                    sel_out[2048:2048 + tailc] = (G * 4 + torch.arange(tailc, device=dev, dtype=torch.int32))
+                    sel_out[2048 + tailc:2051].fill_(-1)
+            else:
+                sel_out[r, :n].copy_(tokens[:n].to(torch.int32))
+                sel_out[r, n:2048].fill_(-1)
+                tailc = (int(pos_vals[r]) + 1) & 3
+                if tailc:
+                    sel_out[r, 2048:2048 + tailc] = (G * 4 + torch.arange(tailc, device=dev, dtype=torch.int32))
+                    sel_out[r, 2048 + tailc:2051].fill_(-1)
+
     # ---------------- state / pre-step ----------------
     def reset_state(self):
         if getattr(self, '_rope_modified', False):
@@ -802,9 +947,12 @@ class Qwen4Engine:
             if lay['type'] == 'gdn':
                 lay['ssm_state'].zero_(); lay['conv_state'].zero_()
             else:
-                lay['kcache'].zero_(); lay['vcache'].zero_()
-                lay['kscale'].zero_(); lay['vscale'].zero_()
+                if self.tiered_kv_host is None:
+                    lay['kcache'].zero_(); lay['vcache'].zero_()
+                    lay['kscale'].zero_(); lay['vscale'].zero_()
                 lay['group_keys'].zero_(); lay['tail'].zero_()
+                if lay.get('gscale') is not None:
+                    lay['gscale'].fill_(1.0)
             if lay['has_ple']:
                 lay['ple_conv_state'].zero_()
         self.dense_out.zero_()
@@ -932,6 +1080,8 @@ class Qwen4Engine:
                               part, dm['M'], dm['N'], dm['sk'], self.lut10, self.tb_mode)
 
     def _forward_ops(self, skip_lm=False):
+        if getattr(self, 'head_alias_rt', None) is not None and (self.embed is None or self.lm_payload is None):
+            self.ensure_head_gpu()
         ext = self.ext; sg = self.signs; eps = self.eps
         if self.offload is not None:
             self.offload.ensure_head_gpu()
@@ -955,6 +1105,9 @@ class Qwen4Engine:
                                        self.h, 8192, eps)
             # attention HC
             self._hc_prep(lay['attn_hc'], self.mixed, self.inj)
+            if (getattr(self, 'capture_dspine_state', False)
+                    and int(lay.get('L', -1)) in self._dspine_gdn_lids):
+                self._dspine_gdn_dec[int(lay['L'])] = self.mixed.detach().clone()
             if (getattr(self, 'capture_dflash_taps', False)
                     and (int(lay.get('L', -1)) - 1) in DFLASH_TAP_LAYERS):
                 ti = DFLASH_TAP_LAYERS.index(int(lay['L']) - 1)
@@ -987,14 +1140,35 @@ class Qwen4Engine:
                                  sg[512], self.k_proj, lay['k_proj']['sk'], self.part_views['v_proj'],
                                  lay['v_proj']['su'], sg[512], self.v_proj, lay['v_proj']['sk'],
                                  self.mixed, lay['idx_q'], lay['idx_scale'], self.qk_out)
-                ext.qsa_post_fused(self.q_proj, lay['q_norm_w'], self.k_proj, self.v_proj, lay['k_norm_w'],
-                                   self.cos_tab, self.sin_tab, self.pos, lay['kcache'], lay['vcache'],
-                                   lay['kscale'], lay['vscale'], self.qbuf, self.gatebuf, self.qk_out,
-                                   lay['idx_qln'], lay['idx_kln'], self.qidx, lay['tail'], lay['group_keys'],
-                                   eps, self.kv_mode)
-                ext.qsa_select(self.qidx, lay['group_keys'], self.qsa_scores, self.pos, self.qsa_sel, self.max_groups, self.hc_bar_count, self.hc_bar_gen)
-                ext.qsa_attn_pass1(self.qbuf, lay['kcache'], lay['vcache'], lay['kscale'], lay['vscale'],
-                                   self.qsa_sel, self.pos, self.qsa_pacc, self.qsa_pm, self.qsa_pl, self.kv_mode)
+                if self.qsa_indexer_dtype != 'fp32':
+                    ext.qsa_post_fused_nogk(self.q_proj, lay['q_norm_w'], self.k_proj, self.v_proj, lay['k_norm_w'],
+                                            self.cos_tab, self.sin_tab, self.pos, lay['kcache'], lay['vcache'],
+                                            lay['kscale'], lay['vscale'], self.qbuf, self.gatebuf, self.qk_out,
+                                            lay['idx_qln'], lay['idx_kln'], self.qidx, lay['tail'], self._dummy_gk,
+                                            eps, self.kv_mode)
+                    _posi = int(self.pos.item())
+                    if (_posi & 3) == 3:
+                        self._store_group_key_from_tail(lay, _posi)
+                    if ((_posi + 1) >> 2) > 512:
+                        self._torch_qsa_select(lay, [_posi], self.qidx, self.qsa_sel, 1)
+                else:
+                    ext.qsa_post_fused(self.q_proj, lay['q_norm_w'], self.k_proj, self.v_proj, lay['k_norm_w'],
+                                       self.cos_tab, self.sin_tab, self.pos, lay['kcache'], lay['vcache'],
+                                       lay['kscale'], lay['vscale'], self.qbuf, self.gatebuf, self.qk_out,
+                                       lay['idx_qln'], lay['idx_kln'], self.qidx, lay['tail'], lay['group_keys'],
+                                       eps, self.kv_mode)
+                    ext.qsa_select(self.qidx, lay['group_keys'], self.qsa_scores, self.pos, self.qsa_sel, self.max_groups, self.hc_bar_count, self.hc_bar_gen)
+                if (getattr(self, 'capture_dspine_state', False)
+                        and int(lay.get('L', -1)) in self._dspine_qsa_lids):
+                    self._dspine_qsa_sel_dec[int(lay['L'])] = self.qsa_sel.detach().clone()
+                if self.tiered_stage is not None and int(self.pos.item()) >= 2048:
+                    _src = (lay['kcache'], lay['vcache'], lay['kscale'], lay['vscale'])
+                    _k, _v, _ks, _vs, _sel = self.tiered_stage.stage_single(_src, self.qsa_sel, self.pos)
+                    ext.qsa_attn_pass1(self.qbuf, _k, _v, _ks, _vs, _sel, self.pos,
+                                       self.qsa_pacc, self.qsa_pm, self.qsa_pl, self.kv_mode)
+                else:
+                    ext.qsa_attn_pass1(self.qbuf, lay['kcache'], lay['vcache'], lay['kscale'], lay['vscale'],
+                                       self.qsa_sel, self.pos, self.qsa_pacc, self.qsa_pm, self.qsa_pl, self.kv_mode)
                 ext.qsa_attn_pass2(self.qsa_pacc, self.qsa_pm, self.qsa_pl, self.attn_raw)
                 ext.gate_prewht4096(self.attn_raw, self.gatebuf, sg[4096], self.xrot_out)
                 self._dense_kernel(lay['o_proj'], self.xrot_out, self.sub, self.part_views['sub'])
@@ -1055,9 +1229,16 @@ class Qwen4Engine:
         self.reset_state()
         return g
 
+    def ensure_head_gpu(self):
+        if self.offload is not None:
+            self.offload.ensure_head_gpu()
+        elif getattr(self, 'head_alias_rt', None) is not None:
+            self.head_alias_rt.ensure_head_gpu()
+
     def capture_graph(self):
         assert self.graph is None
-        if self.offload is not None:
+        if (self.offload is not None or getattr(self, 'tiered_kv_host', None) is not None
+                or self.qsa_indexer_dtype != 'fp32' or getattr(self, '_head_alias', False)):
             self.graph = _OffloadReplayGraph(self, skip_lm=False)
             self.graph_nolm = _OffloadReplayGraph(self, skip_lm=True)
             self.reset_state()

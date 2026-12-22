@@ -83,6 +83,9 @@ class Qwen4DFlash2:
         dev = self.dev
         self.embed_bf16 = engine.embed.view(torch.bfloat16) if engine.embed.dtype in (torch.int16, torch.uint16) else engine.embed
         assert self.embed_bf16.dtype == torch.bfloat16, self.embed_bf16.dtype
+        self._embed_host = (self.embed_bf16.device.type == 'cpu')
+        self._ids_embed = (torch.zeros((self.block, 2048), dtype=torch.bfloat16, device=dev)
+                           if self._embed_host else None)
         self.V = int(engine.V)
         # load safetensors keys directly (zero pickle)
         from safetensors import safe_open
@@ -366,12 +369,21 @@ class Qwen4DFlash2:
         return (y * (2048.0 ** -0.5)).reshape(shp)
 
     @torch.no_grad()
+    def _refresh_ids_embed(self):
+        if not getattr(self, '_embed_host', False):
+            return
+        ids = self._ids.detach().cpu().tolist()
+        for _i, _t in enumerate(ids):
+            _row = self.embed_bf16[int(_t)].view(torch.bfloat16)
+            self._ids_embed[_i].copy_(_row.to(self.dev, dtype=torch.bfloat16))
+
+    @torch.no_grad()
     def _draft_ops(self):
         if self.quant == 'int8':
             return self._draft_ops_legacy()
         dev = self.dev
         B = self.block
-        x = self.embed_bf16[self._ids].float()
+        x = (self._ids_embed.float() if self._embed_host else self.embed_bf16[self._ids].float())
         s = x
         for li, lay in enumerate(self.layers):
             h = self._norm(s, lay['attn_norm'])
@@ -415,7 +427,7 @@ class Qwen4DFlash2:
     def _draft_ops_legacy(self):
         dev = self.dev
         B = self.block
-        x = self.embed_bf16[self._ids].float()
+        x = (self._ids_embed.float() if self._embed_host else self.embed_bf16[self._ids].float())
         stream = torch.zeros_like(x)
         scale = self.head_dim ** -0.5
         ahead = torch.triu(torch.ones((B, B), device=dev, dtype=torch.bool), diagonal=1)
@@ -480,6 +492,7 @@ class Qwen4DFlash2:
         if self.graph is not None:
             return self.graph
         self._ids.zero_(); self._ids[1:].fill_(self.mask)
+        self._refresh_ids_embed()
         self._places.copy_(self._arange8)
         self._meta.zero_()
         s = torch.cuda.Stream(); s.wait_stream(torch.cuda.current_stream())
@@ -502,6 +515,7 @@ class Qwen4DFlash2:
         t0 = time.perf_counter()
         self._ids[0] = int(pending_token)
         self._ids[1:].fill_(self.mask)
+        self._refresh_ids_embed()
         self._places.copy_(self._arange8 + float(position))
         self._meta[0] = int(pending_token)
         self._meta[1] = -1 if forced_first is None else int(forced_first)

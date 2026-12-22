@@ -63,7 +63,7 @@ def _add_engine_args(ap, include_prompt=True, include_bench=False):
         ap.add_argument('--prompt', default=DEFAULT_PROMPT,
                         help='Text prompt (raw tokenized with the official Qwen4 tokenizer)')
     ap.add_argument('--max-tokens', type=int, default=32, help='Number of decode tokens')
-    ap.add_argument('--max-ctx', type=int, default=8192, help='KV/context capacity (128..266240; 256K + generation)')
+    ap.add_argument('--max-ctx', type=int, default=8192, help='KV/context capacity (128..1049088 with tiered KV)')
     ap.add_argument('--kv-dtype', choices=['bf16', 'fp8', 'int4'], default='bf16',
                     help='KV cache storage dtype')
     if include_bench:
@@ -81,14 +81,20 @@ def _add_engine_args(ap, include_prompt=True, include_bench=False):
                     help='Confidence-gated early-stop threshold (default 0.94)')
     ap.add_argument('--suffix-draft', action=argparse.BooleanOptionalAction, default=True,
                     help='Enable zero-VRAM suffix-lookup hybrid drafter')
-    ap.add_argument('--spec-mode', choices=['mtp', 'dflash2', 'dmtp'], default=None,
-                    help='Speculative mode: mtp, dflash2, or dmtp (default mtp if --mtp)')
+    ap.add_argument('--spec-mode', choices=['mtp', 'dflash2', 'dmtp', 'dspine2'], default=None,
+                    help='Speculative mode: mtp, dflash2, dmtp, or dspine2 (default mtp if --mtp)')
     ap.add_argument('--dflash2', action='store_true', help='Shorthand for --spec-mode dflash2')
     ap.add_argument('--dflash2-path', default=None,
                     help='DFlash-2 directory (default: $WELQ_DFLASH2_PATH or exp137 work/dflash2)')
     ap.add_argument('--dflash2-quant', choices=['bf16', 'int8'], default='bf16')
     ap.add_argument('--dspark-thresh', type=float, default=None,
-                    help='DSpark cumulative-confidence threshold (omit for fixed 7 drafts)')
+                    help='DSpark cumulative-confidence threshold (omit for fixed M=8)')
+    ap.add_argument('--dspine2-path', default=None,
+                    help='Packed 4.0-bpw DSpine2 draft directory (default exp145 work/welq_dspine2_draft_v145)')
+    ap.add_argument('--kv-vram-fraction', type=float, default=1.0,
+                    help='Tiered KV GPU-resident fraction of max_ctx (sinks+recent in VRAM, middle pinned DDR5)')
+    ap.add_argument('--qsa-indexer-dtype', choices=['fp32', 'bf16', 'fp8'], default='fp32',
+                    help='QSA indexer group-key dtype (fp8/bf16 reduce VRAM at long context)')
     ap.add_argument('--engram-offload', choices=['auto', 'ram', 'nvme'], default='auto',
                     help='WELQ-Engram-v2 host storage backend (default auto)')
     ap.add_argument('--engram-mlock', action='store_true',
@@ -156,8 +162,8 @@ def _build_and_run(args, tok, eng, spec, ids, decode_sampled=False, mm=None):
 def _run_cmd(args):
     if not (1 <= args.max_tokens <= 4096):
         raise SystemExit('--max-tokens must be in [1, 4096]')
-    if not (128 <= args.max_ctx <= 266240):
-        raise SystemExit('--max-ctx must be in [128, 266240]')
+    if not (128 <= args.max_ctx <= 1049088):
+        raise SystemExit('--max-ctx must be in [128, 1049088]')
     from welq.models.registry import detect_model_family
     if detect_model_family(args.checkpoint) == 'muse_glimmer_dense':
         from welq.engine.muse_cli import run_muse_cli
@@ -200,7 +206,9 @@ def _run_cmd(args):
                       prefill_head_alias=oc.prefill_head_alias,
                       engram_direct_io=oc.engram_direct_io,
                       offload_experts=oc.experts_path, offload_admit_margin=oc.admit_margin,
-                      offload_policy=oc.policy)
+                      offload_policy=oc.policy,
+                      kv_vram_fraction=getattr(args, 'kv_vram_fraction', 1.0),
+                      qsa_indexer_dtype=getattr(args, 'qsa_indexer_dtype', 'fp32'))
     if getattr(args, 'vision_cpu_offload', False) and (getattr(args, 'image', None) or getattr(args, 'vision', False)):
         eng.load_vision(cpu_offload=True)
     eng.reset_state(); eng.capture_graph(); eng.reset_state()
@@ -225,6 +233,14 @@ def _run_cmd(args):
         spec = Qwen4DFlashSession(eng, df, mtp=mtp, spec_mode=spec_mode,
                                   dspark_thresh=getattr(args, 'dspark_thresh', None),
                                   verbose=False)
+    elif spec_mode == 'dspine2':
+        from welq.engine.qwen4_dspine2 import Qwen4DSpine2DraftModel
+        from welq.engine.qwen4_dspine2_spec import Qwen4DSpine2Session, resolve_dspine2_dir
+        ddir = resolve_dspine2_dir(getattr(args, 'dspine2_path', None), args.checkpoint)
+        draft = Qwen4DSpine2DraftModel.from_packed(ddir, target_engine=None, device=eng.device)
+        spec = Qwen4DSpine2Session(eng, draft, spec_mode='dspine2',
+                                   dspark_thresh=getattr(args, 'dspark_thresh', None),
+                                   verbose=False)
     elif args.mtp or spec_mode == 'mtp':
         from welq.engine.qwen4_mtp import Qwen4MTP
         from welq.engine.qwen4_spec import Qwen4SpecSession
@@ -285,8 +301,8 @@ def _run_cmd(args):
 
 @torch.no_grad()
 def _chat_cmd(args):
-    if not (128 <= args.max_ctx <= 266240):
-        raise SystemExit('--max-ctx must be in [128, 266240]')
+    if not (128 <= args.max_ctx <= 1049088):
+        raise SystemExit('--max-ctx must be in [128, 1049088]')
     from welq.models.registry import detect_model_family
     if detect_model_family(args.checkpoint) == 'muse_glimmer_dense':
         from welq.engine.muse_cli import run_muse_cli
@@ -308,7 +324,9 @@ def _chat_cmd(args):
                       ram_budget_gb=oc.ram_budget_gb, offload_cpu_threads=oc.cpu_threads,
                       prefill_head_alias=oc.prefill_head_alias,
                       offload_experts=oc.experts_path, offload_admit_margin=oc.admit_margin,
-                      offload_policy=oc.policy)
+                      offload_policy=oc.policy,
+                      kv_vram_fraction=getattr(args, 'kv_vram_fraction', 1.0),
+                      qsa_indexer_dtype=getattr(args, 'qsa_indexer_dtype', 'fp32'))
     if getattr(args, 'vision_cpu_offload', False) and (getattr(args, 'image', None) or getattr(args, 'vision', False)):
         eng.load_vision(cpu_offload=True)
     eng.reset_state(); eng.capture_graph(); eng.reset_state()

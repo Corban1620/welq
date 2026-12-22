@@ -816,7 +816,9 @@ class WELQServer:
                                engram_direct_io=oc.engram_direct_io,
                                offload_experts=oc.experts_path,
                                offload_admit_margin=oc.admit_margin,
-                               offload_policy=oc.policy)
+                               offload_policy=oc.policy,
+                               kv_vram_fraction=getattr(args, 'kv_vram_fraction', 1.0),
+                               qsa_indexer_dtype=getattr(args, 'qsa_indexer_dtype', 'fp32'))
         if self.vision_enabled:
             self.eng.load_vision(cpu_offload=self.vision_cpu_offload)
         self.eng.reset_state(); self.eng.capture_graph(); self.eng.reset_state()
@@ -866,6 +868,20 @@ class WELQServer:
             except Exception as e:
                 self.mtp_error = f'{type(e).__name__}: {e}'
                 self.mtp = None; self.session = None; self.dflash2 = None
+        elif self.spec_mode == 'dspine2':
+            try:
+                from welq.engine.qwen4_dspine2 import Qwen4DSpine2DraftModel
+                from welq.engine.qwen4_dspine2_spec import Qwen4DSpine2Session, resolve_dspine2_dir
+                ddir = resolve_dspine2_dir(getattr(args, 'dspine2_path', None), args.checkpoint)
+                draft = Qwen4DSpine2DraftModel.from_packed(ddir, target_engine=None,
+                                                           device=self.eng.device)
+                self.session = Qwen4DSpine2Session(
+                    self.eng, draft, spec_mode='dspine2',
+                    dspark_thresh=getattr(args, 'dspark_thresh', None), verbose=False)
+                self.session.prewarm(all_m=(getattr(args, 'dspark_thresh', None) is not None))
+            except Exception as e:
+                self.mtp_error = f'{type(e).__name__}: {e}'
+                self.session = None
         elif self.spec_mode == 'mtp' or args.mtp:
             try:
                 from welq.engine.qwen4_mtp import Qwen4MTP
@@ -1632,6 +1648,8 @@ def main(argv=None):
     ap.add_argument('--host', default='127.0.0.1')
     ap.add_argument('--port', type=int, default=8080)
     ap.add_argument('--max-ctx', type=int, default=8192)
+    ap.add_argument('--kv-vram-fraction', type=float, default=1.0)
+    ap.add_argument('--qsa-indexer-dtype', choices=['fp32', 'bf16', 'fp8'], default='fp32')
     ap.add_argument('--kv-dtype', choices=['bf16', 'fp8', 'int4'], default='bf16')
     ap.add_argument('--vision', action='store_true', help='Enable shared Qwen4 vision tower for image_url inputs')
     ap.add_argument('--vision-path', default=None, help='Path to shared vision_welq.pt/.safetensors')
@@ -1647,13 +1665,15 @@ def main(argv=None):
                     help='Confidence-gated early-stop threshold (default 0.94)')
     ap.add_argument('--suffix-draft', action=argparse.BooleanOptionalAction, default=True,
                     help='Enable zero-VRAM prompt/history suffix-lookup hybrid drafter')
-    ap.add_argument('--spec-mode', choices=['mtp', 'dflash2', 'dmtp'], default=None,
-                    help='Speculative mode: mtp, dflash2, or dmtp')
+    ap.add_argument('--spec-mode', choices=['mtp', 'dflash2', 'dmtp', 'dspine2'], default=None,
+                    help='Speculative mode: mtp, dflash2, dmtp, or dspine2')
     ap.add_argument('--dflash2', action='store_true', help='Shorthand for --spec-mode dflash2')
     ap.add_argument('--dflash2-path', default=None, help='DFlash-2 directory')
     ap.add_argument('--dflash2-quant', choices=['bf16', 'int8'], default='bf16')
     ap.add_argument('--dspark-thresh', type=float, default=None,
                     help='DSpark cumulative confidence threshold')
+    ap.add_argument('--dspine2-path', default=None,
+                    help='Packed 4.0-bpw DSpine2 draft directory')
     ap.add_argument('--engram-offload', choices=['auto', 'ram', 'nvme'], default='auto')
     ap.add_argument('--engram-mlock', action='store_true')
     from welq.engine.offload.config import add_offload_args

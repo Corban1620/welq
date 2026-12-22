@@ -50,13 +50,22 @@ def test_exp137_kernel_audit_zero_spills():
     sha = hashlib.sha256(src).hexdigest()
     fs = [r for r in rows if r.get('kind') == 'resource_file_summary137' and r['file'] == 'qwen4_decode.hip'][0]
     if fs['source_sha256'] != sha:
-        # exp143 added offload MoE kernels to qwen4_decode.hip; verify the new source
-        # is covered by the exp143 kernel resource audit with 0 spills/private.
-        p143 = ROOT / 'exp_opt/exp_opt143/results/step3_kernel_audit143.jsonl'
-        rows143 = [json.loads(l) for l in open(p143) if l.strip()]
-        fs143 = [r for r in rows143 if r.get('kind') == 'resource_file_summary143'
-                 and r['file'] == 'qwen4_decode.hip'][0]
-        assert fs143['source_sha256'] == sha and fs143['zero_spills_priv'] is True
+        # later phases (exp143 offload kernels, exp145 QSA indexer/tail kernels) extend
+        # qwen4_decode.hip; accept any later kernel resource audit covering this source
+        # with 0 private / 0 spills.
+        ok = False
+        for phase, pth in ((143, 'step3_kernel_audit143.jsonl'),
+                           (145, 'step7_kernel_audit145.jsonl')):
+            pa = ROOT / f'exp_opt/exp_opt{phase}/results/{pth}'
+            if not pa.exists():
+                continue
+            rows_a = [json.loads(l) for l in open(pa) if l.strip()]
+            fs_a = [r for r in rows_a if r.get('kind') == f'resource_file_summary{phase}'
+                    and r['file'] == 'qwen4_decode.hip']
+            if fs_a and fs_a[0]['source_sha256'] == sha and fs_a[0]['zero_spills_priv'] is True:
+                ok = True
+                break
+        assert ok, f'no later audit covers qwen4_decode.hip sha {sha}'
 
 
 def test_exp137_offload_policy_and_source_contract():

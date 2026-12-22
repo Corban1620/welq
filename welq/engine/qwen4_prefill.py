@@ -510,7 +510,7 @@ class _PrefillCtx:
 
     def _qsa_sparse_attn_fast(self, lay, qpos, qidx, c0, t, kmax, attn, dev):
         Gmax = kmax // 4
-        gkl = lay['group_keys'][:Gmax].float()
+        gkl = self.eng._group_keys_float(lay, Gmax)
         pos_q = torch.arange(c0, c0 + t, device=dev, dtype=torch.int64)
         Gt_all = (pos_q + 1) // 4
         qidx_f = qidx.reshape(t * 4, 128).float()
@@ -566,10 +566,14 @@ class _PrefillCtx:
             gk = _rope_partial(mean_n, self.eng.cos_tab[posg, :32].float(),
                                self.eng.sin_tab[posg, :32].float())
             g0 = base // 4
-            lay['group_keys'][g0:g0 + num_comp].copy_(gk)
+            self.eng._store_group_keys_chunk(lay, g0, gk)
         for p in range(max(c0, c1 - 4), c1):
             lay['tail'][p & 3].copy_(ki_raw[p - c0])
         qidx = qidx_
+        if (getattr(self.eng, 'capture_dspine_state', False)
+                and c1 == getattr(self, 'base_pos', 0) + L
+                and lay.get('L') in self.eng._dspine_qsa_lids):
+            self.eng._dspine_qidx_cap[lay['L']] = qidx_[-1].detach().clone()
         # dense/sparse attention directly from the target KV cache, head-outer to keep
         # only one head's dequantized K/V resident at a time (no 134 MB FP32 kwork/vwork).
         kmax = c1
@@ -581,7 +585,6 @@ class _PrefillCtx:
             self._qsa_sparse_attn_fast(lay, qpos, qidx, c0, t, kmax, attn, dev)
         else:
             achunk = max(1, min(128, 8_000_000 // max(1, 8 * kmax)))
-            gk_all = lay['group_keys']
             masks = []
             opt_sparse = bool(_USE_UNION_SPARSE and c0 >= 2052 and (kmax // 4) > 4096)
             topg_all = None; pos_q = None; Gt_all = None
@@ -593,7 +596,7 @@ class _PrefillCtx:
                 Gmax = kmax // 4
                 pos_q = torch.arange(c0, c0 + t, device=dev, dtype=torch.int64)
                 Gt_all = (pos_q + 1) // 4
-                gkl = gk_all[:Gmax]
+                gkl = self.eng._group_keys_float(lay, Gmax)
                 gi = torch.arange(Gmax, device=dev, dtype=torch.int64)
                 QB = 32
                 topg_parts = []
@@ -622,7 +625,7 @@ class _PrefillCtx:
                         # identical to dense masked softmax over the selected columns.
                         Gt = (tQ + 1) // 4
                         qh = qidx[a0:a1].reshape(na * 4, 128).float()
-                        gkl = gk_all[:Gmax].float()
+                        gkl = self.eng._group_keys_float(lay, Gmax).float()
                         sc = torch.matmul(qh, gkl.t()).reshape(na, 4, Gmax)
                         sc = torch.relu(sc).sum(dim=1) * (128.0 ** -0.5)
                         gi = torch.arange(Gmax, device=dev, dtype=torch.int64)
@@ -665,7 +668,7 @@ class _PrefillCtx:
                         if Gmax > 0:
                             Gt = (tQ + 1) // 4
                             qh = qidx[a0:a1].reshape(na * 4, 128).float()
-                            gkl = gk_all[:Gmax].float()
+                            gkl = self.eng._group_keys_float(lay, Gmax).float()
                             sc = torch.matmul(qh, gkl.t()).reshape(na, 4, Gmax)
                             sc = torch.relu(sc).sum(dim=1) * (128.0 ** -0.5)
                             gi = torch.arange(Gmax, device=dev, dtype=torch.int64)
@@ -1066,7 +1069,10 @@ def prefill_chunked(eng, token_ids, chunk_size=128, resume=False):
     # exp129 Step0: automatic short-prompt fast path via the native single-token decode graph.
     # Avoids first-call chunked-prefill setup/scratch overhead for <=48-token prompts while
     # producing the exact same state (pos/kv_len/hist/h/logits) as sequential decode.
-    if L <= 48 and getattr(eng, '_mm_pending', None) is None:
+    if (L <= 48 and getattr(eng, '_mm_pending', None) is None
+            and not getattr(eng, 'capture_dspine_state', False)
+            and getattr(eng, 'head_alias_rt', None) is None
+            and not getattr(eng, '_head_alias', False)):
         cap_h = bool(getattr(eng, 'capture_h_stack', False))
         cap_taps = bool(getattr(eng, 'capture_dflash_taps', False))
         if cap_h:
@@ -1104,14 +1110,20 @@ def prefill_chunked(eng, token_ids, chunk_size=128, resume=False):
         return eng.logits
     cs = int(chunk_size)
     ctx = _PrefillCtx(eng, ids, cs)
+    ctx.base_pos = base_pos
     dev = ctx.dev
     offl = getattr(eng, 'offload', None)
+    hrt = getattr(eng, 'head_alias_rt', None) if offl is None else None
     if offl is not None:
         offl.prefill_begin()
+    elif hrt is not None:
+        hrt.prefill_begin()
     id_t = torch.tensor(ids, dtype=torch.long, device=dev)
     mm = getattr(eng, '_mm_pending', None)
     if offl is not None:
         emb = offl.prefill_embed_ids(id_t)
+    elif hrt is not None:
+        emb = hrt.prefill_embed_ids(id_t)
     else:
         emb = eng.embed.view(torch.bfloat16)[id_t].float()
     if mm is not None:
@@ -1176,6 +1188,13 @@ def prefill_chunked(eng, token_ids, chunk_size=128, resume=False):
         if cap_taps and ((li_lay - 1) in TAP_LAYERS):
             ti = TAP_NEXT[li_lay]
             tap_cpu[:, ti, :].copy_(mixed_all[tap_row0:L].detach().to('cpu', dtype=torch.float32))
+        if (getattr(eng, 'capture_dspine_state', False)
+                and int(lay.get('L', -1)) in eng._dspine_gdn_lids):
+            gx = mixed_all[max(0, L - 3):L].detach().to(torch.bfloat16).contiguous()
+            if gx.shape[0] < 3:
+                pad = torch.zeros((3 - gx.shape[0], HIDDEN), dtype=torch.bfloat16, device=gx.device)
+                gx = torch.cat((pad, gx), dim=0)
+            eng._dspine_gdn_cap[int(lay['L'])] = gx.cpu()
         if lay['type'] == 'gdn':
             # dequant all attention WELQ matrices once into scratchpad (<=67.2 MB)
             qkv = lay['qkv']; z = lay['z']; op = lay['oproj']
@@ -1248,10 +1267,15 @@ def prefill_chunked(eng, token_ids, chunk_size=128, resume=False):
     # final mixer on the last token only
     fpre = ctx.hc_prepare(eng.fixed)
     final_mixed, _ = ctx.gated_residual(h[-1:].contiguous(), fpre, False)
+    if getattr(eng, 'capture_dspine_state', False):
+        eng._dspine_h_prev = final_mixed[0].detach().to(torch.bfloat16).clone()
+        eng._dspine_prompt_len = int(base_pos + L)
     lm_xrot = _had_last(final_mixed, 2048)[0]
     eng.lm_xrot.copy_(lm_xrot)
     if offl is not None:
         offl.prefill_lmhead(eng.lm_xrot)
+    elif hrt is not None:
+        hrt.prefill_lmhead(eng.lm_xrot)
     else:
         eng.ext.lmhead_int6_fast(eng.lm_payload, eng.lm_scales, eng.lm_xrot, eng.logits, eng.V, 1024,
                                  eng.argmax_pv, eng.argmax_pi)
@@ -1262,4 +1286,6 @@ def prefill_chunked(eng, token_ids, chunk_size=128, resume=False):
     torch.cuda.synchronize()
     if offl is not None:
         offl.prefill_end()
+    elif hrt is not None:
+        hrt.prefill_end()
     return eng.logits
