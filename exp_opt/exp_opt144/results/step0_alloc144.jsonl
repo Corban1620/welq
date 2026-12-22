@@ -1,0 +1,15 @@
+{"M": 4096, "N": 2560, "block_mode": "col256", "kind": "alloc_probe144", "probe": "layer0.q_proj", "rate": 2.0, "rel_mse": 0.069709, "rms": 0.264, "wall_s": 2.61}
+{"M": 4096, "N": 2560, "block_mode": "col256", "kind": "alloc_probe144", "probe": "layer0.q_proj", "rate": 2.25, "rel_mse": 0.049277, "rms": 0.222, "wall_s": 5.05}
+{"M": 4096, "N": 2560, "block_mode": "col256", "kind": "alloc_probe144", "probe": "layer0.q_proj", "rate": 2.5, "rel_mse": 0.035561, "rms": 0.1886, "wall_s": 3.38}
+{"M": 4096, "N": 2560, "block_mode": "col256", "kind": "alloc_probe144", "probe": "layer0.q_proj", "rate": 2.75, "rel_mse": 0.024707, "rms": 0.1572, "wall_s": 11.98}
+{"M": 4096, "N": 2560, "block_mode": "col256", "kind": "alloc_probe144", "probe": "layer0.q_proj", "rate": 3.0, "rel_mse": 0.018239, "rms": 0.1351, "wall_s": 2.09}
+{"M": 4096, "N": 2560, "block_mode": "col256", "kind": "alloc_probe144", "probe": "layer0.q_proj", "rate": 3.5, "rel_mse": 0.009154, "rms": 0.0957, "wall_s": 6.81}
+{"M": 4096, "N": 2560, "block_mode": "col256", "kind": "alloc_probe144", "probe": "layer0.q_proj", "rate": 4.0, "rel_mse": 0.004599, "rms": 0.0678, "wall_s": 17.16}
+{"M": 4096, "N": 2560, "block_mode": "col128", "kind": "alloc_probe144", "probe": "layer0.q_proj", "rate": 2.0, "rel_mse": 0.069816, "rms": 0.2642, "wall_s": 2.67}
+{"M": 4096, "N": 2560, "block_mode": "col128", "kind": "alloc_probe144", "probe": "layer0.q_proj", "rate": 2.25, "rel_mse": 0.049348, "rms": 0.2221, "wall_s": 7.11}
+{"M": 4096, "N": 2560, "block_mode": "col128", "kind": "alloc_probe144", "probe": "layer0.q_proj", "rate": 2.5, "rel_mse": 0.03557, "rms": 0.1886, "wall_s": 4.4}
+{"M": 4096, "N": 2560, "block_mode": "col128", "kind": "alloc_probe144", "probe": "layer0.q_proj", "rate": 2.75, "rel_mse": 0.024738, "rms": 0.1573, "wall_s": 15.86}
+{"M": 4096, "N": 2560, "block_mode": "col128", "kind": "alloc_probe144", "probe": "layer0.q_proj", "rate": 3.0, "rel_mse": 0.018243, "rms": 0.1351, "wall_s": 2.68}
+{"M": 4096, "N": 2560, "block_mode": "col128", "kind": "alloc_probe144", "probe": "layer0.q_proj", "rate": 3.5, "rel_mse": 0.009156, "rms": 0.0957, "wall_s": 9.2}
+{"M": 4096, "N": 2560, "block_mode": "col128", "kind": "alloc_probe144", "probe": "layer0.q_proj", "rate": 4.0, "rel_mse": 0.004601, "rms": 0.0678, "wall_s": 20.18}
+{"block_modes": {"col128": {"2.0": 0.06981639564037323, "2.25": 0.049347735941410065, "2.5": 0.03557014837861061, "2.75": 0.02473796159029007, "3.0": 0.018243299797177315, "3.5": 0.009155768901109695, "4.0": 0.004600767511874437}, "col256": {"2.0": 0.06970931589603424, "2.25": 0.04927705228328705, "2.5": 0.03556105121970177, "2.75": 0.024707365781068802, "3.0": 0.01823914237320423, "3.5": 0.009153971448540688, "4.0": 0.004599021282047033}}, "calib": "actual P4aB16 quantizer relative MSE on layer0 q_proj (H=I)", "kind": "noise_curves144", "probe_shape": [4096, 2560], "wall_s": 111.8}

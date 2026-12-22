@@ -6,10 +6,6 @@ from pathlib import Path
 
 def load_qwen4_tokenizer(model_dir, extra_deps=None):
     model_dir = Path(model_dir)
-    if extra_deps:
-        sys.path.insert(0, str(extra_deps))
-    if str(model_dir) not in sys.path:
-        sys.path.insert(0, str(model_dir))
     from transformers import AutoTokenizer
     tok = AutoTokenizer.from_pretrained(str(model_dir), trust_remote_code=True)
     return tok

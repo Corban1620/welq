@@ -29,16 +29,10 @@ def _ensure_tokenizer_deps():
         return
     except Exception:
         pass
-    cands = []
-    env = os.environ.get('WELQ_TOKENIZER_DEPS')
-    if env:
-        cands.append(Path(env))
-    cands.extend([ROOT / 'pydeps', Path(__file__).resolve().parent / '_deps'])
-    for p in cands:
-        if (p / 'tiktoken').is_dir():
-            if str(p) not in sys.path:
-                sys.path.insert(0, str(p))
-            return
+    # Tokenizer-only dependencies must be importable from the active Python
+    # environment (set PYTHONPATH or install tiktoken normally).  Commands that
+    # do not use this tokenizer must remain import-clean without those deps.
+    return
 
 
 def _load_tok(model_dir):
@@ -417,20 +411,57 @@ def _pull_cmd(args):
     return 0 if res['verified'] or res['verify'] is None else 2
 
 
+def _quantize_cmd(args):
+    import json
+    from welq.quant.config import preset
+    from welq.quant.quantizer import run_quantize
+    overrides = dict(model_dir=args.model_dir, output_dir=args.output_dir,
+                     calibration_dir=args.calibration_dir,
+                     prompts_file=args.prompts_file, eval_manifest=args.eval_manifest,
+                     tail_manifest=args.tail_manifest, teacher_dir=args.teacher_dir,
+                     resume=bool(args.resume), seed=int(args.seed))
+    if args.target_bpw is not None:
+        overrides['target_bpw'] = float(args.target_bpw)
+    if args.target_bytes is not None:
+        overrides['target_bytes'] = int(args.target_bytes)
+    if args.block_mode is not None:
+        overrides['block_mode'] = args.block_mode
+    if args.cold_floor_bpw is not None:
+        overrides['cold_floor_bpw'] = float(args.cold_floor_bpw)
+    if args.spine_mode is not None:
+        overrides['spine_mode'] = args.spine_mode
+    if args.scale_tune_steps is not None:
+        overrides['scale_tune_steps'] = int(args.scale_tune_steps)
+    if args.tail_polish_steps is not None:
+        overrides['tail_polish_steps'] = int(args.tail_polish_steps)
+    if args.noise_curve:
+        nc = json.load(open(args.noise_curve))
+        if 'noise_curve' in nc:
+            nc = nc['noise_curve']
+        overrides['noise_curve'] = {float(k): float(v) for k, v in nc.items()}
+    cfg = preset(args.mode, **overrides)
+    res = run_quantize(cfg, build_dir=args.build_dir, verbose=True)
+    print(json.dumps({k: res[k] for k in ('mode', 'target_bpw', 'matrix_ceiling_bytes',
+          'total_layer_matrix_bytes', 'total_slack_bytes', 'max_layer_slack_bytes',
+          'all_layer_ceilings_ok', 'all_slack_le_2mb', 'bit_error_max', 'n_layers')},
+          sort_keys=True), flush=True)
+    return 0
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv or argv[0] in ('-h', '--help'):
         ap = argparse.ArgumentParser(
             prog='welq', description='Native WELQ Qwen4-35B-A3B engine CLI',
-            epilog='Subcommands: welq run | bench | chat | serve | convert | pull')
-        ap.add_argument('subcommand', choices=['run', 'bench', 'chat', 'serve', 'convert', 'pull'],
-                        help='run=decode, bench=decode+benchmark, chat=interactive, serve=OpenAI server, convert=pt->safetensors, pull=HF download')
+            epilog='Subcommands: welq run | bench | chat | serve | convert | pull | quantize')
+        ap.add_argument('subcommand', choices=['run', 'bench', 'chat', 'serve', 'convert', 'pull', 'quantize'],
+                        help='run=decode, bench=decode+benchmark, chat=interactive, serve=OpenAI server, convert=pt->safetensors, pull=HF download, quantize=WELQ QUANTIZER V2')
         print(ap.format_help(), end='')
         return 0
-    if argv[0] in ('run', 'bench', 'chat', 'serve', 'convert', 'pull'):
+    if argv[0] in ('run', 'bench', 'chat', 'serve', 'convert', 'pull', 'quantize'):
         cmd = argv[0]; rest = argv[1:]
     elif not argv[0].startswith('-'):
-        raise SystemExit(f"unknown command {argv[0]!r}; choose from run, bench, chat, serve, convert, pull")
+        raise SystemExit(f"unknown command {argv[0]!r}; choose from run, bench, chat, serve, convert, pull, quantize")
     else:
         cmd = 'run'; rest = argv
     # multi-architecture dispatch (exp139 Nemotron-Cascade-3)
@@ -468,6 +499,35 @@ def main(argv=None):
         ap.add_argument('--token', default=None)
         args = ap.parse_args(rest)
         return _pull_cmd(args)
+    if cmd == 'quantize':
+        ap = argparse.ArgumentParser(prog='welq quantize',
+            description='WELQ QUANTIZER V2: fast | hq | ultra pipeline')
+        ap.add_argument('--mode', choices=['fast', 'hq', 'ultra'], default='hq')
+        ap.add_argument('--model-dir', required=True, help='HF BF16 snapshot directory')
+        ap.add_argument('--output-dir', required=True, help='Output zero-pickle checkpoint directory')
+        ap.add_argument('--calibration-dir', required=True, help='Calibration .npz file or directory')
+        ap.add_argument('--target-bytes', type=int, default=None,
+                        help='Exact per-layer linear-matrix byte ceiling override')
+        ap.add_argument('--target-bpw', type=float, default=None,
+                        help='Target bits per weight (default preset 2.25)')
+        ap.add_argument('--block-mode', choices=['col256', 'col128'], default=None)
+        ap.add_argument('--cold-floor-bpw', type=float, default=None,
+                        help='Minimum rate for cold (lowest-sensitivity) matrices')
+        ap.add_argument('--spine-mode', choices=['int8_ldlq', 'trellis'], default=None)
+        ap.add_argument('--scale-tune-steps', type=int, default=None,
+                        help='Stage3 block-output scale/norm tuning steps override')
+        ap.add_argument('--tail-polish-steps', type=int, default=None,
+                        help='Stage3 end-to-end logit-KL tail polish steps override')
+        ap.add_argument('--resume', action='store_true', help='Resume from atomic per-layer files')
+        ap.add_argument('--prompts-file', default=None)
+        ap.add_argument('--eval-manifest', default=None)
+        ap.add_argument('--tail-manifest', default=None)
+        ap.add_argument('--teacher-dir', default=None)
+        ap.add_argument('--noise-curve', default=None, help='JSON noise-curve path')
+        ap.add_argument('--build-dir', default=None)
+        ap.add_argument('--seed', type=int, default=144)
+        args = ap.parse_args(rest)
+        return _quantize_cmd(args)
     if cmd == 'serve':
         from welq.server import main as server_main
         return server_main(rest)

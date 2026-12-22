@@ -1,0 +1,2 @@
+{"all_tensor_bytes_match": true, "changed_matrices": 102, "ckpt": "exp_opt/exp_opt144/work/checkpoints/fast", "kind": "repair144", "layer0_file_bytes": 28356812, "wall_s": 2.6}
+{"all_tensor_bytes_match": true, "changed_matrices": 156, "ckpt": "exp_opt/exp_opt144/work/checkpoints/hq", "kind": "repair144", "layer0_file_bytes": 28356908, "wall_s": 1.7}

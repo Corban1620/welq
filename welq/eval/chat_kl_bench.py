@@ -18,8 +18,6 @@ from __future__ import annotations
 import sys, os, json, argparse, time, math, hashlib, gc
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
 import numpy as np
 import torch
 from welq.eval.chat_format import load_tokenizer, encode_conversation
@@ -341,7 +339,6 @@ def score_qwen4_stream(args):
     sel = select_convs(m, convs, smoke=args.smoke, limit=args.limit, ids=args.ids)
     raw_in, encoded = load_input_cache(args.input_cache, sel)
     mpath = resolve_model(args.model)
-    if str(ROOT) not in sys.path: sys.path.insert(0, str(ROOT))
     model = Qwen4StreamModel(str(mpath), device='cuda:0', dtype=torch.bfloat16,
                              override_dir=getattr(args, 'override_safetensors', None),
                              engram_int4=bool(getattr(args, 'engram_int4', False)),
@@ -412,7 +409,6 @@ def score_exllamav3(args):
     raw_in, encoded = load_input_cache(args.input_cache, sel)
     mpath = resolve_model(args.model)
     repo = Path(getattr(args, 'exllama_repo', '/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/AI/inference/q4_35b/recipes/exllamav3'))
-    if str(repo) not in sys.path: sys.path.insert(0, str(repo))
     import argparse as _argparse
     import exllamav3
     from exllamav3 import model_init
