@@ -48,6 +48,21 @@ def get_gemv_ext(logn, build_dir=None):
     return _gg(n_lut=(1 << int(logn)), build_dir=build_dir)
 
 
+_MUSE_WMMA_EXT = {}
+
+def get_muse_wmma_ext(build_dir=None):
+    bd = Path(build_dir) if build_dir else Path(os.environ.get(
+        'WELQ_MUSE_WMMA_BUILD_DIR', str(ROOT / '.welq_build' / 'muse_wmma')))
+    bd.mkdir(parents=True, exist_ok=True)
+    key = str(bd)
+    if key not in _MUSE_WMMA_EXT:
+        _MUSE_WMMA_EXT[key] = _cpp_load(
+            name='muse_wmma_ext', sources=[str(ROOT / 'welq' / 'kernels' / 'muse_wmma.hip')],
+            extra_cuda_cflags=['-O3', '--offload-arch=gfx1201'],
+            build_directory=str(bd), verbose=False)
+    return _MUSE_WMMA_EXT[key]
+
+
 _MUSE_MR_EXT = {}
 
 def get_muse_mr_ext(build_dir=None):
@@ -89,7 +104,7 @@ class MuseEngine:
     def __init__(self, ckpt_dir, max_ctx=8192, kv_dtype='bf16', verbose=False,
                  build_dir=None, gemv_build_root=None, tokenizer_dir=None,
                  embed_host=False, capture_taps=False, mr_build_dir=None,
-                 viterbi_build_dir=None):
+                 viterbi_build_dir=None, wmma_build_dir=None):
         t0 = time.time()
         self.ckpt = Path(ckpt_dir)
         self.cfg_json = json.load(open(self.ckpt / 'welq_config.json'))
@@ -105,6 +120,8 @@ class MuseEngine:
         self._tap_index = {L: i for i, L in enumerate(self.tap_layers)}
         self.tokenizer_dir = Path(tokenizer_dir) if tokenizer_dir else (self.ckpt / self.cfg_json.get('tokenizer_subdir', 'tokenizer'))
         self.ext = get_muse_ext(build_dir)
+        self.ext_wmma = get_muse_wmma_ext(wmma_build_dir or os.environ.get('WELQ_MUSE_WMMA_BUILD_DIR'))
+        self.use_wmma_attn = True
         self._gemv_root = Path(gemv_build_root) if gemv_build_root else Path(
             os.environ.get('WELQ_GEMV_BUILD_DIR', str(ROOT / '.welq_build' / 'muse_gemv')))
         self._mr_build_dir = mr_build_dir
@@ -161,8 +178,14 @@ class MuseEngine:
         self.b_dummy = f(8)
         self.partials = torch.empty((16, max(19968, H)), dtype=torch.float32, device=dev)
         self.partials_direct = torch.empty(64 * max(19968, H) + 1024, dtype=torch.float32, device=dev)
-        self.attn_pacc = torch.empty(2 * 16 * 64 * 128, dtype=torch.float32, device=dev)
-        self.attn_pml = torch.empty(2 * 16 * 64 * 2, dtype=torch.float32, device=dev)
+        self.partials_a = torch.empty(64 * max(19968, H) + 1024, dtype=torch.float32, device=dev)
+        self.partials_b = torch.empty(64 * max(19968, H) + 1024, dtype=torch.float32, device=dev)
+        self.attn_pacc = torch.zeros(2 * 16 * 64 * 128, dtype=torch.float32, device=dev)
+        self.attn_pml = torch.zeros(2 * 16 * 64 * 2, dtype=torch.float32, device=dev)
+        self.attn_qh = torch.zeros(32 * 128, dtype=torch.float16, device=dev)
+        self.attn_qlo = torch.zeros(32 * 128, dtype=torch.float16, device=dev)
+        self.wmma_qsplit = 1
+        self.wmma_psplit = 1
         self.logits_raw = f(self.V); self.logits = f(self.V)
         self.tok = torch.zeros(1, dtype=torch.int32, device=dev)
         self.pos = torch.zeros(1, dtype=torch.int32, device=dev)
@@ -249,8 +272,8 @@ class MuseEngine:
             if M == 256:
                 ext.launch_dense_multi_tb(dm['packed'], dm['su'], xrot, dm['sv'], dm['dout'],
                                           self.partials, dm['k'], 0, dm['L'], dm['logn'],
-                                          dm['lut'], M, N, 8, 64, 2)
-                ext.launch_dense_epilogue(self.partials, dm['su'], dm['dout'], out, M, 64)
+                                          dm['lut'], M, N, 8, 104, 2)
+                ext.launch_dense_epilogue(self.partials, dm['su'], dm['dout'], out, M, 104)
             else:
                 ext.launch_dense_multi_tb(dm['packed'], dm['su'], xrot, dm['sv'], dm['dout'],
                                           self.partials, dm['k'], 0, dm['L'], dm['logn'],
@@ -263,6 +286,22 @@ class MuseEngine:
             ext.launch_dense_epilogue(self.partials, dm['su'], dm['dout'], out, M, 16)
         return out
 
+    def _linear_dual(self, xrot, dmA, dmB, outA, outB):
+        if (dmA.get('direct') and dmB.get('direct') and dmA['k'] == dmB['k'] and
+                dmA['L'] == dmB['L'] and dmA['M'] == dmB['M'] and dmA['N'] == dmB['N'] and
+                dmA['sk'] == dmB['sk'] and dmA['grid'] == dmB['grid']):
+            ext = self.gemv[dmA['logn']]
+            ext.launch_dense_lds64_dual(dmA['packed'], dmB['packed'], xrot, dmA['sv'], dmB['sv'],
+                                        self.partials_a, self.partials_b, dmA['tab'],
+                                        dmA['k'], dmA['L'], dmA['M'], dmA['N'], dmA['sk'], dmA['grid'])
+            ext.launch_dense_lds64_epi_dual(self.partials_a, dmA['su'], dmA['dout'], outA,
+                                            self.partials_b, dmB['su'], dmB['dout'], outB,
+                                            dmA['M'], dmA['sk'])
+        else:
+            self._linear(xrot, dmA, outA)
+            self._linear(xrot, dmB, outB)
+        return outA, outB
+
     def _forward_ops(self):
         cfg = self.cfg; H = self.H; dev = self.dev
         ext = self.ext
@@ -273,25 +312,30 @@ class MuseEngine:
         for lay in self.layers:
             L = lay['L']; m = lay['mat']; nrm = lay['norms']
             ext.muse_norm_had512(xcur, nrm['input_ln'], self.signs[H], self.b_xrot, H, cfg.rms_norm_eps)
-            self._linear(self.b_xrot, m['q'], self.b_q)
+            self._linear_dual(self.b_xrot, m['q'], m['agate'], self.b_q, self.b_gate)
             self._linear(self.b_xrot, m['k'], self.b_k)
             self._linear(self.b_xrot, m['v'], self.b_v)
-            self._linear(self.b_xrot, m['agate'], self.b_gate)
             ext.muse_kv_write(self.b_k, self.b_v, self.inv_freq, lay['kc'], lay['vc'],
                               lay['ks'], lay['vs'], self.pos, 1 if lay['local'] else 0,
                               self.kv_mode, 2048 if lay['local'] else self.max_ctx, cfg.rms_norm_eps)
-            ext.muse_attn_split(self.b_q, self.b_gate, lay['kc'], lay['vc'], lay['ks'], lay['vs'],
-                                self.inv_freq, self.b_attn, self.attn_pacc, self.attn_pml, self.pos,
-                                1 if lay['local'] else 0, self.kv_mode, cfg.rms_norm_eps,
-                                cfg.qk_scale_factor)
+            if self.use_wmma_attn and self.kv_mode == 0:
+                self.ext_wmma.muse_attn_wmma_launch(
+                    self.b_q, self.b_gate, lay['kc'], lay['vc'], self.inv_freq, self.b_attn,
+                    self.attn_pacc, self.attn_pml, self.attn_qh, self.attn_qlo, self.pos,
+                    1 if lay['local'] else 0, self.kv_mode, cfg.rms_norm_eps,
+                    cfg.qk_scale_factor, self.max_ctx, self.wmma_qsplit, self.wmma_psplit)
+            else:
+                ext.muse_attn_split(self.b_q, self.b_gate, lay['kc'], lay['vc'], lay['ks'], lay['vs'],
+                                    self.inv_freq, self.b_attn, self.attn_pacc, self.attn_pml, self.pos,
+                                    1 if lay['local'] else 0, self.kv_mode, cfg.rms_norm_eps,
+                                    cfg.qk_scale_factor)
             ext.muse_had2048(self.b_attn, self.signs[4096], self.b_xrot, 4096)
             self._linear(self.b_xrot, m['o'], self.b_o)
             xnext = self.b_h2 if xcur is self.b_h else self.b_h
             ext.muse_postnorm_add_prenorm_had512(self.b_o, nrm['post_attn_ln'], xcur,
                                                  nrm['pre_ffn_ln'], self.signs[H], xnext,
                                                  self.b_xrot, H, cfg.post_norm_eps, cfg.rms_norm_eps)
-            self._linear(self.b_xrot, m['mgate'], self.b_mg)
-            self._linear(self.b_xrot, m['mup'], self.b_mu)
+            self._linear_dual(self.b_xrot, m['mgate'], m['mup'], self.b_mg, self.b_mu)
             ext.muse_silu_had512(self.b_mg, self.b_mu, self.signs[self.inter], self.b_xrot, self.inter)
             self._linear(self.b_xrot, m['mdown'], self.b_md)
             ext.muse_postnorm_add(self.b_md, nrm['post_ffn_ln'], xnext, H, cfg.post_norm_eps)

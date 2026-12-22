@@ -1,0 +1,77 @@
+{"M": 4096, "N": 6656, "bytes": 8519680, "direct": true, "gb_s": 285.2, "grid": 64, "k": 5, "k2": 0, "kind": "dense_base", "ms": 0.0299, "name": "q", "rate": 2.5, "sk": 32}
+{"M": 4096, "N": 6656, "gb_s": 289.3, "grid": 64, "kind": "dense_sweep_direct", "maxdiff": 0.0, "ms": 0.0294, "name": "q", "rate": 2.5, "sk": 32}
+{"M": 4096, "N": 6656, "gb_s": 288.1, "grid": 128, "kind": "dense_sweep_direct", "maxdiff": 0.0, "ms": 0.0296, "name": "q", "rate": 2.5, "sk": 32}
+{"M": 4096, "N": 6656, "gb_s": 275.4, "grid": 64, "kind": "dense_sweep_direct", "maxdiff": 6.556510925292969e-07, "ms": 0.0309, "name": "q", "rate": 2.5, "sk": 16}
+{"M": 4096, "N": 6656, "gb_s": 275.2, "grid": 32, "kind": "dense_sweep_direct", "maxdiff": 6.556510925292969e-07, "ms": 0.031, "name": "q", "rate": 2.5, "sk": 16}
+{"M": 4096, "N": 6656, "gb_s": 271.0, "grid": 96, "kind": "dense_sweep_direct", "maxdiff": 5.960464477539062e-07, "ms": 0.0314, "name": "q", "rate": 2.5, "sk": 48}
+{"M": 4096, "N": 6656, "gb_s": 269.0, "grid": 192, "kind": "dense_sweep_direct", "maxdiff": 5.960464477539062e-07, "ms": 0.0317, "name": "q", "rate": 2.5, "sk": 48}
+{"M": 4096, "N": 6656, "bytes": 8519680, "direct": true, "gb_s": 296.9, "grid": 64, "k": 5, "k2": 0, "kind": "dense_base", "ms": 0.0287, "name": "agate", "rate": 2.5, "sk": 32}
+{"M": 4096, "N": 6656, "gb_s": 327.4, "grid": 128, "kind": "dense_sweep_direct", "maxdiff": 0.0, "ms": 0.026, "name": "agate", "rate": 2.5, "sk": 32}
+{"M": 4096, "N": 6656, "gb_s": 320.5, "grid": 64, "kind": "dense_sweep_direct", "maxdiff": 0.0, "ms": 0.0266, "name": "agate", "rate": 2.5, "sk": 32}
+{"M": 4096, "N": 6656, "gb_s": 311.7, "grid": 128, "kind": "dense_sweep_direct", "maxdiff": 5.960464477539062e-07, "ms": 0.0273, "name": "agate", "rate": 2.5, "sk": 64}
+{"M": 4096, "N": 6656, "gb_s": 310.8, "grid": 192, "kind": "dense_sweep_direct", "maxdiff": 7.152557373046875e-07, "ms": 0.0274, "name": "agate", "rate": 2.5, "sk": 48}
+{"M": 4096, "N": 6656, "gb_s": 306.3, "grid": 96, "kind": "dense_sweep_direct", "maxdiff": 7.152557373046875e-07, "ms": 0.0278, "name": "agate", "rate": 2.5, "sk": 48}
+{"M": 4096, "N": 6656, "gb_s": 297.6, "grid": 256, "kind": "dense_sweep_direct", "maxdiff": 5.960464477539062e-07, "ms": 0.0286, "name": "agate", "rate": 2.5, "sk": 64}
+{"M": 6656, "N": 19968, "bytes": 41533440, "direct": true, "gb_s": 485.2, "grid": 62, "k": 5, "k2": 0, "kind": "dense_base", "ms": 0.0856, "name": "mdown", "rate": 2.5, "sk": 19}
+{"M": 6656, "N": 19968, "gb_s": 483.0, "grid": 156, "kind": "dense_sweep_direct", "maxdiff": 2.2649765014648438e-06, "ms": 0.086, "name": "mdown", "rate": 2.5, "sk": 48}
+{"M": 6656, "N": 19968, "gb_s": 482.4, "grid": 312, "kind": "dense_sweep_direct", "maxdiff": 2.2649765014648438e-06, "ms": 0.0861, "name": "mdown", "rate": 2.5, "sk": 48}
+{"M": 6656, "N": 19968, "gb_s": 462.5, "grid": 208, "kind": "dense_sweep_direct", "maxdiff": 2.771615982055664e-06, "ms": 0.0898, "name": "mdown", "rate": 2.5, "sk": 64}
+{"M": 6656, "N": 19968, "gb_s": 461.5, "grid": 416, "kind": "dense_sweep_direct", "maxdiff": 2.771615982055664e-06, "ms": 0.09, "name": "mdown", "rate": 2.5, "sk": 64}
+{"M": 6656, "N": 19968, "gb_s": 419.1, "grid": 52, "kind": "dense_sweep_direct", "maxdiff": 2.4437904357910156e-06, "ms": 0.0991, "name": "mdown", "rate": 2.5, "sk": 16}
+{"M": 6656, "N": 19968, "gb_s": 419.1, "grid": 208, "kind": "dense_sweep_direct", "maxdiff": 2.5033950805664062e-06, "ms": 0.0991, "name": "mdown", "rate": 2.5, "sk": 32}
+{"M": 19968, "N": 6656, "bytes": 41533440, "direct": true, "gb_s": 501.3, "grid": 127, "k": 5, "k2": 0, "kind": "dense_base", "ms": 0.0828, "name": "mgate", "rate": 2.5, "sk": 13}
+{"M": 19968, "N": 6656, "gb_s": 487.3, "grid": 156, "kind": "dense_sweep_direct", "maxdiff": 9.872019290924072e-07, "ms": 0.0852, "name": "mgate", "rate": 2.5, "sk": 16}
+{"M": 19968, "N": 6656, "gb_s": 486.8, "grid": 312, "kind": "dense_sweep_direct", "maxdiff": 9.872019290924072e-07, "ms": 0.0853, "name": "mgate", "rate": 2.5, "sk": 16}
+{"M": 19968, "N": 6656, "gb_s": 485.7, "grid": 312, "kind": "dense_sweep_direct", "maxdiff": 9.5367431640625e-07, "ms": 0.0855, "name": "mgate", "rate": 2.5, "sk": 32}
+{"M": 19968, "N": 6656, "gb_s": 476.1, "grid": 624, "kind": "dense_sweep_direct", "maxdiff": 9.5367431640625e-07, "ms": 0.0872, "name": "mgate", "rate": 2.5, "sk": 32}
+{"M": 19968, "N": 6656, "gb_s": 470.2, "grid": 468, "kind": "dense_sweep_direct", "maxdiff": 9.5367431640625e-07, "ms": 0.0883, "name": "mgate", "rate": 2.5, "sk": 48}
+{"M": 19968, "N": 6656, "gb_s": 464.5, "grid": 468, "kind": "dense_sweep_direct", "maxdiff": 1.043081283569336e-06, "ms": 0.0894, "name": "mgate", "rate": 2.5, "sk": 24}
+{"M": 19968, "N": 6656, "bytes": 33226752, "direct": true, "gb_s": 327.4, "grid": 127, "k": 4, "k2": 0, "kind": "dense_base", "ms": 0.1015, "name": "mup", "rate": 2.0, "sk": 13}
+{"M": 19968, "N": 6656, "gb_s": 335.5, "grid": 312, "kind": "dense_sweep_direct", "maxdiff": 1.0132789611816406e-06, "ms": 0.099, "name": "mup", "rate": 2.0, "sk": 16}
+{"M": 19968, "N": 6656, "gb_s": 333.7, "grid": 156, "kind": "dense_sweep_direct", "maxdiff": 1.0132789611816406e-06, "ms": 0.0996, "name": "mup", "rate": 2.0, "sk": 16}
+{"M": 19968, "N": 6656, "gb_s": 333.3, "grid": 312, "kind": "dense_sweep_direct", "maxdiff": 9.5367431640625e-07, "ms": 0.0997, "name": "mup", "rate": 2.0, "sk": 32}
+{"M": 19968, "N": 6656, "gb_s": 325.4, "grid": 624, "kind": "dense_sweep_direct", "maxdiff": 9.5367431640625e-07, "ms": 0.1021, "name": "mup", "rate": 2.0, "sk": 32}
+{"M": 19968, "N": 6656, "gb_s": 324.8, "grid": 468, "kind": "dense_sweep_direct", "maxdiff": 9.387731552124023e-07, "ms": 0.1023, "name": "mup", "rate": 2.0, "sk": 48}
+{"M": 19968, "N": 6656, "gb_s": 320.2, "grid": 468, "kind": "dense_sweep_direct", "maxdiff": 1.043081283569336e-06, "ms": 0.1038, "name": "mup", "rate": 2.0, "sk": 24}
+{"M": 4096, "N": 6656, "bytes": 10223616, "direct": true, "gb_s": 362.7, "grid": 64, "k": 6, "k2": 0, "kind": "dense_base", "ms": 0.0282, "name": "q", "rate": 3.0, "sk": 32}
+{"M": 4096, "N": 6656, "gb_s": 397.7, "grid": 64, "kind": "dense_sweep_direct", "maxdiff": 0.0, "ms": 0.0257, "name": "q", "rate": 3.0, "sk": 32}
+{"M": 4096, "N": 6656, "gb_s": 393.9, "grid": 128, "kind": "dense_sweep_direct", "maxdiff": 0.0, "ms": 0.026, "name": "q", "rate": 3.0, "sk": 32}
+{"M": 4096, "N": 6656, "gb_s": 393.8, "grid": 64, "kind": "dense_sweep_direct", "maxdiff": 8.344650268554688e-07, "ms": 0.026, "name": "q", "rate": 3.0, "sk": 16}
+{"M": 4096, "N": 6656, "gb_s": 393.1, "grid": 32, "kind": "dense_sweep_direct", "maxdiff": 8.344650268554688e-07, "ms": 0.026, "name": "q", "rate": 3.0, "sk": 16}
+{"M": 4096, "N": 6656, "gb_s": 379.9, "grid": 96, "kind": "dense_sweep_direct", "maxdiff": 7.301568984985352e-07, "ms": 0.0269, "name": "q", "rate": 3.0, "sk": 48}
+{"M": 4096, "N": 6656, "gb_s": 373.2, "grid": 192, "kind": "dense_sweep_direct", "maxdiff": 7.301568984985352e-07, "ms": 0.0274, "name": "q", "rate": 3.0, "sk": 48}
+{"M": 6656, "N": 19968, "bytes": 49840128, "direct": true, "gb_s": 568.1, "grid": 127, "k": 6, "k2": 0, "kind": "dense_base", "ms": 0.0877, "name": "mdown", "rate": 3.0, "sk": 39}
+{"M": 6656, "N": 19968, "gb_s": 570.3, "grid": 156, "kind": "dense_sweep_direct", "maxdiff": 1.6689300537109375e-06, "ms": 0.0874, "name": "mdown", "rate": 3.0, "sk": 48}
+{"M": 6656, "N": 19968, "gb_s": 568.9, "grid": 312, "kind": "dense_sweep_direct", "maxdiff": 1.6689300537109375e-06, "ms": 0.0876, "name": "mdown", "rate": 3.0, "sk": 48}
+{"M": 6656, "N": 19968, "gb_s": 545.3, "grid": 416, "kind": "dense_sweep_direct", "maxdiff": 1.773238182067871e-06, "ms": 0.0914, "name": "mdown", "rate": 3.0, "sk": 64}
+{"M": 6656, "N": 19968, "gb_s": 544.3, "grid": 208, "kind": "dense_sweep_direct", "maxdiff": 1.773238182067871e-06, "ms": 0.0916, "name": "mdown", "rate": 3.0, "sk": 64}
+{"M": 6656, "N": 19968, "gb_s": 491.6, "grid": 78, "kind": "dense_sweep_direct", "maxdiff": 2.115964889526367e-06, "ms": 0.1014, "name": "mdown", "rate": 3.0, "sk": 24}
+{"M": 6656, "N": 19968, "gb_s": 491.3, "grid": 156, "kind": "dense_sweep_direct", "maxdiff": 2.115964889526367e-06, "ms": 0.1014, "name": "mdown", "rate": 3.0, "sk": 24}
+{"M": 6656, "N": 4096, "bytes": 10223616, "direct": true, "gb_s": 398.5, "grid": 62, "k": 6, "k2": 0, "kind": "dense_base", "ms": 0.0257, "name": "o", "rate": 3.0, "sk": 19}
+{"M": 6656, "N": 4096, "gb_s": 367.0, "grid": 156, "kind": "dense_sweep_direct", "maxdiff": 5.364418029785156e-07, "ms": 0.0279, "name": "o", "rate": 3.0, "sk": 48}
+{"M": 6656, "N": 4096, "gb_s": 360.8, "grid": 52, "kind": "dense_sweep_direct", "maxdiff": 7.152557373046875e-07, "ms": 0.0283, "name": "o", "rate": 3.0, "sk": 16}
+{"M": 6656, "N": 4096, "gb_s": 360.4, "grid": 104, "kind": "dense_sweep_direct", "maxdiff": 7.152557373046875e-07, "ms": 0.0284, "name": "o", "rate": 3.0, "sk": 16}
+{"M": 6656, "N": 4096, "gb_s": 356.9, "grid": 78, "kind": "dense_sweep_direct", "maxdiff": 5.066394805908203e-07, "ms": 0.0286, "name": "o", "rate": 3.0, "sk": 24}
+{"M": 6656, "N": 4096, "gb_s": 355.5, "grid": 156, "kind": "dense_sweep_direct", "maxdiff": 5.066394805908203e-07, "ms": 0.0288, "name": "o", "rate": 3.0, "sk": 24}
+{"M": 6656, "N": 4096, "gb_s": 351.4, "grid": 312, "kind": "dense_sweep_direct", "maxdiff": 5.364418029785156e-07, "ms": 0.0291, "name": "o", "rate": 3.0, "sk": 48}
+{"M": 6656, "N": 4096, "bytes": 13631488, "direct": false, "gb_s": 368.9, "grid": 62, "k": 8, "k2": 0, "kind": "dense_base", "ms": 0.037, "name": "o", "rate": 4.0, "sk": 19}
+{"M": 6656, "N": 4096, "gb_s": 302.2, "grid": 128, "kind": "dense_sweep_lut4k", "maxdiff": 9.5367431640625e-07, "ms": 0.0451, "name": "o", "rate": 4.0, "sk": 64}
+{"M": 6656, "N": 4096, "gb_s": 291.9, "grid": 128, "kind": "dense_sweep_lut4k", "maxdiff": 9.5367431640625e-07, "ms": 0.0467, "name": "o", "rate": 4.0, "sk": 128}
+{"M": 6656, "N": 4096, "gb_s": 267.2, "grid": 96, "kind": "dense_sweep_lut4k", "maxdiff": 9.5367431640625e-07, "ms": 0.051, "name": "o", "rate": 4.0, "sk": 128}
+{"M": 6656, "N": 4096, "gb_s": 263.2, "grid": 128, "kind": "dense_sweep_lut4k", "maxdiff": 9.5367431640625e-07, "ms": 0.0518, "name": "o", "rate": 4.0, "sk": 32}
+{"M": 6656, "N": 4096, "gb_s": 249.5, "grid": 96, "kind": "dense_sweep_lut4k", "maxdiff": 9.5367431640625e-07, "ms": 0.0546, "name": "o", "rate": 4.0, "sk": 64}
+{"M": 6656, "N": 4096, "gb_s": 211.6, "grid": 64, "kind": "dense_sweep_lut4k", "maxdiff": 9.5367431640625e-07, "ms": 0.0644, "name": "o", "rate": 4.0, "sk": 128}
+{"M": 256, "N": 6656, "bytes": 851968, "direct": false, "gb_s": 70.1, "grid": 8, "k": 8, "k2": 0, "kind": "dense_base", "ms": 0.0122, "name": "k", "rate": 4.0, "sk": 64}
+{"M": 256, "N": 6656, "gb_s": 34.5, "grid": 32, "kind": "dense_sweep_lut4k", "maxdiff": 4.6193599700927734e-07, "ms": 0.0247, "name": "k", "rate": 4.0, "sk": 128}
+{"M": 256, "N": 6656, "gb_s": 34.5, "grid": 64, "kind": "dense_sweep_lut4k", "maxdiff": 4.6193599700927734e-07, "ms": 0.0247, "name": "k", "rate": 4.0, "sk": 128}
+{"M": 256, "N": 6656, "gb_s": 34.5, "grid": 128, "kind": "dense_sweep_lut4k", "maxdiff": 4.6193599700927734e-07, "ms": 0.0247, "name": "k", "rate": 4.0, "sk": 128}
+{"M": 256, "N": 6656, "gb_s": 34.5, "grid": 96, "kind": "dense_sweep_lut4k", "maxdiff": 4.6193599700927734e-07, "ms": 0.0247, "name": "k", "rate": 4.0, "sk": 128}
+{"M": 256, "N": 6656, "gb_s": 34.5, "grid": 16, "kind": "dense_sweep_lut4k", "maxdiff": 4.6193599700927734e-07, "ms": 0.0247, "name": "k", "rate": 4.0, "sk": 128}
+{"M": 256, "N": 6656, "gb_s": 26.7, "grid": 128, "kind": "dense_sweep_lut4k", "maxdiff": 4.76837158203125e-07, "ms": 0.032, "name": "k", "rate": 4.0, "sk": 64}
+{"M": 256, "N": 6656, "bytes": 851968, "direct": false, "gb_s": 69.9, "grid": 8, "k": 8, "k2": 0, "kind": "dense_base", "ms": 0.0122, "name": "v", "rate": 4.0, "sk": 64}
+{"M": 256, "N": 6656, "gb_s": 34.4, "grid": 96, "kind": "dense_sweep_lut4k", "maxdiff": 5.364418029785156e-07, "ms": 0.0247, "name": "v", "rate": 4.0, "sk": 128}
+{"M": 256, "N": 6656, "gb_s": 34.4, "grid": 128, "kind": "dense_sweep_lut4k", "maxdiff": 5.364418029785156e-07, "ms": 0.0247, "name": "v", "rate": 4.0, "sk": 128}
+{"M": 256, "N": 6656, "gb_s": 34.4, "grid": 32, "kind": "dense_sweep_lut4k", "maxdiff": 5.364418029785156e-07, "ms": 0.0247, "name": "v", "rate": 4.0, "sk": 128}
+{"M": 256, "N": 6656, "gb_s": 34.4, "grid": 16, "kind": "dense_sweep_lut4k", "maxdiff": 5.364418029785156e-07, "ms": 0.0247, "name": "v", "rate": 4.0, "sk": 128}
+{"M": 256, "N": 6656, "gb_s": 34.4, "grid": 64, "kind": "dense_sweep_lut4k", "maxdiff": 5.364418029785156e-07, "ms": 0.0248, "name": "v", "rate": 4.0, "sk": 128}
+{"M": 256, "N": 6656, "gb_s": 26.6, "grid": 8, "kind": "dense_sweep_lut4k", "maxdiff": 4.172325134277344e-07, "ms": 0.032, "name": "v", "rate": 4.0, "sk": 64}

@@ -2249,6 +2249,7 @@ __global__ void __launch_bounds__(W*32) dense_col256_kernel(const uint32_t* __re
   }
 }
 
+
 __global__ void __launch_bounds__(128) dense_epilogue_kernel(const float* __restrict__ partials,
         const float* __restrict__ su, const float* __restrict__ dout, float* __restrict__ y, int M, int splitk){
   __shared__ float s[4][32];
@@ -2942,7 +2943,10 @@ __global__ void __launch_bounds__(W*32) dense_col256_frac_kernel(const uint16_t*
         const uint16_t* __restrict__ lut_mag){
   constexpr int BP=2*(K0+K1); constexpr int NW16=(8*BP)/16;
   __shared__ float s_acc[W][32][8];
+  __shared__ uint16_t s_mag[1024];
   int warp=threadIdx.x>>5, lane=threadIdx.x&31;
+  for(int i=threadIdx.x;i<1024;i+=W*32) s_mag[i]=lut_mag[i];
+  __syncthreads();
   int tr=blockIdx.x, seg=blockIdx.y;
   int ncg=N>>3;
   const uint16_t* prow=packed+(size_t)tr*ncg*32*NW16;
@@ -2969,10 +2973,10 @@ __global__ void __launch_bounds__(W*32) dense_col256_frac_kernel(const uint16_t*
         uint32_t Wd2=(bits>>(K0+K1))&((1u<<(L+K0))-1u);
         uint32_t Wd3=(bits>>(2*K0+K1))&((1u<<(L+K1))-1u);
         float e0,e1;
-        emit_pair<LOGN>(Wd0,lut_mag,e0,e1); acc[0]+=e0*xe; acc[1]+=e1*xe;
-        emit_pair<LOGN>(Wd1,lut_mag,e0,e1); acc[2]+=e0*xe; acc[3]+=e1*xe;
-        emit_pair<LOGN>(Wd2,lut_mag,e0,e1); acc[4]+=e0*xe; acc[5]+=e1*xe;
-        emit_pair<LOGN>(Wd3,lut_mag,e0,e1); acc[6]+=e0*xe; acc[7]+=e1*xe;
+        emit_pair<LOGN>(Wd0,s_mag,e0,e1); acc[0]+=e0*xe; acc[1]+=e1*xe;
+        emit_pair<LOGN>(Wd1,s_mag,e0,e1); acc[2]+=e0*xe; acc[3]+=e1*xe;
+        emit_pair<LOGN>(Wd2,s_mag,e0,e1); acc[4]+=e0*xe; acc[5]+=e1*xe;
+        emit_pair<LOGN>(Wd3,s_mag,e0,e1); acc[6]+=e0*xe; acc[7]+=e1*xe;
       }
     }
   }
@@ -3144,6 +3148,123 @@ __global__ void __launch_bounds__(W*32) moe_down_frac_kernel(const uint16_t* __r
 }
 
 // ---------------- host launchers ----------------
+
+// exp142: dual-matrix LDS64 direct row kernel (same M,N,K,L; one table load per block)
+template<int K,int L>
+__global__ void __launch_bounds__(256) dense_lds64_dual_kernel(
+        const uint32_t* __restrict__ packA, const uint32_t* __restrict__ packB,
+        const float* __restrict__ xrot, const float* __restrict__ svecA,
+        const float* __restrict__ svecB,
+        float* __restrict__ partA, float* __restrict__ partB,
+        int M, int N, int sk, int total_per, const uint32_t* __restrict__ tab){
+  __shared__ __align__(16) uint32_t s_tab[16384];
+  int tid=threadIdx.x, lane=tid&31, warp=tid>>5;
+  {
+    const uint4* src=(const uint4*)tab; uint4* dst=(uint4*)s_tab;
+    for(int i=tid;i<4096;i+=256) dst[i]=src[i];
+  }
+  __syncthreads();
+  constexpr int BP=4*K; constexpr uint32_t WMASK=(1u<<(L+K))-1u; constexpr uint32_t MASKBP=(1u<<BP)-1u;
+  int ncg=N>>3;
+  int total=total_per*2;
+  for(int work=blockIdx.x*8+warp; work<total; work+=gridDim.x*8){
+    int which=(work>=total_per)?1:0;
+    int w=which?work-total_per:work;
+    const uint32_t* packed=which?packB:packA;
+    const float* svec=which?svecB:svecA;
+    float* part=which?partB:partA;
+    int tr=w/sk, seg=w-tr*sk;
+    const uint32_t* prow=packed+(size_t)tr*ncg*K*32;
+    float acc[8];
+    #pragma unroll
+    for(int i=0;i<8;i++) acc[i]=0.f;
+    int base=ncg/sk, rem=ncg-base*sk;
+    int cg0=seg*base+(seg<rem?seg:rem);
+    int cg1=cg0+base+(seg<rem?1:0);
+    for(int cg=cg0; cg<cg1; cg++){
+      const uint32_t* p=prow+(size_t)cg*K*32+lane;
+      uint32_t wv[K],pw[K];
+      #pragma unroll
+      for(int j=0;j<K;j++) wv[j]=p[j*32];
+      #pragma unroll
+      for(int j=0;j<K;j++) pw[j]=wq_ds_prev(wv[j],lane);
+      #pragma unroll
+      for(int c=0;c<8;c++){
+        int bit=c*BP, wi=bit>>5, off=bit&31;
+        uint32_t segv=wv[wi]>>off;
+        if(off && wi+1<K) segv|=wv[wi+1]<<(32-off);
+        segv&=MASKBP;
+        uint32_t prev=pw[wi]>>off;
+        if(off && wi+1<K) prev|=pw[wi+1]<<(32-off);
+        prev&=MASKBP;
+        uint32_t bits32=((uint32_t)segv<<L)|((uint32_t)prev>>(BP-L));
+        float xe=xrot[cg*8+c]*svec[cg*8+c];
+        #pragma unroll
+        for(int sl=0;sl<4;sl++){
+          uint32_t Wd=(bits32>>(sl*K))&WMASK;
+          uint32_t wb=s_tab[Wd];
+          __half2 hv=*reinterpret_cast<const __half2*>(&wb);
+          float2 f=__half22float2(hv);
+          acc[sl*2+0]=fmaf(f.x,xe,acc[sl*2+0]);
+          acc[sl*2+1]=fmaf(f.y,xe,acc[sl*2+1]);
+        }
+      }
+    }
+    int row0=tr*256+lane*8;
+    float* po=part+(size_t)seg*M+row0;
+    #pragma unroll
+    for(int i=0;i<8;i++) po[i]=acc[i];
+  }
+}
+__global__ void __launch_bounds__(128) dense_lds64_epi_dual_kernel(
+        const float* __restrict__ partA, const float* __restrict__ suA,
+        const float* __restrict__ doutA, float* __restrict__ yA,
+        const float* __restrict__ partB, const float* __restrict__ suB,
+        const float* __restrict__ doutB, float* __restrict__ yB,
+        int M, int sk, int ng){
+  __shared__ float s[4][32];
+  int tid=threadIdx.x, warp=tid>>5, lane=tid&31;
+  int which=(blockIdx.x>=ng)?1:0;
+  int bx=which?blockIdx.x-ng:blockIdx.x;
+  int row0=bx*128, row=row0+tid;
+  const float* part=which?partB:partA;
+  const float* su=which?suB:suA;
+  const float* dout=which?doutB:doutA;
+  float* y=which?yB:yA;
+  float v=0.f;
+  if(row<M){ const float* pt=part; for(int sp=0;sp<sk;sp++) v+=pt[(size_t)sp*M+row]; v*=su[row]; }
+  #pragma unroll
+  for(int st=0;st<5;st++){ int m=1<<st; float oth=__shfl_xor(v,m); v=((tid&m)?(oth-v):(v+oth)); }
+  s[warp][lane]=v; __syncthreads();
+  float oth=s[warp^1][lane]; float u=v; v=((warp&1)?(oth-u):(u+oth)); __syncthreads();
+  s[warp][lane]=v; __syncthreads();
+  float oth2=s[warp^2][lane]; v=((warp&2)?(oth2-v):(v+oth2));
+  if(row<M) y[row]=v*wq_rsqrt128()*dout[row];
+}
+void launch_dense_lds64_dual(torch::Tensor packA, torch::Tensor packB, torch::Tensor xrot,
+        torch::Tensor svecA, torch::Tensor svecB, torch::Tensor partA, torch::Tensor partB, torch::Tensor tab,
+        int64_t k_, int64_t L_, int64_t M_, int64_t N_, int64_t sk_, int64_t gridn){
+  int M=(int)M_, N=(int)N_, sk=(int)sk_;
+  int total=(M/256)*sk;
+  auto st=at::cuda::getCurrentCUDAStream().stream();
+  #define LD_DUAL(KK,LL) if(k_==KK && L_==LL){ \
+    dense_lds64_dual_kernel<KK,LL><<<(int)gridn,256,0,st>>>((const uint32_t*)packA.data_ptr(), \
+      (const uint32_t*)packB.data_ptr(),xrot.data_ptr<float>(),svecA.data_ptr<float>(), \
+      svecB.data_ptr<float>(),partA.data_ptr<float>(),partB.data_ptr<float>(),M,N,sk,total, \
+      (const uint32_t*)tab.data_ptr()); return; }
+  LD_DUAL(4,10) LD_DUAL(5,9) LD_DUAL(6,8)
+  #undef LD_DUAL
+  TORCH_CHECK(false,"bad dual lds64 config");
+}
+void launch_dense_lds64_epi_dual(torch::Tensor partA, torch::Tensor suA, torch::Tensor doutA,
+        torch::Tensor yA, torch::Tensor partB, torch::Tensor suB, torch::Tensor doutB,
+        torch::Tensor yB, int64_t M_, int64_t sk_){
+  int M=(int)M_, sk=(int)sk_; int ng=(M+127)/128;
+  auto st=at::cuda::getCurrentCUDAStream().stream();
+  dense_lds64_epi_dual_kernel<<<2*ng,128,0,st>>>(partA.data_ptr<float>(),suA.data_ptr<float>(),
+      doutA.data_ptr<float>(),yA.data_ptr<float>(),partB.data_ptr<float>(),suB.data_ptr<float>(),
+      doutB.data_ptr<float>(),yB.data_ptr<float>(),M,sk,ng);
+}
 void launch_dense_multi_tb(torch::Tensor packed, torch::Tensor su, torch::Tensor xrot, torch::Tensor svec,
         torch::Tensor dout, torch::Tensor y, int64_t k_, int64_t k2_, int64_t L_, int64_t logn, torch::Tensor lut_mag,
         int64_t M_, int64_t N_, int64_t W_, int64_t splitk_, int64_t tb_mode_){
@@ -3178,6 +3299,12 @@ void launch_dense_multi_tb(torch::Tensor packed, torch::Tensor su, torch::Tensor
   if(tb_mode_==2 && k2_==0){
     if(k_==8 && L_==8 && W_==8 && splitk_==64){
       dense_col256_kernel<8,8,WELQ_LOGN,8,64,2><<<grid,256,0,stream>>>(pk,su.data_ptr<float>(),xrot.data_ptr<float>(),svec.data_ptr<float>(),dout.data_ptr<float>(),y.data_ptr<float>(),M,N,lut); return;
+    }
+    if(k_==8 && L_==8 && W_==8 && splitk_==104){
+      dense_col256_kernel<8,8,WELQ_LOGN,8,104,2><<<grid,256,0,stream>>>(pk,su.data_ptr<float>(),xrot.data_ptr<float>(),svec.data_ptr<float>(),dout.data_ptr<float>(),y.data_ptr<float>(),M,N,lut); return;
+    }
+    if(k_==8 && L_==8 && W_==8 && splitk_==128){
+      dense_col256_kernel<8,8,WELQ_LOGN,8,128,2><<<grid,256,0,stream>>>(pk,su.data_ptr<float>(),xrot.data_ptr<float>(),svec.data_ptr<float>(),dout.data_ptr<float>(),y.data_ptr<float>(),M,N,lut); return;
     }
     DROW2(3,11)
     DROW2(4,10) DROW2(4,11) DROW2(4,12)
@@ -4969,9 +5096,13 @@ template<int K,int L,int MR>
 __global__ void __launch_bounds__(256) dense_lds64_row_kernel(const uint32_t* __restrict__ packed,
         const float* __restrict__ xrot, const float* __restrict__ svec, float* __restrict__ part,
         int M, int N, int sk, int total_work, const uint32_t* __restrict__ tab){
-  __shared__ uint32_t s_tab[16384];
+  __shared__ __align__(16) uint32_t s_tab[16384];
   int tid=threadIdx.x, lane=tid&31, warp=tid>>5;
-  for(int i=tid;i<16384;i+=256) s_tab[i]=tab[i];
+  {
+    const uint4* src=(const uint4*)tab;
+    uint4* dst=(uint4*)s_tab;
+    for(int i=tid;i<4096;i+=256) dst[i]=src[i];
+  }
   __syncthreads();
   constexpr int BP=4*K; constexpr uint32_t WMASK=(1u<<(L+K))-1u; constexpr uint32_t MASKBP=(1u<<BP)-1u;
   int ncg=N>>3;
@@ -5024,9 +5155,13 @@ template<int K,int L,int MR>
 __global__ void __launch_bounds__(256) dense_lds64_mr_kernel(const uint32_t* __restrict__ packed,
         const uint32_t* __restrict__ xp, float* __restrict__ part,
         int M, int N, int sk, int total_work, const uint32_t* __restrict__ tab){
-  __shared__ uint32_t s_tab[16384];
+  __shared__ __align__(16) uint32_t s_tab[16384];
   int tid=threadIdx.x, lane=tid&31, warp=tid>>5;
-  for(int i=tid;i<16384;i+=256) s_tab[i]=tab[i];
+  {
+    const uint4* src=(const uint4*)tab;
+    uint4* dst=(uint4*)s_tab;
+    for(int i=tid;i<4096;i+=256) dst[i]=src[i];
+  }
   __syncthreads();
   constexpr int BP=4*K; constexpr uint32_t WMASK=(1u<<(L+K))-1u; constexpr uint32_t MASKBP=(1u<<BP)-1u;
   int ncg=N>>3;
@@ -5193,6 +5328,7 @@ void launch_dense_lds64_mr(torch::Tensor packed,torch::Tensor su,torch::Tensor x
   #undef LDSD
   TORCH_CHECK(false,"unsupported dense_lds64_mr config");
 }
+
 
 // ---------------- exp138b: original-layout hash-LUT kernels for fractional 2.25/2.75 and 4.0 bpw ----------------
 template<int LOGN>
@@ -5679,6 +5815,8 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m){
   m.def("launch_dense_frac_mr",&launch_dense_frac_mr,"exp138b hash-LUT fractional dense GEMV MR dot2");
   m.def("launch_dequant_prefill",&launch_dequant_prefill,"exp138b fused prefill dequant/WHT to FP16 W^T");
   m.def("launch_dense_multi_tb",&launch_dense_multi_tb,"exp124 dense GEMV with TB/frac");
+  m.def("launch_dense_lds64_dual",&launch_dense_lds64_dual,"exp142 dual LDS64 direct GEMV");
+  m.def("launch_dense_lds64_epi_dual",&launch_dense_lds64_epi_dual,"exp142 dual LDS64 epilogue");
   m.def("launch_moe_layer_tb",&launch_moe_layer_tb,"exp124 fused MoE with TB/frac");
   m.def("launch_dense_epilogue",&launch_dense_epilogue,"dense Col256 epilogue");
   m.def("launch_moe_layer",&launch_moe_layer,"fused Top-8 MoE Col256 layer");

@@ -1,0 +1,5 @@
+{"ctx": 128, "gpu_ms": 24.5546, "kind": "bench_k0_142", "tag": "wmma_qs1_ps0", "tok_s_gpu": 40.73, "tok_s_live": 40.37, "wall_ms": 24.7721}
+{"ctx": 2048, "gpu_ms": 24.8603, "kind": "bench_k0_142", "tag": "wmma_qs1_ps0", "tok_s_gpu": 40.22, "tok_s_live": 40.17, "wall_ms": 24.8924}
+{"ctx": 8192, "gpu_ms": 25.0193, "kind": "bench_k0_142", "tag": "wmma_qs1_ps0", "tok_s_gpu": 39.97, "tok_s_live": 39.89, "wall_ms": 25.0673}
+{"MR": 8, "ctx": 128, "gpu_ms": 37.586, "kind": "bench_mr_142", "tag": "wmma_qs1_ps0", "tok_s": 212.84}
+{"MR": 8, "ctx": 2048, "gpu_ms": 51.6076, "kind": "bench_mr_142", "tag": "wmma_qs1_ps0", "tok_s": 155.02}

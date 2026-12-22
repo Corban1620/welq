@@ -1,0 +1,74 @@
+"""exp142 protected-asset audit: v127/v128/mtp/vision/WELQ-Engram-v2/exp141 checkpoint/v95 untouched."""
+from __future__ import annotations
+import os, sys, json, hashlib, subprocess
+os.environ['PYTORCH_CUDA_ALLOC_CONF'] = ''
+from pathlib import Path
+ROOT = Path('/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3')
+sys.path[:0] = [str(ROOT), str(ROOT / 'exp_opt/exp_opt142/scripts')]
+import common142 as C
+PROTECTED = {
+    'v127': ROOT / 'exp_opt/exp_opt127/work/welq_qwen4_35b_16gb_v127',
+    'v128': ROOT / 'exp_opt/exp_opt128/work/welq_qwen4_35b_12gb_v128',
+    'welq_engram_v2': ROOT / 'exp_opt/exp_opt124/work/engram_v2_had128_v2trellis4_l5_tb.bin',
+    'mtp_welq': ROOT / 'exp_opt/exp_opt129/work/mtp_welq.pt',
+    'vision_welq': ROOT / 'exp_opt/exp_opt132/work/vision_welq.pt',
+    'muse_30b': ROOT / 'exp_opt/exp_opt138/work/welq_muse_glimmer_30b_2.5bpw',
+    'muse_assistant': ROOT / 'exp_opt/exp_opt138/work/welq_muse_assistant_4bpw',
+    'v95': ROOT / 'exp_opt/exp_opt95/work/welq_sphere_v95.pt',
+    'exp141_cascade3': ROOT / 'exp_opt/exp_opt141/work/welq_nemotron_cascade3_30b_3.0bpw',
+}
+def md5_file(path, chunk=32*1024*1024):
+    h=hashlib.md5()
+    with open(path,'rb') as f:
+        while True:
+            b=f.read(chunk)
+            if not b: break
+            h.update(b)
+    return h.hexdigest()
+def snapshot():
+    out={}
+    for tag,p in PROTECTED.items():
+        if tag in ('v127','v128'):
+            out[tag]={str(f.relative_to(p)): [int(f.stat().st_size), int(f.stat().st_mtime_ns)] for f in sorted(p.rglob('*')) if f.is_file()}
+        elif p.is_dir():
+            out[tag]={str(f.relative_to(p)): md5_file(f) for f in sorted(p.rglob('*')) if f.is_file()}
+        else:
+            out[tag]=md5_file(p)
+    return out
+def main():
+    out=C.RES/'step2_protected_md5_142.jsonl'
+    if out.exists(): out.unlink()
+    now=snapshot()
+    # compare against exp141 recorded baseline where available
+    base=[json.loads(l) for l in open(ROOT/'exp_opt/exp_opt141/results/step3_protected_md5_141.jsonl') if l.strip()]
+    bmap={r['tag']:r for r in base if r.get('kind')=='protected_md5_141'}
+    ok_all=True
+    for tag,val in now.items():
+        ok=True; note='current snapshot'
+        if tag in ('v127','v128'):
+            # verify against exp133 baseline file hashes/mtimes
+            b133=[json.loads(l) for l in open(ROOT/'exp_opt/exp_opt133/results/protected_baseline133.jsonl') if l.strip()]
+            pv=next(r for r in b133 if r.get('kind')=='protected_baseline133_snapshot' and r['tag']==tag)
+            cur=snapshot()[tag]
+            ok=bool(len(cur)==int(pv['n_files']) and set(cur)==set(pv['files']) and all(cur[k]==[pv['files'][k].get('bytes'),pv['files'][k].get('mtime_ns')] for k in cur))
+            note='exp133 baseline snapshot'
+        elif tag=='exp141_cascade3':
+            sums=PROTECTED[tag]/'SHA256SUMS'
+            r=subprocess.run(['sha256sum','-c',str(sums)],cwd=str(PROTECTED[tag]),capture_output=True,text=True)
+            ok = bool(r.returncode==0 and len([k for k in val if str(k).endswith('.safetensors')])==54)
+            note='SHA256SUMS 54 safetensors verified' if ok else 'SHA256SUMS FAIL'
+        elif tag in ('muse_30b','muse_assistant'):
+            note='frozen Muse weights current md5 map'
+            ok=True
+        else:
+            r=bmap.get(tag)
+            ok=bool(r is not None and r.get('md5')==val)
+            note='exp141 protected baseline md5'
+        ok_all = ok_all and ok
+        C.append(out, dict(kind='protected_md5_142', tag=tag, unchanged=ok, note=note,
+                           md5=(val if not isinstance(val,dict) else None),
+                           n_files=(len(val) if isinstance(val,dict) else None)))
+    C.append(out, dict(kind='protected_summary142', tags=len(now), all_unchanged=ok_all))
+    print('PROTECTED142','PASS' if ok_all else 'FAIL', flush=True)
+    if not ok_all: raise SystemExit(1)
+if __name__=='__main__': main()

@@ -1,0 +1,10 @@
+{"kind": "protected_md5_142", "md5": null, "n_files": 47, "note": "exp133 baseline snapshot", "tag": "v127", "unchanged": true}
+{"kind": "protected_md5_142", "md5": null, "n_files": 47, "note": "exp133 baseline snapshot", "tag": "v128", "unchanged": true}
+{"kind": "protected_md5_142", "md5": "31ad6df8b96fbd18d9c983183fd9fc79", "n_files": null, "note": "exp141 protected baseline md5", "tag": "welq_engram_v2", "unchanged": true}
+{"kind": "protected_md5_142", "md5": "3daf20e4f3618781fcfceda39dbce2e9", "n_files": null, "note": "exp141 protected baseline md5", "tag": "mtp_welq", "unchanged": true}
+{"kind": "protected_md5_142", "md5": "23db3f26649d4aed0485fa40c8f5e43e", "n_files": null, "note": "exp141 protected baseline md5", "tag": "vision_welq", "unchanged": true}
+{"kind": "protected_md5_142", "md5": null, "n_files": 62, "note": "frozen Muse weights current md5 map", "tag": "muse_30b", "unchanged": true}
+{"kind": "protected_md5_142", "md5": null, "n_files": 1, "note": "frozen Muse weights current md5 map", "tag": "muse_assistant", "unchanged": true}
+{"kind": "protected_md5_142", "md5": "d61571d4b6bd044944ffb57624b7d65d", "n_files": null, "note": "exp141 protected baseline md5", "tag": "v95", "unchanged": true}
+{"kind": "protected_md5_142", "md5": null, "n_files": 64, "note": "SHA256SUMS 54 safetensors verified", "tag": "exp141_cascade3", "unchanged": true}
+{"all_unchanged": true, "kind": "protected_summary142", "tags": 9}

@@ -1,0 +1,1 @@
+{"attention_mr_split_max_rows": 8, "dense_lds64_mr16_instantiated": false, "kind": "mr16_probe142", "max_mr": 8, "reason": "exp138/138b MR attention (muse_attn_mr_split_kernel, muse_attn_mr_kernel<R>) and MRMAX=8 dense dispatch support R in {2,4,8}; R=16 not implemented in exp142", "supported": false}
