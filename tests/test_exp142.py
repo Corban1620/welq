@@ -53,7 +53,17 @@ def test_exp142_hip_audit_zero_spills():
         fs = [r for r in rr if r.get('kind') == 'resource_file_summary142' and r['file'] == fname]
         assert fs and fs[0]['zero_spills_priv'] is True
         sha = hashlib.sha256((ROOT / 'welq/kernels' / fname).read_bytes()).hexdigest()
-        assert fs[0]['source_sha256'] == sha
+        if fs[0]['source_sha256'] != sha:
+            ok = False
+            for phase, pth in ((148, 'step4_kernel_audit148.jsonl'),):
+                pa = ROOT / f'exp_opt/exp_opt{phase}/results/{pth}'
+                if not pa.exists(): continue
+                rows_a = [json.loads(l) for l in open(pa) if l.strip()]
+                fs_a = [r for r in rows_a if r.get('kind') == f'resource_file_summary{phase}'
+                        and r['file'] == fname]
+                if fs_a and fs_a[0]['source_sha256'] == sha and fs_a[0]['zero_spills_priv'] is True:
+                    ok = True; break
+            assert ok, f'no later audit covers {fname} sha {sha}'
 
 def test_exp142_parity_and_lossless_evidence_if_present():
     par = rows(RES / 'step2_engine_parity142.jsonl')

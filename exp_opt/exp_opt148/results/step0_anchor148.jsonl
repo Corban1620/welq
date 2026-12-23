@@ -1,0 +1,13 @@
+{"ctx": 128, "heated_tok_s": 46.27, "kind": "honkware_anchor148", "peak_vram_gib": 8.542, "source": "exp138/step2_honk_speed138"}
+{"ctx": 2048, "heated_tok_s": 45.74, "kind": "honkware_anchor148", "peak_vram_gib": 8.811, "source": "exp138/step2_honk_speed138"}
+{"ctx": 128, "gpu_ms": 23.8905, "kind": "before_k0_148", "source": "exp142/bench_full142_final", "tok_s_live": 41.46, "wall_ms": 24.1201}
+{"ctx": 2048, "gpu_ms": 24.2781, "kind": "before_k0_148", "source": "exp142/bench_full142_final", "tok_s_live": 41.08, "wall_ms": 24.3416}
+{"ctx": 8192, "gpu_ms": 24.4917, "kind": "before_k0_148", "source": "exp142/bench_full142_final", "tok_s_live": 40.77, "wall_ms": 24.5286}
+{"MR": 8, "ctx": 128, "gpu_ms": 37.312, "kind": "before_mr_148", "source": "exp142/bench_full142_final"}
+{"MR": 8, "ctx": 2048, "gpu_ms": 51.2937, "kind": "before_mr_148", "source": "exp142/bench_full142_final"}
+{"ctx": 128, "gpu_ms": 14.801, "kind": "before_draft_148", "source": "exp142/bench_full142_final", "wall_ms": 14.8019}
+{"ctx": 2048, "gpu_ms": 14.8726, "kind": "before_draft_148", "source": "exp142/bench_full142_final", "wall_ms": 14.8734}
+{"cats": {"attn_mr_combine": 0.2689, "attn_mr_split": 1.0724, "dense": 28.1895, "lmhead": 2.1803, "muse_other": 2.0274}, "ctx": 128, "gpu_ms": 36.9606, "kind": "before_profile_mr8_148"}
+{"cats": {"attn_mr_combine": 0.2654, "attn_mr_split": 16.1643, "dense": 27.8818, "lmhead": 2.1917, "muse_other": 1.9913}, "ctx": 2048, "gpu_ms": 51.2865, "kind": "before_profile_mr8_148"}
+{"cats": {"dense_mr": 9.6445, "draft_lmhead": 2.6841, "selector_walk": 0.1883, "torch_ops_attn_conv": 5.2088}, "ctx": 128, "draft_gpu_ms": 14.742, "draft_wall_ms": 14.734, "kind": "before_profile_draft_148"}
+{"cats": {"dense_mr": 6.8743, "draft_lmhead": 2.4262, "selector_walk": 0.158, "torch_ops_attn_conv": 3.995}, "ctx": 2048, "draft_gpu_ms": 14.728, "draft_wall_ms": 14.72, "kind": "before_profile_draft_148"}

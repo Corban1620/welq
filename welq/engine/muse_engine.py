@@ -360,7 +360,7 @@ class MuseEngine:
         if self.ext_mr is not None:
             return self.ext_mr
         self.ext_mr = get_muse_mr_ext(self._mr_build_dir)
-        dev = self.dev; H = self.H; V = self.V; inter = self.inter; MRMAX = 8
+        dev = self.dev; H = self.H; V = self.V; inter = self.inter; MRMAX = 16
         f = lambda *sh: torch.zeros(sh, dtype=torch.float32, device=dev)
         self.mr_h = f(MRMAX, H)
         self.mr_norm = f(MRMAX, H)
@@ -375,6 +375,11 @@ class MuseEngine:
         self.mr_lds_partials = torch.empty(16 * 64 * max(19968, H) + 1024, dtype=torch.float32, device=dev)
         self.mr_attn_pacc = torch.empty(8 * 32 * 16 * 128, dtype=torch.float32, device=dev)
         self.mr_attn_pml = torch.empty(8 * 32 * 16 * 2, dtype=torch.float32, device=dev)
+        # exp148 WMMA MR attention (64 split blocks/token, fp16 hi+lo Q/P)
+        self.mr_wmma_pacc = torch.zeros(16 * 32 * 64 * 128, dtype=torch.float32, device=dev)
+        self.mr_wmma_pml = torch.empty(16 * 32 * 64 * 2, dtype=torch.float32, device=dev)
+        self.mr_wmma_qh = torch.empty((16, 32, 128), dtype=torch.float16, device=dev)
+        self.mr_wmma_qlo = torch.empty((16, 32, 128), dtype=torch.float16, device=dev)
         self.mr_xp = torch.empty((max(19968, H) // 2 * 16 + 64,), dtype=torch.int32, device=dev)
         self.mr_tmp_k = [torch.zeros((MRMAX, 2, self.cfg.head_dim), dtype=torch.uint16, device=dev)
                          for _ in range(self.cfg.n_layers)]
@@ -389,6 +394,11 @@ class MuseEngine:
 
     def _mr_linear(self, xrot, dm, out, MR):
         M, N = dm['M'], dm['N']
+        if int(MR) == 16 and (dm.get('direct') or dm.get('k_alt', 0) != 0):
+            # direct/fractional kernels are capped at MR=8; run two zero-spill MR8 passes
+            self._mr_linear(xrot[:8], dm, out[:8], 8)
+            self._mr_linear(xrot[8:16], dm, out[8:16], 8)
+            return out
         sk, grid = _select_cfg(M, N, dm['packed'].numel() * dm['packed'].element_size(),
                                MR=MR, direct=bool(dm.get('direct')))
         part = self.mr_lds_partials[:MR * sk * M]
@@ -422,10 +432,23 @@ class MuseEngine:
             xm.muse_kv_prep_mr(self.mr_k, self.mr_v, self.inv_freq,
                                self.mr_tmp_k[L], self.mr_tmp_v[L], self.mr_pos,
                                local, MR, cfg.rms_norm_eps)
-            ext.muse_attn_mr_split(self.mr_q, self.mr_gate, lay['kc'], lay['vc'],
-                                   self.mr_tmp_k[L], self.mr_tmp_v[L], self.inv_freq,
-                                   self.mr_attn, self.mr_attn_pacc, self.mr_attn_pml,
-                                   self.mr_pos, local, MR, cfg.rms_norm_eps, cfg.qk_scale_factor)
+            if self.use_wmma_attn and self.kv_mode == 0 and MR <= 16:
+                # exp148: shared-cache WMMA attention for all MR rows. Write all new K/V
+                # rows first, then attend per token over the unified cache; rejected future
+                # slots lie beyond the causal position and are overwritten on the next batch.
+                self.ext_mr.muse_kv_commit_mr(self.mr_tmp_k[L], self.mr_tmp_v[L],
+                                              lay['kc'], lay['vc'], self.mr_pos, local, MR)
+                self.ext_wmma.muse_attn_wmma_mr_launch(
+                    self.mr_q, self.mr_gate, lay['kc'], lay['vc'], self.inv_freq,
+                    self.mr_attn, self.mr_wmma_pacc, self.mr_wmma_pml,
+                    self.mr_wmma_qh, self.mr_wmma_qlo, self.mr_pos, local,
+                    self.kv_mode, cfg.rms_norm_eps, cfg.qk_scale_factor,
+                    self.max_ctx, self.wmma_qsplit, self.wmma_psplit, MR)
+            else:
+                ext.muse_attn_mr_split(self.mr_q, self.mr_gate, lay['kc'], lay['vc'],
+                                       self.mr_tmp_k[L], self.mr_tmp_v[L], self.inv_freq,
+                                       self.mr_attn, self.mr_attn_pacc, self.mr_attn_pml,
+                                       self.mr_pos, local, MR, cfg.rms_norm_eps, cfg.qk_scale_factor)
             xm.muse_had2048_r(self.mr_attn, self.signs[4096], self.mr_xrot_o, MR, 4096)
             self._mr_linear(self.mr_xrot_o, m['o'], self.mr_o, MR)
             xm.muse_rmsnorm_r(self.mr_o, nrm['post_attn_ln'], self.mr_tmp, MR, H, cfg.post_norm_eps, 1)
@@ -470,11 +493,11 @@ class MuseEngine:
         """Run R=len(token_ids) rows (<=8) through the MR graph at pos_base; returns template MR."""
         self.ensure_mr()
         n = len(token_ids)
-        assert 1 <= n <= 8
+        assert 1 <= n <= 16
         if n == 1:
             # single-row graph path is used for n==1 by callers
             raise ValueError('batch_forward requires n>=2')
-        tpl = 2 if n <= 2 else (4 if n <= 4 else 8)
+        tpl = 2 if n <= 2 else (4 if n <= 4 else (8 if n <= 8 else 16))
         if tpl not in self.mr_graphs:
             self.capture_mr_graphs((tpl,))
         if self.embed_cpu is None:

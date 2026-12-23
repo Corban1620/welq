@@ -402,14 +402,14 @@ class MuseDFlashSession:
         self.spec_mode = spec_mode
         self.dspark_thresh = None if dspark_thresh is None else float(dspark_thresh)
         self.max_draft = int(max_draft)
-        assert 1 <= self.max_draft <= 7
+        assert 1 <= self.max_draft <= 15
         self.pending = None
         self.prompt_ids = []
         self._seq = []
         self.pos = 0
         self.stats = []
         engine.ensure_mr()
-        engine.capture_mr_graphs((2, 4, 8))
+        engine.capture_mr_graphs((2, 4, 8, 16) if self.max_draft > 7 else (2, 4, 8))
 
     def reset_state(self):
         self.eng.reset_state()

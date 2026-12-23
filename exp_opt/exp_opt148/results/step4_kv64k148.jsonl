@@ -1,0 +1,1 @@
+{"alloc_gib": 8.659, "kind": "kv64k148", "kv_dtype": "int4", "max_ctx": 65536, "pass_le_14_8GiB": true, "peak_alloc_gib": 8.659, "peak_reserved_gib": 8.998}

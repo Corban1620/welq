@@ -1,0 +1,2 @@
+{"baseline": 120.65, "ctx": 128, "kind": "reg_cascade148", "pass_le_1pct": true, "peak_vram_gib": 12.359, "regression_pct": 0.021, "tok_s": 120.625}
+{"baseline_decode": 27.41, "baseline_prefill2k": 301.5, "ctx": 128, "kind": "reg_nemochonk148", "pass_le_1pct": true, "prefill2k_tok_s": 355.02, "regression_decode_pct": -2.152, "regression_prefill_pct": -17.751, "tok_s": 28.0}

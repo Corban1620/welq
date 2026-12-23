@@ -1,0 +1,15 @@
+{"kind": "protected_md5_148", "n_files": 47, "tag": "v127", "unchanged": true}
+{"kind": "protected_md5_148", "n_files": 47, "tag": "v128", "unchanged": true}
+{"kind": "protected_md5_148", "md5": "31ad6df8b96fbd18d9c983183fd9fc79", "tag": "welq_engram_v2", "unchanged": true}
+{"kind": "protected_md5_148", "md5": "e9df76d2bb726a99d686ba71170701d7", "tag": "lm_head_int6_v127", "unchanged": true}
+{"kind": "protected_md5_148", "md5": "e9df76d2bb726a99d686ba71170701d7", "tag": "lm_head_int6_v128", "unchanged": true}
+{"kind": "protected_md5_148", "md5": "3daf20e4f3618781fcfceda39dbce2e9", "tag": "mtp_welq", "unchanged": true}
+{"kind": "protected_md5_148", "md5": "23db3f26649d4aed0485fa40c8f5e43e", "tag": "vision_welq", "unchanged": true}
+{"kind": "protected_md5_148", "md5": "74868e35479882c1342ab7fd6fbbc6e5", "n_files": 62, "tag": "muse_30b", "unchanged": true}
+{"kind": "protected_md5_148", "md5": "a45aa8660ac726705a1e39dacbe141b5", "n_files": 1, "tag": "muse_assistant", "unchanged": true}
+{"kind": "protected_md5_148", "md5": "d61571d4b6bd044944ffb57624b7d65d", "tag": "v95", "unchanged": true}
+{"kind": "protected_md5_148", "md5": "cd827ddabc37924c983e1559f165e7c4", "n_files": 64, "tag": "exp141_cascade3", "unchanged": true}
+{"kind": "protected_md5_148", "md5": "1edf7541d86caa5e7415aa3602cb6217", "n_files": 111, "tag": "exp139_teacher_cache", "unchanged": true}
+{"kind": "protected_md5_148", "n_files": 51, "tag": "exp146_nemochonk", "unchanged": true}
+{"kind": "protected_md5_148", "sha256": "9d906bdaa46255cde2b3755de76f9804715639ec5e76cda5fb412290d5c56216", "tag": "dspine2_welq_int8", "unchanged": true}
+{"all_unchanged": true, "exp141_sha256sum_ok": true, "kind": "protected_summary148", "tags": 14}
