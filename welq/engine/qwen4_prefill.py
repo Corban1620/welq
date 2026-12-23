@@ -36,7 +36,8 @@ _DENSE_TERMS = 3
 if _os0.environ.get('WELQ_PREFILL_DENSE_TERMS'):
     _DENSE_TERMS = int(_os0.environ['WELQ_PREFILL_DENSE_TERMS'])
 # rate_of index -> (k, k_alt, L, logn); index 3 is fractional 2.75 (alternating 5/6 bits)
-EXP_CFG = [(4, 0, 10, 7), (5, 0, 9, 10), (6, 0, 8, 10), (5, 6, 10, 10)]
+EXP_CFG = [(4, 0, 10, 7), (5, 0, 9, 10), (6, 0, 8, 10), (5, 6, 10, 10),
+           (8, 0, 8, 10), (7, 0, 8, 10), (4, 5, 10, 10)]
 TAP_LAYERS = (19, 23, 27, 31, 35)
 TAP_NEXT = {L + 1: i for i, L in enumerate(TAP_LAYERS)}
 
@@ -904,7 +905,7 @@ class _PrefillCtx:
         if tlow > 0:
             for e in range(256):
                 c = counts_orig_cpu[e]
-                if 0 < c <= tlow and rate_cpu[e] != 3:
+                if 0 < c <= tlow and rate_cpu[e] < 3:
                     lowflag[e] = True
                     P_low += c
         low_tok = low_eid = low_w = pair_starts = None
@@ -1325,4 +1326,7 @@ def prefill_chunked(eng, token_ids, chunk_size=128, resume=False):
         offl.prefill_end()
     elif hrt is not None:
         hrt.prefill_end()
+        for _a in ('_w_scratch', '_w_scratch_lo'):
+            if hasattr(eng, _a):
+                delattr(eng, _a)
     return eng.logits

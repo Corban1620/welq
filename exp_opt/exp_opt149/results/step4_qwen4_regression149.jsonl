@@ -1,0 +1,2 @@
+{"baseline_tok_s": 120.896, "ckpt": "v127", "ctx": 128, "gpu_ms_per_tok": 8.28756, "gpu_tok_s": 120.66279, "kind": "qwen4_reg_k0_149", "pass_zero_regression": true, "regression_pct": 0.933, "tok_s": 119.767, "tokens": 128, "wall_s": 1.06874, "wall_tok_s": 119.76748}
+{"B": 4, "aggregate_tok_s": 338.07793, "baseline_tok_s": 335.788, "ckpt": "v127", "ctx": 128, "kind": "qwen4_reg_b4_149", "pass_zero_regression": true, "per_stream_tok_s": 84.51948, "regression_pct": -0.682, "step_ms": 11.83159, "tok_s": 338.078, "wall_s": 1.51444}

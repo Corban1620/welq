@@ -3462,6 +3462,7 @@ void launch_dequant_col256_common(torch::Tensor packed, torch::Tensor outT,
   DQ(4,10,7,0) DQ(4,10,7,2)
   DQ(5,9,10,0) DQ(5,9,10,2)
   DQ(6,8,10,0) DQ(6,8,10,2)
+  DQ(7,8,10,0) DQ(7,8,10,2)
   #undef DQ
   TORCH_CHECK(false,"unsupported dequant_col256 config");
 }
@@ -3499,6 +3500,7 @@ void launch_dequant_col256_bf16_batch(torch::Tensor packed, torch::Tensor outT,
   DQB(4,10,7,0) DQB(4,10,7,2)
   DQB(5,9,10,0) DQB(5,9,10,2)
   DQB(6,8,10,0) DQB(6,8,10,2)
+  DQB(7,8,10,0) DQB(7,8,10,2)
   #undef DQB
   TORCH_CHECK(false,"unsupported batch dequant_col256 config");
 }
@@ -3550,6 +3552,7 @@ void launch_dequant_col256_bf16_pair_common(torch::Tensor packed, torch::Tensor 
   DQP(4,10,7,0) DQP(4,10,7,2)
   DQP(5,9,10,0) DQP(5,9,10,2)
   DQP(6,8,10,0) DQP(6,8,10,2)
+  DQP(7,8,10,0) DQP(7,8,10,2)
   #undef DQP
   TORCH_CHECK(false,"unsupported pair dequant_col256 config");
 }
@@ -3623,6 +3626,7 @@ void launch_dequant_col256_bf16_pair_t_common(torch::Tensor packed, torch::Tenso
   DQP(4,10,7,0) DQP(4,10,7,2)
   DQP(5,9,10,0) DQP(5,9,10,2)
   DQP(6,8,10,0) DQP(6,8,10,2)
+  DQP(7,8,10,0) DQP(7,8,10,2)
   #undef DQP
   TORCH_CHECK(false,"unsupported pair_t dequant_col256 config");
 }
@@ -5800,7 +5804,7 @@ void launch_dequant_prefill(torch::Tensor packed, torch::Tensor su, torch::Tenso
   } else {
     const uint32_t* tb=(const uint32_t*)tab.data_ptr();
     #define DD(KK,LL,LG) if(k_==KK && L_==LL && logn_==LG){ dequant_prefill_direct_kernel<KK,LL,LG><<<grid,256,0,st>>>((const uint32_t*)packed.data_ptr(),su.data_ptr<float>(),dout.data_ptr<float>(),svec.data_ptr<float>(),(uint16_t*)outT.data_ptr(),M,N,tb); return; }
-    DD(4,10,7) DD(5,9,10) DD(6,8,10)
+    DD(4,10,7) DD(5,9,10) DD(6,8,10) DD(7,8,10)
     #undef DD
   }
   TORCH_CHECK(false,"unsupported dequant_prefill config");

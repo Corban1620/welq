@@ -56,7 +56,8 @@ def test_exp137_kernel_audit_zero_spills():
         ok = False
         for phase, pth in ((143, 'step3_kernel_audit143.jsonl'),
                            (145, 'step7_kernel_audit145.jsonl'),
-                           (147, 'step5_kernel_audit147.jsonl')):
+                           (147, 'step5_kernel_audit147.jsonl'),
+                           (149, 'step4_kernel_audit149.jsonl')):
             pa = ROOT / f'exp_opt/exp_opt{phase}/results/{pth}'
             if not pa.exists():
                 continue

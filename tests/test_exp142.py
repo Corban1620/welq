@@ -55,7 +55,8 @@ def test_exp142_hip_audit_zero_spills():
         sha = hashlib.sha256((ROOT / 'welq/kernels' / fname).read_bytes()).hexdigest()
         if fs[0]['source_sha256'] != sha:
             ok = False
-            for phase, pth in ((148, 'step4_kernel_audit148.jsonl'),):
+            for phase, pth in ((148, 'step4_kernel_audit148.jsonl'),
+                               (149, 'step4_kernel_audit149.jsonl')):
                 pa = ROOT / f'exp_opt/exp_opt{phase}/results/{pth}'
                 if not pa.exists(): continue
                 rows_a = [json.loads(l) for l in open(pa) if l.strip()]

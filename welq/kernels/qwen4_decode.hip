@@ -2637,7 +2637,10 @@ __global__ void __launch_bounds__(512) moe_gateup_mixed_kernel(
   if(r==0) moe_gateup_body<4,10,7,16>(packed,off,su,sv,dout,xrot,top8_ids,y_gu,lut7,s_acc,tb_mode);
   else if(r==1) moe_gateup_body<5,9,10,16>(packed,off,su,sv,dout,xrot,top8_ids,y_gu,lut10,s_acc,tb_mode);
   else if(r==2) moe_gateup_body<6,8,10,16>(packed,off,su,sv,dout,xrot,top8_ids,y_gu,lut10,s_acc,tb_mode);
-  else moe_gateup_frac_body<5,6,10,10,16>(packed,off,su,sv,dout,xrot,top8_ids,y_gu,lut10,s_acc);
+  else if(r==3) moe_gateup_frac_body<5,6,10,10,16>(packed,off,su,sv,dout,xrot,top8_ids,y_gu,lut10,s_acc);
+  else if(r==4) moe_gateup_body<8,8,10,16>(packed,off,su,sv,dout,xrot,top8_ids,y_gu,lut10,s_acc,tb_mode);
+  else if(r==5) moe_gateup_body<7,8,10,16>(packed,off,su,sv,dout,xrot,top8_ids,y_gu,lut10,s_acc,tb_mode);
+  else moe_gateup_frac_body<4,5,10,10,16>(packed,off,su,sv,dout,xrot,top8_ids,y_gu,lut10,s_acc);
 }
 
 __global__ void __launch_bounds__(512) moe_down_mixed_kernel(
@@ -2656,7 +2659,10 @@ __global__ void __launch_bounds__(512) moe_down_mixed_kernel(
   if(r==0) moe_down_body<4,10,7,16>(packed,off,su,sv,dout,y_gu,din512,top8_ids,top8_weights,y_part,lut7,s_acc,s_xr,tb_mode);
   else if(r==1) moe_down_body<5,9,10,16>(packed,off,su,sv,dout,y_gu,din512,top8_ids,top8_weights,y_part,lut10,s_acc,s_xr,tb_mode);
   else if(r==2) moe_down_body<6,8,10,16>(packed,off,su,sv,dout,y_gu,din512,top8_ids,top8_weights,y_part,lut10,s_acc,s_xr,tb_mode);
-  else moe_down_frac_body<5,6,10,10,16>(packed,off,su,sv,dout,y_gu,din512,top8_ids,top8_weights,y_part,lut10,s_acc,s_xr);
+  else if(r==3) moe_down_frac_body<5,6,10,10,16>(packed,off,su,sv,dout,y_gu,din512,top8_ids,top8_weights,y_part,lut10,s_acc,s_xr);
+  else if(r==4) moe_down_body<8,8,10,16>(packed,off,su,sv,dout,y_gu,din512,top8_ids,top8_weights,y_part,lut10,s_acc,s_xr,tb_mode);
+  else if(r==5) moe_down_body<7,8,10,16>(packed,off,su,sv,dout,y_gu,din512,top8_ids,top8_weights,y_part,lut10,s_acc,s_xr,tb_mode);
+  else moe_down_frac_body<4,5,10,10,16>(packed,off,su,sv,dout,y_gu,din512,top8_ids,top8_weights,y_part,lut10,s_acc,s_xr);
 }
 
 // ---------------- exp126 optimized MoE (split-N gateup + fused topk + epi/prep + fast down) ----------------
@@ -2855,7 +2861,9 @@ __global__ void __launch_bounds__(512) moe_gateup_split_mixed_kernel(
   else if(r==1) moe_gateup_split_body<5,9,10,16,2,TBMODE>(packed,off,sv,xrot,e,tr,seg,lut10,s_acc,part,ae,tb_mode);
   else if(r==2) moe_gateup_split_body<6,8,10,16,2,TBMODE>(packed,off,sv,xrot,e,tr,seg,lut10,s_acc,part,ae,tb_mode);
   else if(r==3) moe_gateup_split_frac_body<5,6,10,10,16,2>(packed,off,sv,xrot,e,tr,seg,lut10,s_acc,part,ae);
-  else moe_gateup_split_body<8,8,10,16,2,TBMODE>(packed,off,sv,xrot,e,tr,seg,lut10,s_acc,part,ae,tb_mode);
+  else if(r==4) moe_gateup_split_body<8,8,10,16,2,TBMODE>(packed,off,sv,xrot,e,tr,seg,lut10,s_acc,part,ae,tb_mode);
+  else if(r==5) moe_gateup_split_body<7,8,10,16,2,TBMODE>(packed,off,sv,xrot,e,tr,seg,lut10,s_acc,part,ae,tb_mode);
+  else moe_gateup_split_frac_body<4,5,10,10,16,2>(packed,off,sv,xrot,e,tr,seg,lut10,s_acc,part,ae);
 }
 
 // exp126: fuse shared-MLP epilogue+Had512 (1 block) with split-N MoE gateup (64 blocks) in one 65-block launch.
@@ -2918,7 +2926,9 @@ __global__ void __launch_bounds__(512) mlp_moe_gateup_split_kernel(
   else if(r==1) moe_gateup_split_body<5,9,10,16,2,TBMODE>(packed,off,sv,xrot,e,tr,seg,lut10,s_acc,part,ae,tb_mode);
   else if(r==2) moe_gateup_split_body<6,8,10,16,2,TBMODE>(packed,off,sv,xrot,e,tr,seg,lut10,s_acc,part,ae,tb_mode);
   else if(r==3) moe_gateup_split_frac_body<5,6,10,10,16,2>(packed,off,sv,xrot,e,tr,seg,lut10,s_acc,part,ae);
-  else moe_gateup_split_body<8,8,10,16,2,TBMODE>(packed,off,sv,xrot,e,tr,seg,lut10,s_acc,part,ae,tb_mode);
+  else if(r==4) moe_gateup_split_body<8,8,10,16,2,TBMODE>(packed,off,sv,xrot,e,tr,seg,lut10,s_acc,part,ae,tb_mode);
+  else if(r==5) moe_gateup_split_body<7,8,10,16,2,TBMODE>(packed,off,sv,xrot,e,tr,seg,lut10,s_acc,part,ae,tb_mode);
+  else moe_gateup_split_frac_body<4,5,10,10,16,2>(packed,off,sv,xrot,e,tr,seg,lut10,s_acc,part,ae);
 }
 
 __global__ void __launch_bounds__(512) moe_gateup_epi_prep_kernel(
@@ -3176,7 +3186,9 @@ __global__ void __launch_bounds__(512) moe_down_fast_mixed_kernel(
   else if(r==1) moe_down_fast_body<5,9,10,16,TBMODE>(packed,off,su,dout,xr_down,top8_ids,top8_weights,y_part,lut10,s_acc,tb_mode);
   else if(r==2) moe_down_fast_body<6,8,10,16,TBMODE>(packed,off,su,dout,xr_down,top8_ids,top8_weights,y_part,lut10,s_acc,tb_mode);
   else if(r==3) moe_down_fast_frac_body<5,6,10,10,16>(packed,off,su,dout,xr_down,top8_ids,top8_weights,y_part,lut10,s_acc);
-  else moe_down_fast_body<8,8,10,16,TBMODE>(packed,off,su,dout,xr_down,top8_ids,top8_weights,y_part,lut10,s_acc,tb_mode);
+  else if(r==4) moe_down_fast_body<8,8,10,16,TBMODE>(packed,off,su,dout,xr_down,top8_ids,top8_weights,y_part,lut10,s_acc,tb_mode);
+  else if(r==5) moe_down_fast_body<7,8,10,16,TBMODE>(packed,off,su,dout,xr_down,top8_ids,top8_weights,y_part,lut10,s_acc,tb_mode);
+  else moe_down_fast_frac_body<4,5,10,10,16>(packed,off,su,dout,xr_down,top8_ids,top8_weights,y_part,lut10,s_acc);
 }
 
 // ---------------- exp143 offload MoE kernels (external router ids/weights) ----------------
@@ -3196,7 +3208,9 @@ __global__ void __launch_bounds__(512) moe_gateup_split_off_kernel(
   else if(r==1) moe_gateup_split_body<5,9,10,16,2,TBMODE>(packed,off,sv,xrot,e,tr,seg,lut10,s_acc,part,ae,tb_mode);
   else if(r==2) moe_gateup_split_body<6,8,10,16,2,TBMODE>(packed,off,sv,xrot,e,tr,seg,lut10,s_acc,part,ae,tb_mode);
   else if(r==3) moe_gateup_split_frac_body<5,6,10,10,16,2>(packed,off,sv,xrot,e,tr,seg,lut10,s_acc,part,ae);
-  else moe_gateup_split_body<8,8,10,16,2,TBMODE>(packed,off,sv,xrot,e,tr,seg,lut10,s_acc,part,ae,tb_mode);
+  else if(r==4) moe_gateup_split_body<8,8,10,16,2,TBMODE>(packed,off,sv,xrot,e,tr,seg,lut10,s_acc,part,ae,tb_mode);
+  else if(r==5) moe_gateup_split_body<7,8,10,16,2,TBMODE>(packed,off,sv,xrot,e,tr,seg,lut10,s_acc,part,ae,tb_mode);
+  else moe_gateup_split_frac_body<4,5,10,10,16,2>(packed,off,sv,xrot,e,tr,seg,lut10,s_acc,part,ae);
 }
 
 template<int TBMODE=0>
@@ -3215,7 +3229,9 @@ __global__ void __launch_bounds__(512) moe_down_fast_off_kernel(
   else if(r==1) moe_down_fast_body<5,9,10,16,TBMODE>(packed,off,su,dout,xr_down,top8_ids,top8_weights,y_part,lut10,s_acc,tb_mode);
   else if(r==2) moe_down_fast_body<6,8,10,16,TBMODE>(packed,off,su,dout,xr_down,top8_ids,top8_weights,y_part,lut10,s_acc,tb_mode);
   else if(r==3) moe_down_fast_frac_body<5,6,10,10,16>(packed,off,su,dout,xr_down,top8_ids,top8_weights,y_part,lut10,s_acc);
-  else moe_down_fast_body<8,8,10,16,TBMODE>(packed,off,su,dout,xr_down,top8_ids,top8_weights,y_part,lut10,s_acc,tb_mode);
+  else if(r==4) moe_down_fast_body<8,8,10,16,TBMODE>(packed,off,su,dout,xr_down,top8_ids,top8_weights,y_part,lut10,s_acc,tb_mode);
+  else if(r==5) moe_down_fast_body<7,8,10,16,TBMODE>(packed,off,su,dout,xr_down,top8_ids,top8_weights,y_part,lut10,s_acc,tb_mode);
+  else moe_down_fast_frac_body<4,5,10,10,16>(packed,off,su,dout,xr_down,top8_ids,top8_weights,y_part,lut10,s_acc);
 }
 
 // ---------------- QSA kernels ----------------
@@ -7035,8 +7051,10 @@ DEV void moe_gateup_mr_body(const uint32_t* __restrict__ packed, const uint32_t*
     const uint32_t* p=prow+((size_t)cg*32+lane)*K;
     uint32_t w[K]; load_lane_words<K>(p,w);
     uint32_t pw[K];
-    #pragma unroll
-    for(int j=0;j<K;j++) pw[j]=q4_ds_prev(w[j],lane);
+    if constexpr(K<=6){
+      #pragma unroll
+      for(int jj=0;jj<K;jj++) pw[jj]=q4_ds_prev(w[jj],lane);
+    }
     #pragma unroll
     for(int c=0;c<8;c++){
       float xe[NP];
@@ -7046,7 +7064,9 @@ DEV void moe_gateup_mr_body(const uint32_t* __restrict__ packed, const uint32_t*
         xe[k]=xrot[(size_t)t*2048+cg*8+c]*svb[cg*8+c];
       }
       uint32_t segv=extract_col_seg<K>(w,c);
-      uint32_t prev=extract_col_seg<K>(pw,c);
+      uint32_t prev;
+      if constexpr(K<=6) prev=extract_col_seg<K>(pw,c);
+      else prev=q4_ds_prev(segv,lane);
       uint64_t bits64=0; uint32_t bits32=0;
       if constexpr(BP+L<=32) bits32=((uint32_t)segv<<L)|((uint32_t)prev>>(BP-L));
       else bits64=((uint64_t)segv<<L)|((uint64_t)prev>>(BP-L));
@@ -7129,8 +7149,10 @@ DEV void moe_gateup_mr_body_u2(const uint32_t* __restrict__ packed, const uint32
     const uint32_t* p=prow+((size_t)cg*32+lane)*K;
     uint32_t w[K]; load_lane_words<K>(p,w);
     uint32_t pw[K];
-    #pragma unroll
-    for(int j=0;j<K;j++) pw[j]=q4_ds_prev(w[j],lane);
+    if constexpr(K<=6){
+      #pragma unroll
+      for(int jj=0;jj<K;jj++) pw[jj]=q4_ds_prev(w[jj],lane);
+    }
     #pragma unroll 2
     for(int c=0;c<8;c++){
       float xe[NP];
@@ -7140,7 +7162,9 @@ DEV void moe_gateup_mr_body_u2(const uint32_t* __restrict__ packed, const uint32
         xe[k]=xrot[(size_t)t*2048+cg*8+c]*svb[cg*8+c];
       }
       uint32_t segv=extract_col_seg<K>(w,c);
-      uint32_t prev=extract_col_seg<K>(pw,c);
+      uint32_t prev;
+      if constexpr(K<=6) prev=extract_col_seg<K>(pw,c);
+      else prev=q4_ds_prev(segv,lane);
       uint64_t bits64=0; uint32_t bits32=0;
       if constexpr(BP+L<=32) bits32=((uint32_t)segv<<L)|((uint32_t)prev>>(BP-L));
       else bits64=((uint64_t)segv<<L)|((uint64_t)prev>>(BP-L));
@@ -7202,6 +7226,167 @@ DEV void moe_gateup_mr_body_u2(const uint32_t* __restrict__ packed, const uint32
   }
 }
 
+
+template<int MR,int K0,int K1,int L,int LOGN,int W>
+DEV void moe_gateup_mr_frac_body(const uint32_t* __restrict__ packed, const uint32_t* __restrict__ off,
+        const float* __restrict__ su, const float* __restrict__ sv,
+        const float* __restrict__ dout, const float* __restrict__ xrot,
+        int e, uint32_t selpack, int nsel, float* __restrict__ y_gu_u, int u,
+        const float* __restrict__ lut, float (*s_acc)[32][8]){
+  constexpr int BP=2*(K0+K1); constexpr int NW16=(8*BP)/16;
+  constexpr int NCG=256;
+  int warp=threadIdx.x>>5, lane=threadIdx.x&31;
+  int tr=blockIdx.x;
+  const uint16_t* base=(const uint16_t*)(packed+(size_t)off[e]);
+  const uint16_t* prow=base+(size_t)tr*NCG*32*NW16;
+  const float* svb=sv+(size_t)e*2048;
+  const float* sub=su+(size_t)e*1024;
+  int row0=tr*256+lane*8;
+  for(int kk=0;kk<nsel;kk++){
+    int t=(int)((selpack>>(3*kk))&7u);
+    float acc[8]={0,0,0,0,0,0,0,0};
+    for(int cg=warp;cg<NCG;cg+=W){
+      const uint16_t* p=prow+((size_t)cg*32+lane)*NW16;
+      uint64_t b[3];
+      q4_frac_load<NW16>(p,b);
+      #pragma unroll
+      for(int c=0;c<8;c++){
+        uint32_t seg=q4_frac_seg(b,c*BP,BP);
+        uint32_t pseg=q4_ds_prev(seg,lane);
+        uint32_t bits=((uint32_t)seg<<L)|((uint32_t)pseg>>(BP-L));
+        float xe=xrot[(size_t)t*2048+cg*8+c]*svb[cg*8+c];
+        uint32_t Wd0=bits&((1u<<(L+K0))-1u);
+        uint32_t Wd1=(bits>>K0)&((1u<<(L+K1))-1u);
+        uint32_t Wd2=(bits>>(K0+K1))&((1u<<(L+K0))-1u);
+        uint32_t Wd3=(bits>>(2*K0+K1))&((1u<<(L+K1))-1u);
+        float e0,e1;
+        emit_pair<LOGN>(Wd0,lut,e0,e1); acc[0]+=e0*xe; acc[1]+=e1*xe;
+        emit_pair<LOGN>(Wd1,lut,e0,e1); acc[2]+=e0*xe; acc[3]+=e1*xe;
+        emit_pair<LOGN>(Wd2,lut,e0,e1); acc[4]+=e0*xe; acc[5]+=e1*xe;
+        emit_pair<LOGN>(Wd3,lut,e0,e1); acc[6]+=e0*xe; acc[7]+=e1*xe;
+      }
+    }
+    #pragma unroll
+    for(int i=0;i<8;i++) s_acc[warp][lane][i]=acc[i];
+    __syncthreads();
+    if(warp==0){
+      float a[8];
+      #pragma unroll
+      for(int i=0;i<8;i++){
+        float ss=0.f;
+        #pragma unroll
+        for(int ww=0;ww<W;ww++) ss+=s_acc[ww][lane][i];
+        a[i]=ss*sub[row0+i];
+      }
+      #pragma unroll
+      for(int i=0;i<8;i+=2){ float u0=a[i], v0=a[i+1]; a[i]=u0+v0; a[i+1]=u0-v0; }
+      #pragma unroll
+      for(int i=0;i<8;i+=4){ float u0=a[i], v0=a[i+2]; a[i]=u0+v0; a[i+2]=u0-v0;
+                             float u2=a[i+1], v2=a[i+3]; a[i+1]=u2+v2; a[i+3]=u2-v2; }
+      { float u0=a[0],v0=a[4]; a[0]=u0+v0; a[4]=u0-v0;
+        float u2=a[1],v2=a[5]; a[1]=u2+v2; a[5]=u2-v2;
+        float u3=a[2],v3=a[6]; a[2]=u3+v3; a[6]=u3-v3;
+        float u4=a[3],v4=a[7]; a[3]=u4+v4; a[7]=u4-v4; }
+      #pragma unroll
+      for(int stage=0;stage<4;stage++){
+        int xm=1<<stage;
+        #pragma unroll
+        for(int i=0;i<8;i++){
+          float other=__shfl_xor(a[i],xm);
+          float u0=a[i];
+          a[i]=((lane>>stage)&1)?(other-u0):(u0+other);
+        }
+      }
+      float sc=0.08838834764831845f;
+      float* out=y_gu_u+((size_t)u*MR+t)*1024;
+      #pragma unroll
+      for(int i=0;i<8;i++) out[row0+i]=a[i]*sc*dout[row0+i];
+    }
+    __syncthreads();
+  }
+}
+
+template<int MR,int K0,int K1,int L,int LOGN,int W>
+DEV void moe_down_mr_frac_body(const uint32_t* __restrict__ packed, const uint32_t* __restrict__ off,
+        const float* __restrict__ su, const float* __restrict__ dout,
+        const float* __restrict__ xr_u, int e, uint32_t selpack, int nsel,
+        const float* __restrict__ uq_w, const int32_t* __restrict__ uq_slot,
+        float* __restrict__ y_part, int u, const float* __restrict__ lut,
+        float (*s_acc)[32][8]){
+  constexpr int BP=2*(K0+K1); constexpr int NW16=(8*BP)/16;
+  constexpr int NCG=64;
+  int warp=threadIdx.x>>5, lane=threadIdx.x&31;
+  int tr=blockIdx.x;
+  const uint16_t* base=(const uint16_t*)(packed+(size_t)off[e]);
+  const uint16_t* prow=base+(size_t)tr*NCG*32*NW16;
+  const float* sub=su+(size_t)e*2048;
+  int row0=tr*256+lane*8;
+  for(int kk=0;kk<nsel;kk++){
+    int t=(int)((selpack>>(3*kk))&7u);
+    float acc[8]={0,0,0,0,0,0,0,0};
+    for(int cg=warp;cg<NCG;cg+=W){
+      const uint16_t* p=prow+((size_t)cg*32+lane)*NW16;
+      uint64_t b[3];
+      q4_frac_load<NW16>(p,b);
+      #pragma unroll
+      for(int c=0;c<8;c++){
+        uint32_t seg=q4_frac_seg(b,c*BP,BP);
+        uint32_t pseg=q4_ds_prev(seg,lane);
+        uint32_t bits=((uint32_t)seg<<L)|((uint32_t)pseg>>(BP-L));
+        float xe=xr_u[((size_t)u*MR+t)*512+cg*8+c];
+        uint32_t Wd0=bits&((1u<<(L+K0))-1u);
+        uint32_t Wd1=(bits>>K0)&((1u<<(L+K1))-1u);
+        uint32_t Wd2=(bits>>(K0+K1))&((1u<<(L+K0))-1u);
+        uint32_t Wd3=(bits>>(2*K0+K1))&((1u<<(L+K1))-1u);
+        float e0,e1;
+        emit_pair<LOGN>(Wd0,lut,e0,e1); acc[0]+=e0*xe; acc[1]+=e1*xe;
+        emit_pair<LOGN>(Wd1,lut,e0,e1); acc[2]+=e0*xe; acc[3]+=e1*xe;
+        emit_pair<LOGN>(Wd2,lut,e0,e1); acc[4]+=e0*xe; acc[5]+=e1*xe;
+        emit_pair<LOGN>(Wd3,lut,e0,e1); acc[6]+=e0*xe; acc[7]+=e1*xe;
+      }
+    }
+    #pragma unroll
+    for(int i=0;i<8;i++) s_acc[warp][lane][i]=acc[i];
+    __syncthreads();
+    if(warp==0){
+      float a[8];
+      #pragma unroll
+      for(int i=0;i<8;i++){
+        float ss=0.f;
+        #pragma unroll
+        for(int ww=0;ww<W;ww++) ss+=s_acc[ww][lane][i];
+        a[i]=ss*sub[row0+i];
+      }
+      #pragma unroll
+      for(int i=0;i<8;i+=2){ float u0=a[i], v0=a[i+1]; a[i]=u0+v0; a[i+1]=u0-v0; }
+      #pragma unroll
+      for(int i=0;i<8;i+=4){ float u0=a[i], v0=a[i+2]; a[i]=u0+v0; a[i+2]=u0-v0;
+                             float u2=a[i+1], v2=a[i+3]; a[i+1]=u2+v2; a[i+3]=u2-v2; }
+      { float u0=a[0],v0=a[4]; a[0]=u0+v0; a[4]=u0-v0;
+        float u2=a[1],v2=a[5]; a[1]=u2+v2; a[5]=u2-v2;
+        float u3=a[2],v3=a[6]; a[2]=u3+v3; a[6]=u3-v3;
+        float u4=a[3],v4=a[7]; a[3]=u4+v4; a[7]=u4-v4; }
+      #pragma unroll
+      for(int stage=0;stage<4;stage++){
+        int xm=1<<stage;
+        #pragma unroll
+        for(int i=0;i<8;i++){
+          float other=__shfl_xor(a[i],xm);
+          float u0=a[i];
+          a[i]=((lane>>stage)&1)?(other-u0):(u0+other);
+        }
+      }
+      float sc=0.08838834764831845f;
+      float we=uq_w[u*8+t];
+      int slot=uq_slot[u*8+t];
+      float* out=y_part+((size_t)t*8+slot)*2048;
+      #pragma unroll
+      for(int i=0;i<8;i++) out[row0+i]=we*a[i]*sc*dout[row0+i];
+    }
+    __syncthreads();
+  }
+}
+
 template<int MR>
 __global__ void __launch_bounds__(512) moe_gateup_mr_mixed_kernel(
         const uint32_t* __restrict__ packed, const uint32_t* __restrict__ off,
@@ -7223,16 +7408,57 @@ __global__ void __launch_bounds__(512) moe_gateup_mr_mixed_kernel(
   #define GU_DISP_F(NP_) if(nsel==NP_){ \
     if(r==0) moe_gateup_mr_body<MR,NP_,4,10,7,16>(packed,off,su,sv,dout,xrot,e,selpack,y_gu_u,u,lut7,s_acc); \
     else if(r==1) moe_gateup_mr_body<MR,NP_,5,9,10,16>(packed,off,su,sv,dout,xrot,e,selpack,y_gu_u,u,lut10,s_acc); \
-    else moe_gateup_mr_body<MR,NP_,6,8,10,16>(packed,off,su,sv,dout,xrot,e,selpack,y_gu_u,u,lut10,s_acc); return; }
+    else if(r==2) moe_gateup_mr_body<MR,NP_,6,8,10,16>(packed,off,su,sv,dout,xrot,e,selpack,y_gu_u,u,lut10,s_acc); \
+    else if(r==3) moe_gateup_mr_frac_body<MR,5,6,10,10,16>(packed,off,su,sv,dout,xrot,e,selpack,nsel,y_gu_u,u,lut10,s_acc); \
+    else if(r==4) moe_gateup_mr_body<MR,NP_,8,8,10,16>(packed,off,su,sv,dout,xrot,e,selpack,y_gu_u,u,lut10,s_acc); \
+    else if(r==5) moe_gateup_mr_body<MR,NP_,7,8,10,16>(packed,off,su,sv,dout,xrot,e,selpack,y_gu_u,u,lut10,s_acc); \
+    else moe_gateup_mr_frac_body<MR,4,5,10,10,16>(packed,off,su,sv,dout,xrot,e,selpack,nsel,y_gu_u,u,lut10,s_acc); return; }
   #define GU_DISP_U(NP_) if(nsel==NP_){ \
     if(r==0) moe_gateup_mr_body_u2<MR,NP_,4,10,7,16>(packed,off,su,sv,dout,xrot,e,selpack,y_gu_u,u,lut7,s_acc); \
     else if(r==1) moe_gateup_mr_body_u2<MR,NP_,5,9,10,16>(packed,off,su,sv,dout,xrot,e,selpack,y_gu_u,u,lut10,s_acc); \
-    else moe_gateup_mr_body_u2<MR,NP_,6,8,10,16>(packed,off,su,sv,dout,xrot,e,selpack,y_gu_u,u,lut10,s_acc); return; }
+    else if(r==2) moe_gateup_mr_body_u2<MR,NP_,6,8,10,16>(packed,off,su,sv,dout,xrot,e,selpack,y_gu_u,u,lut10,s_acc); \
+    else if(r==3) moe_gateup_mr_frac_body<MR,5,6,10,10,16>(packed,off,su,sv,dout,xrot,e,selpack,nsel,y_gu_u,u,lut10,s_acc); \
+    else if(r==4) moe_gateup_mr_body_u2<MR,NP_,8,8,10,16>(packed,off,su,sv,dout,xrot,e,selpack,y_gu_u,u,lut10,s_acc); \
+    else if(r==5) moe_gateup_mr_body_u2<MR,NP_,7,8,10,16>(packed,off,su,sv,dout,xrot,e,selpack,y_gu_u,u,lut10,s_acc); \
+    else moe_gateup_mr_frac_body<MR,4,5,10,10,16>(packed,off,su,sv,dout,xrot,e,selpack,nsel,y_gu_u,u,lut10,s_acc); return; }
   #define GU_DISP(NP_) if constexpr(MR>=NP_){ if constexpr(MR>=7 && NP_>=5){ GU_DISP_U(NP_) } else { GU_DISP_F(NP_) } }
   GU_DISP(1) GU_DISP(2) GU_DISP(3) GU_DISP(4) GU_DISP(5) GU_DISP(6) GU_DISP(7) GU_DISP(8)
   #undef GU_DISP
   #undef GU_DISP_F
   #undef GU_DISP_U
+}
+
+template<int MR>
+__global__ void __launch_bounds__(512) moe_gateup_mr_legacy_kernel(
+        const uint32_t* __restrict__ packed, const uint32_t* __restrict__ off,
+        const float* __restrict__ su, const float* __restrict__ sv,
+        const float* __restrict__ dout, const float* __restrict__ xrot,
+        const int32_t* __restrict__ uq_ids, const uint8_t* __restrict__ uq_mask,
+        const int32_t* __restrict__ uq_count, const int8_t* __restrict__ rate_of,
+        float* __restrict__ y_gu_u, const float* __restrict__ lut7,
+        const float* __restrict__ lut10){
+  __shared__ float s_acc[16][32][8];
+  int u=blockIdx.y;
+  if(u>=uq_count[0]) return;
+  uint32_t mask=(uint32_t)uq_mask[u];
+  if(!mask) return;
+  uint32_t selpack=0u; int nsel=0;
+  #pragma unroll
+  for(int t=0;t<MR;t++) if(mask&(1u<<t)){ selpack|=(uint32_t)t<<(3*nsel); nsel++; }
+  int e=uq_ids[u]; int r=rate_of[e];
+  #define GU_DISP_F_L(NP_) if(nsel==NP_){ \
+    if(r==0) moe_gateup_mr_body<MR,NP_,4,10,7,16>(packed,off,su,sv,dout,xrot,e,selpack,y_gu_u,u,lut7,s_acc); \
+    else if(r==1) moe_gateup_mr_body<MR,NP_,5,9,10,16>(packed,off,su,sv,dout,xrot,e,selpack,y_gu_u,u,lut10,s_acc); \
+    else moe_gateup_mr_body<MR,NP_,6,8,10,16>(packed,off,su,sv,dout,xrot,e,selpack,y_gu_u,u,lut10,s_acc); return; }
+  #define GU_DISP_U_L(NP_) if(nsel==NP_){ \
+    if(r==0) moe_gateup_mr_body_u2<MR,NP_,4,10,7,16>(packed,off,su,sv,dout,xrot,e,selpack,y_gu_u,u,lut7,s_acc); \
+    else if(r==1) moe_gateup_mr_body_u2<MR,NP_,5,9,10,16>(packed,off,su,sv,dout,xrot,e,selpack,y_gu_u,u,lut10,s_acc); \
+    else moe_gateup_mr_body_u2<MR,NP_,6,8,10,16>(packed,off,su,sv,dout,xrot,e,selpack,y_gu_u,u,lut10,s_acc); return; }
+  #define GU_DISP_L(NP_) if constexpr(MR>=NP_){ if constexpr(MR>=7 && NP_>=5){ GU_DISP_U_L(NP_) } else { GU_DISP_F_L(NP_) } }
+  GU_DISP_L(1) GU_DISP_L(2) GU_DISP_L(3) GU_DISP_L(4) GU_DISP_L(5) GU_DISP_L(6) GU_DISP_L(7) GU_DISP_L(8)
+  #undef GU_DISP_L
+  #undef GU_DISP_F_L
+  #undef GU_DISP_U_L
 }
 
 __global__ void __launch_bounds__(512) moe_prep_mr_kernel(
@@ -7278,12 +7504,16 @@ DEV void moe_down_mr_body(const uint32_t* __restrict__ packed, const uint32_t* _
     const uint32_t* p=prow+((size_t)cg*32+lane)*K;
     uint32_t w[K]; load_lane_words<K>(p,w);
     uint32_t pw[K];
-    #pragma unroll
-    for(int j=0;j<K;j++) pw[j]=q4_ds_prev(w[j],lane);
+    if constexpr(K<=6){
+      #pragma unroll
+      for(int jj=0;jj<K;jj++) pw[jj]=q4_ds_prev(w[jj],lane);
+    }
     #pragma unroll
     for(int c=0;c<8;c++){
       uint32_t segv=extract_col_seg<K>(w,c);
-      uint32_t prev=extract_col_seg<K>(pw,c);
+      uint32_t prev;
+      if constexpr(K<=6) prev=extract_col_seg<K>(pw,c);
+      else prev=q4_ds_prev(segv,lane);
       uint64_t bits64=0; uint32_t bits32=0;
       if constexpr(BP+L<=32) bits32=((uint32_t)segv<<L)|((uint32_t)prev>>(BP-L));
       else bits64=((uint64_t)segv<<L)|((uint64_t)prev>>(BP-L));
@@ -7374,12 +7604,16 @@ DEV void moe_down_mr_body_u2(const uint32_t* __restrict__ packed, const uint32_t
     const uint32_t* p=prow+((size_t)cg*32+lane)*K;
     uint32_t w[K]; load_lane_words<K>(p,w);
     uint32_t pw[K];
-    #pragma unroll
-    for(int j=0;j<K;j++) pw[j]=q4_ds_prev(w[j],lane);
+    if constexpr(K<=6){
+      #pragma unroll
+      for(int jj=0;jj<K;jj++) pw[jj]=q4_ds_prev(w[jj],lane);
+    }
     #pragma unroll 2
     for(int c=0;c<8;c++){
       uint32_t segv=extract_col_seg<K>(w,c);
-      uint32_t prev=extract_col_seg<K>(pw,c);
+      uint32_t prev;
+      if constexpr(K<=6) prev=extract_col_seg<K>(pw,c);
+      else prev=q4_ds_prev(segv,lane);
       uint64_t bits64=0; uint32_t bits32=0;
       if constexpr(BP+L<=32) bits32=((uint32_t)segv<<L)|((uint32_t)prev>>(BP-L));
       else bits64=((uint64_t)segv<<L)|((uint64_t)prev>>(BP-L));
@@ -7470,16 +7704,57 @@ __global__ void __launch_bounds__(512) moe_down_mr_mixed_kernel(
   #define MD_DISP_F(NP_) if(nsel==NP_){ \
     if(r==0) moe_down_mr_body<MR,NP_,4,10,7,16>(packed,off,su,dout,xr_u,e,selpack,uq_w,uq_slot,y_part,u,lut7,s_acc); \
     else if(r==1) moe_down_mr_body<MR,NP_,5,9,10,16>(packed,off,su,dout,xr_u,e,selpack,uq_w,uq_slot,y_part,u,lut10,s_acc); \
-    else moe_down_mr_body<MR,NP_,6,8,10,16>(packed,off,su,dout,xr_u,e,selpack,uq_w,uq_slot,y_part,u,lut10,s_acc); return; }
+    else if(r==2) moe_down_mr_body<MR,NP_,6,8,10,16>(packed,off,su,dout,xr_u,e,selpack,uq_w,uq_slot,y_part,u,lut10,s_acc); \
+    else if(r==3) moe_down_mr_frac_body<MR,5,6,10,10,16>(packed,off,su,dout,xr_u,e,selpack,nsel,uq_w,uq_slot,y_part,u,lut10,s_acc); \
+    else if(r==4) moe_down_mr_body<MR,NP_,8,8,10,16>(packed,off,su,dout,xr_u,e,selpack,uq_w,uq_slot,y_part,u,lut10,s_acc); \
+    else if(r==5) moe_down_mr_body<MR,NP_,7,8,10,16>(packed,off,su,dout,xr_u,e,selpack,uq_w,uq_slot,y_part,u,lut10,s_acc); \
+    else moe_down_mr_frac_body<MR,4,5,10,10,16>(packed,off,su,dout,xr_u,e,selpack,nsel,uq_w,uq_slot,y_part,u,lut10,s_acc); return; }
   #define MD_DISP_U(NP_) if(nsel==NP_){ \
     if(r==0) moe_down_mr_body_u2<MR,NP_,4,10,7,16>(packed,off,su,dout,xr_u,e,selpack,uq_w,uq_slot,y_part,u,lut7,s_acc); \
     else if(r==1) moe_down_mr_body_u2<MR,NP_,5,9,10,16>(packed,off,su,dout,xr_u,e,selpack,uq_w,uq_slot,y_part,u,lut10,s_acc); \
-    else moe_down_mr_body_u2<MR,NP_,6,8,10,16>(packed,off,su,dout,xr_u,e,selpack,uq_w,uq_slot,y_part,u,lut10,s_acc); return; }
+    else if(r==2) moe_down_mr_body_u2<MR,NP_,6,8,10,16>(packed,off,su,dout,xr_u,e,selpack,uq_w,uq_slot,y_part,u,lut10,s_acc); \
+    else if(r==3) moe_down_mr_frac_body<MR,5,6,10,10,16>(packed,off,su,dout,xr_u,e,selpack,nsel,uq_w,uq_slot,y_part,u,lut10,s_acc); \
+    else if(r==4) moe_down_mr_body_u2<MR,NP_,8,8,10,16>(packed,off,su,dout,xr_u,e,selpack,uq_w,uq_slot,y_part,u,lut10,s_acc); \
+    else if(r==5) moe_down_mr_body_u2<MR,NP_,7,8,10,16>(packed,off,su,dout,xr_u,e,selpack,uq_w,uq_slot,y_part,u,lut10,s_acc); \
+    else moe_down_mr_frac_body<MR,4,5,10,10,16>(packed,off,su,dout,xr_u,e,selpack,nsel,uq_w,uq_slot,y_part,u,lut10,s_acc); return; }
   #define MD_DISP(NP_) if constexpr(MR>=NP_){ if constexpr(MR>=7 && NP_>=5){ MD_DISP_U(NP_) } else { MD_DISP_F(NP_) } }
   MD_DISP(1) MD_DISP(2) MD_DISP(3) MD_DISP(4) MD_DISP(5) MD_DISP(6) MD_DISP(7) MD_DISP(8)
   #undef MD_DISP
   #undef MD_DISP_F
   #undef MD_DISP_U
+}
+
+template<int MR>
+__global__ void __launch_bounds__(512) moe_down_mr_legacy_kernel(
+        const uint32_t* __restrict__ packed, const uint32_t* __restrict__ off,
+        const float* __restrict__ su, const float* __restrict__ dout,
+        const float* __restrict__ xr_u, const int32_t* __restrict__ uq_ids,
+        const uint8_t* __restrict__ uq_mask, const float* __restrict__ uq_w,
+        const int32_t* __restrict__ uq_slot, const int32_t* __restrict__ uq_count,
+        const int8_t* __restrict__ rate_of, float* __restrict__ y_part,
+        const float* __restrict__ lut7, const float* __restrict__ lut10){
+  __shared__ float s_acc[16][32][8];
+  int u=blockIdx.y;
+  if(u>=uq_count[0]) return;
+  uint32_t mask=(uint32_t)uq_mask[u];
+  if(!mask) return;
+  uint32_t selpack=0u; int nsel=0;
+  #pragma unroll
+  for(int t=0;t<MR;t++) if(mask&(1u<<t)){ selpack|=(uint32_t)t<<(3*nsel); nsel++; }
+  int e=uq_ids[u]; int r=rate_of[e];
+  #define MD_DISP_F_L(NP_) if(nsel==NP_){ \
+    if(r==0) moe_down_mr_body<MR,NP_,4,10,7,16>(packed,off,su,dout,xr_u,e,selpack,uq_w,uq_slot,y_part,u,lut7,s_acc); \
+    else if(r==1) moe_down_mr_body<MR,NP_,5,9,10,16>(packed,off,su,dout,xr_u,e,selpack,uq_w,uq_slot,y_part,u,lut10,s_acc); \
+    else moe_down_mr_body<MR,NP_,6,8,10,16>(packed,off,su,dout,xr_u,e,selpack,uq_w,uq_slot,y_part,u,lut10,s_acc); return; }
+  #define MD_DISP_U_L(NP_) if(nsel==NP_){ \
+    if(r==0) moe_down_mr_body_u2<MR,NP_,4,10,7,16>(packed,off,su,dout,xr_u,e,selpack,uq_w,uq_slot,y_part,u,lut7,s_acc); \
+    else if(r==1) moe_down_mr_body_u2<MR,NP_,5,9,10,16>(packed,off,su,dout,xr_u,e,selpack,uq_w,uq_slot,y_part,u,lut10,s_acc); \
+    else moe_down_mr_body_u2<MR,NP_,6,8,10,16>(packed,off,su,dout,xr_u,e,selpack,uq_w,uq_slot,y_part,u,lut10,s_acc); return; }
+  #define MD_DISP_L(NP_) if constexpr(MR>=NP_){ if constexpr(MR>=7 && NP_>=5){ MD_DISP_U_L(NP_) } else { MD_DISP_F_L(NP_) } }
+  MD_DISP_L(1) MD_DISP_L(2) MD_DISP_L(3) MD_DISP_L(4) MD_DISP_L(5) MD_DISP_L(6) MD_DISP_L(7) MD_DISP_L(8)
+  #undef MD_DISP_L
+  #undef MD_DISP_F_L
+  #undef MD_DISP_U_L
 }
 
 template<int MR>
@@ -9085,6 +9360,33 @@ void launch_moe_down_mr(torch::Tensor packed, torch::Tensor off, torch::Tensor s
   if(mr==2){ MD_MR(2) } else if(mr==3){ MD_MR(3) } else if(mr==4){ MD_MR(4) } else if(mr==5){ MD_MR(5) } else if(mr==6){ MD_MR(6) } else if(mr==7){ MD_MR(7) } else if(mr==8){ MD_MR(8) } else TORCH_CHECK(false,"bad MR");
   #undef MD_MR
 }
+void launch_moe_gateup_mr_legacy(torch::Tensor packed, torch::Tensor off, torch::Tensor su,
+    torch::Tensor sv, torch::Tensor dout, torch::Tensor xrot, torch::Tensor uq_ids,
+    torch::Tensor uq_mask, torch::Tensor uq_count, torch::Tensor rate_of, torch::Tensor y_gu_u,
+    torch::Tensor lut7, torch::Tensor lut10, int64_t M){
+  int mr=(int)M; dim3 g(4,(int)(mr*8));
+  const float* l7=lut7.data_ptr<float>(); const float* l10=lut10.data_ptr<float>();
+  #define MGL_MR(MR_) moe_gateup_mr_legacy_kernel<MR_><<<g,512,0,cur_stream()>>>((const uint32_t*)packed.data_ptr(), \
+      (const uint32_t*)off.data_ptr(),su.data_ptr<float>(),sv.data_ptr<float>(),dout.data_ptr<float>(), \
+      xrot.data_ptr<float>(),uq_ids.data_ptr<int32_t>(),uq_mask.data_ptr<uint8_t>(), \
+      uq_count.data_ptr<int32_t>(),rate_of.data_ptr<int8_t>(),y_gu_u.data_ptr<float>(),l7,l10);
+  if(mr==2){ MGL_MR(2) } else if(mr==3){ MGL_MR(3) } else if(mr==4){ MGL_MR(4) } else if(mr==5){ MGL_MR(5) } else if(mr==6){ MGL_MR(6) } else if(mr==7){ MGL_MR(7) } else if(mr==8){ MGL_MR(8) } else TORCH_CHECK(false,"bad MR");
+  #undef MGL_MR
+}
+void launch_moe_down_mr_legacy(torch::Tensor packed, torch::Tensor off, torch::Tensor su,
+    torch::Tensor dout, torch::Tensor xr_u, torch::Tensor uq_ids, torch::Tensor uq_mask,
+    torch::Tensor uq_w, torch::Tensor uq_slot, torch::Tensor uq_count, torch::Tensor rate_of,
+    torch::Tensor y_part, torch::Tensor lut7, torch::Tensor lut10, int64_t M){
+  int mr=(int)M; dim3 g(8,(int)(mr*8));
+  const float* l7=lut7.data_ptr<float>(); const float* l10=lut10.data_ptr<float>();
+  #define MDL_MR(MR_) moe_down_mr_legacy_kernel<MR_><<<g,512,0,cur_stream()>>>((const uint32_t*)packed.data_ptr(), \
+      (const uint32_t*)off.data_ptr(),su.data_ptr<float>(),dout.data_ptr<float>(),xr_u.data_ptr<float>(), \
+      uq_ids.data_ptr<int32_t>(),uq_mask.data_ptr<uint8_t>(),uq_w.data_ptr<float>(), \
+      uq_slot.data_ptr<int32_t>(),uq_count.data_ptr<int32_t>(),rate_of.data_ptr<int8_t>(), \
+      y_part.data_ptr<float>(),l7,l10);
+  if(mr==2){ MDL_MR(2) } else if(mr==3){ MDL_MR(3) } else if(mr==4){ MDL_MR(4) } else if(mr==5){ MDL_MR(5) } else if(mr==6){ MDL_MR(6) } else if(mr==7){ MDL_MR(7) } else if(mr==8){ MDL_MR(8) } else TORCH_CHECK(false,"bad MR");
+  #undef MDL_MR
+}
 void launch_moe_combine_mr(torch::Tensor y_part, torch::Tensor y_shared, torch::Tensor router_out,
     torch::Tensor h, torch::Tensor inj, int64_t M){
   int mr=(int)M; dim3 g(16,mr);
@@ -9333,8 +9635,10 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m){
   m.def("vbackup_copy",&launch_vbackup_copy);
   m.def("moe_dedup_mr",&launch_moe_dedup_mr);
   m.def("moe_gateup_mr",&launch_moe_gateup_mr);
+  m.def("moe_gateup_mr_legacy",&launch_moe_gateup_mr_legacy);
   m.def("moe_prep_mr",&launch_moe_prep_mr);
   m.def("moe_down_mr",&launch_moe_down_mr);
+  m.def("moe_down_mr_legacy",&launch_moe_down_mr_legacy);
   m.def("moe_combine_mr",&launch_moe_combine_mr);
   m.def("shared_epi_act_mr",&launch_shared_epi_act_mr);
   m.def("prewht_mr",&launch_prewht_mr);

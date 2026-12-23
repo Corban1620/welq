@@ -472,14 +472,16 @@ class Qwen4Verify:
             ext.moe_dedup_mr(self.top8_ids_m, self.top8_w_m, M, self.uq_ids, self.uq_mask,
                              self.uq_w, self.uq_slot, self.uq_count)
             ex = lay['experts']
-            ext.moe_gateup_mr(ex['gu_packed'], ex['gu_off'], ex['gu_su'], ex['gu_sv'],
-                              sg[1024], self.xrot_m, self.uq_ids, self.uq_mask, self.uq_count,
-                              ex['rate_of'], self.y_gu_u, eng.lut7, eng.lut10, M)
+            gm = ext.moe_gateup_mr_legacy if getattr(eng, 'mr_legacy', False) else ext.moe_gateup_mr
+            gm(ex['gu_packed'], ex['gu_off'], ex['gu_su'], ex['gu_sv'],
+               sg[1024], self.xrot_m, self.uq_ids, self.uq_mask, self.uq_count,
+               ex['rate_of'], self.y_gu_u, eng.lut7, eng.lut10, M)
             ext.moe_prep_mr(self.y_gu_u, ex['dn_sv'], sg[512], self.uq_ids, self.uq_mask,
                             self.uq_count, self.xr_u, M)
-            ext.moe_down_mr(ex['dn_packed'], ex['dn_off'], ex['dn_su'], sg[2048], self.xr_u,
-                            self.uq_ids, self.uq_mask, self.uq_w, self.uq_slot, self.uq_count,
-                            ex['rate_of'], self.y_part_m, eng.lut7, eng.lut10, M)
+            dm = ext.moe_down_mr_legacy if getattr(eng, 'mr_legacy', False) else ext.moe_down_mr
+            dm(ex['dn_packed'], ex['dn_off'], ex['dn_su'], sg[2048], self.xr_u,
+               self.uq_ids, self.uq_mask, self.uq_w, self.uq_slot, self.uq_count,
+               ex['rate_of'], self.y_part_m, eng.lut7, eng.lut10, M)
             ext.dense_mr(sdm['packed'], sdm['su'], self.xrot_act_m, sdm['sv'], self.part_sd,
                          eng.lut10, 2048, 512, self._sk(sdm['sk'], 4), M)
             ext.moe_shared_epi_combine_mr(self.part_sd, sdm['su'], sg[2048], self.y_part_m,

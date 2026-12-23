@@ -126,7 +126,7 @@ class Qwen4DFlashSession:
         eng.last_dflash_taps = None
         # Long-context prefill: temporarily offload draft weights (~0.79 GiB) so the
         # 32K INT4 engine prefill fits headroom; reload + recapture draft graph after.
-        long_prefill = len(ids) >= 4096
+        long_prefill = len(ids) >= 4096 or bool(getattr(self.eng, '_dflash_prefill_offload', False))
         seg_eff = None
         if self.mtp is None:
             seg_eff = int(segment_size) if segment_size else (1024 if long_prefill else None)

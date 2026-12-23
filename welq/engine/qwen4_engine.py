@@ -240,7 +240,7 @@ class Qwen4Engine:
         self._offload_gu_offs = []; self._offload_dn_offs = []
         self._offload_li = 0
         self._head_alias = bool(self._offload_cfg.prefill_head_alias
-                                and not self.safe_format)
+                                and not self._offload_active)
         self._head_bytes_total = 0
         self._embed_pin = None; self._lm_pin = None; self._lm_payload_bytes = 0
         self.offload = None
@@ -312,11 +312,35 @@ class Qwen4Engine:
             nl = load_struct_safetensors(self.ckpt_dir / 'non_layer.safetensors')
             self._non_layer_cache = nl
             embed_t = nl['embed_tokens']
-            self.embed = embed_t.view(torch.int16).to(dev).contiguous()
             lm_meta, lm_payload, lm_scales = load_lm_head_safe(self.ckpt_dir)
             self.V = int(lm_meta['rows']); self.Hdim = int(lm_meta['cols'])
-            self.lm_payload = lm_payload.to(dev).contiguous()
-            self.lm_scales = lm_scales.to(torch.float16).to(dev).contiguous()
+            if self._head_alias:
+                from welq.engine.offload.hip_ext import PinnedArena
+                emb_bytes = int(embed_t.numel() * 2)
+                self._embed_pin = PinnedArena(emb_bytes)
+                emb_raw = np.ascontiguousarray(embed_t.contiguous().view(torch.uint16).numpy()).view(np.uint8).reshape(-1)
+                np.copyto(self._embed_pin.np, emb_raw)
+                pb = int(lm_meta['payload_bytes'])
+                self._lm_payload_bytes = pb
+                self._lm_pin = PinnedArena(pb + int(self.V) * 2)
+                pay_raw = np.ascontiguousarray(lm_payload.reshape(-1).numpy(), dtype=np.uint8)
+                scl_raw = np.ascontiguousarray(lm_scales.contiguous().view(torch.uint8).numpy(), dtype=np.uint8)
+                assert pay_raw.size == pb and scl_raw.size == int(self.V) * 2, (pay_raw.size, pb, scl_raw.size)
+                self._lm_pin.np[:pb] = pay_raw
+                self._lm_pin.np[pb:pb + int(self.V) * 2] = scl_raw
+                self._head_bytes_total = emb_bytes + pb + int(self.V) * 2
+                if not self._offload_active:
+                    import ctypes
+                    _u16 = np.ctypeslib.as_array(
+                        (ctypes.c_uint16 * (emb_bytes // 2)).from_address(self._embed_pin.ptr))
+                    self.embed = torch.from_numpy(_u16.reshape(-1, 2048).view(np.int16))
+                else:
+                    self.embed = None
+                self.lm_payload = None; self.lm_scales = None
+            else:
+                self.embed = embed_t.view(torch.int16).to(dev).contiguous()
+                self.lm_payload = lm_payload.to(dev).contiguous()
+                self.lm_scales = lm_scales.to(torch.float16).to(dev).contiguous()
         else:
             emb_mm = np.memmap(str(self.ckpt_dir / 'embed_tokens.bin'), dtype=np.uint16, mode='r', shape=(248320, 2048))
             lm_meta = json.load(open(self.ckpt_dir / 'lm_head_meta.json'))
@@ -399,6 +423,7 @@ class Qwen4Engine:
             self._non_layer_cache = None
         # ---- layers ----
         self.layers = []
+        self._has_new_rates = False
         self._dummy_gk = None
         if self.qsa_indexer_dtype != 'fp32':
             self._dummy_gk = torch.zeros((1, 128), dtype=torch.float32, device=dev)
@@ -584,6 +609,7 @@ class Qwen4Engine:
             if verbose and (L % 8 == 7 or L == 39):
                 print(f'[q4native] loaded L{L} wall {time.time()-self.t0:.1f}s vram {torch.cuda.memory_allocated()/2**30:.3f} GiB', flush=True)
         assert self.ple_meta is not None
+        self.mr_legacy = not self._has_new_rates
         # WELQ-Engram-v2 storage backend (exp137):
         #   ram  : one contiguous anonymous host buffer (direct pointer gather, zero syscalls)
         #   nvme : os.preadv(row) on a POSIX_FADV_RANDOM fd (zero extra host RAM)
@@ -788,12 +814,15 @@ class Qwen4Engine:
 
     def _pack_experts(self, ex, L):
         exp_cfg = [('2.0', (4, 0, 10, 128)), ('2.5', (5, 0, 9, 1024)), ('3.0', (6, 0, 8, 1024)),
-                   ('2.75', (5, 6, 10, 1024))]
+                   ('2.75', (5, 6, 10, 1024)), ('4.0', (8, 0, 8, 1024)),
+                   ('3.5', (7, 0, 8, 1024)), ('2.25', (4, 5, 10, 1024))]
         allowed = [x[0] for x in exp_cfg]
         rates = sorted(ex['gateup'].keys(), key=lambda s: float(s))
         rates_dn = sorted(ex['down'].keys(), key=lambda s: float(s))
         assert rates == rates_dn, (L, rates, rates_dn)
         assert all(r in allowed for r in rates), (L, rates)
+        if any(str(r) not in ('2.0', '2.5', '3.0') for r in rates):
+            self._has_new_rates = True
         def pack_dir(direction, rt, M, N, su_len, sv_len):
             rate_of = torch.full((256,), -1, dtype=torch.int8)
             offs = [0] * 256; parts = []
