@@ -491,13 +491,18 @@ def main(argv=None):
             elif _a.startswith('--checkpoint='):
                 ck = _a.split('=', 1)[1]
         if ck and Path(ck).exists():
+            fam = None
             try:
                 from welq.models.registry import detect_model_family
-                if detect_model_family(ck) == 'nemotron_h':
-                    from welq.engine.nemotron_cli import run_main, serve_main
-                    return serve_main(rest) if cmd == 'serve' else run_main(rest)
+                fam = detect_model_family(ck)
             except Exception:
-                pass
+                fam = None
+            if fam == 'nemotron_h':
+                from welq.engine.nemotron_cli import run_main, serve_main
+                return serve_main(rest) if cmd == 'serve' else run_main(rest)
+            if fam == 'nemochonk':
+                from welq.engine.nemochonk_cli import run_main, serve_main
+                return serve_main(rest) if cmd == 'serve' else run_main(rest)
     if cmd == 'convert':
         ap = argparse.ArgumentParser(prog='welq convert', description='Stream legacy .pt checkpoint to zero-pickle safetensors directory')
         ap.add_argument('--src', required=True)

@@ -63,6 +63,7 @@ def tensor_meta(header_entry: dict) -> dict:
 
 # ---------------- multi-architecture runtime dispatch (exp138) ----------------
 MODEL_FAMILIES = ('qwen4_moe', 'muse_glimmer_dense', 'nemotron_h')
+_EXTRA_MODEL_FAMILIES = ('nemochonk',)
 
 
 def detect_model_family(checkpoint_dir) -> str:
@@ -73,9 +74,17 @@ def detect_model_family(checkpoint_dir) -> str:
     if p.exists():
         fam = json.loads(p.read_text()).get('model_family')
         if fam:
-            if fam not in MODEL_FAMILIES:
+            if fam not in MODEL_FAMILIES and fam not in _EXTRA_MODEL_FAMILIES:
                 raise ValueError(f'unknown model_family {fam!r} in {p}')
             return str(fam)
+    cp = Path(checkpoint_dir) / 'config.json'
+    if cp.exists():
+        try:
+            mt = json.loads(cp.read_text()).get('model_type')
+            if mt in ('nemochonk', 'nemochonk_text'):
+                return 'nemochonk'
+        except Exception:
+            pass
     return 'qwen4_moe'
 
 
@@ -87,6 +96,14 @@ def load_family_tokenizer(checkpoint_dir, model_dir=None):
         from transformers import AutoTokenizer
         cfg = json.loads((Path(checkpoint_dir) / 'welq_config.json').read_text())
         tdir = Path(model_dir) if model_dir else (Path(checkpoint_dir) / cfg.get('tokenizer_subdir', 'tokenizer'))
+        return AutoTokenizer.from_pretrained(str(tdir), trust_remote_code=True), tdir
+    if fam == 'nemochonk':
+        from transformers import AutoTokenizer
+        if model_dir:
+            tdir = Path(model_dir)
+        else:
+            cand = Path(checkpoint_dir) / 'tokenizer'
+            tdir = cand if cand.exists() else Path(checkpoint_dir)
         return AutoTokenizer.from_pretrained(str(tdir), trust_remote_code=True), tdir
     from welq.eval.qwen4_chat import load_qwen4_tokenizer
     from welq.engine.qwen4_engine import resolve_model_dir
@@ -102,5 +119,8 @@ def create_engine(checkpoint_dir, **kwargs):
     if fam == 'nemotron_h':
         from welq.engine.nemotron_engine import NemotronEngine
         return NemotronEngine(checkpoint_dir, **kwargs), fam
+    if fam == 'nemochonk':
+        from welq.engine.nemochonk_engine import NemoChonkEngine
+        return NemoChonkEngine(checkpoint_dir, **kwargs), fam
     from welq.engine.qwen4_engine import Qwen4Engine
     return Qwen4Engine(checkpoint_dir, **kwargs), fam

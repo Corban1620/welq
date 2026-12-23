@@ -1691,6 +1691,9 @@ def main(argv=None):
     if detect_model_family(args.checkpoint) == 'muse_glimmer_dense':
         from welq.engine.muse_server import run_muse_server
         return run_muse_server(args)
+    if detect_model_family(args.checkpoint) == 'nemochonk':
+        from welq.engine.nemochonk_server import run_nemochonk_server
+        return run_nemochonk_server(args)
     srv = WELQServer(args)
     srv.run()
     return 0

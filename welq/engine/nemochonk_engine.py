@@ -1,0 +1,1641 @@
+"""Native gfx1201 NemoChonk-Nano-95B-A7B decode engine (exp146).
+
+FP32-activation semantics matching welq/models/nemochonk.py / the exact FP32 decoded
+reference:
+  * WELQ4 dense matrices: packed Col256 on GPU via welq/kernels/gemv_col256.hip
+    (launch_dense_multi_tb hash-LUT path, su_scaled = su*Delta, sv, deterministic signs).
+  * INT8/INT6 dense matrices: row-symmetric packed on GPU, native row GEMV kernels.
+  * Routed experts: packed 2.0/2.5/3.0 bpw permuted direct LDS64 layout in an existing
+    --offload subsystem host arena / Tier-3 disk pack with an adaptive per-(rate1,rate2)
+    GPU cache; per-expert GEMV via launch_dense_lds64 (MR=1) / lds64_mr (prefill).
+  * GDP token step / prefill scan, SparseMQA NoPE attention + DSA Lightning Indexer
+    score/top-2048 mask: welq/kernels/nemochonk_decode.hip.
+  * lm_head: int6 row-symmetric native GEMV (BF16-rounded decoded weight semantics),
+    FP32 logits.
+"""
+from __future__ import annotations
+
+import gc
+import json
+import math
+import os
+import resource
+import time
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+from safetensors import safe_open
+
+from welq.codebooks.col256 import build_lut
+from welq.engine.offload.arena import LayerLayout, HostArena, DiskPackWriter
+from welq.engine.offload.backend import RamExpertSource, DiskExpertSource
+from welq.engine.offload.cache import PerRateCache
+from welq.quant.moe_quant import deterministic_signs, choose_blk, had_cols_block, had_rows_block
+from welq.quant.nemochonk_packed import (
+    decode_int6_packed,
+    decode_int8_packed,
+    decode_welq_packed_float,
+    read_layer_file,
+)
+from welq.quant.muse_packed import build_direct_pair_table
+from welq.kernels.col256_gemv import get_gemv_ext as _get_gemv_ext
+from welq.engine.nemochonk_kernels import get_nemochonk_ext
+from welq.models.nemochonk import NemoChonkTextConfig, parse_hybrid_layer_pattern
+
+ROOT = Path(__file__).resolve().parents[2]
+DEV = torch.device('cuda:0')
+HIDDEN = 3072
+VOCAB = 262144
+N_LAYERS = 40
+N_EXPERTS = 512
+DTOT = 16896
+DQ = 3072
+DK = 9216
+DV = 4608
+DO = 1536
+
+_HELPERS = {}
+
+
+def _select_cfg(M: int, N: int, weight_bytes: int, MR: int = 1, direct: bool = True):
+    """Warp-occupancy based split-K/grid choice (matches MuseEngine)."""
+    key = (M, N, weight_bytes, MR, direct)
+    if key in _HELPERS:
+        return _HELPERS[key]
+    nt = M // 256; ncg = N // 8
+    P = 64 * 8
+    best = None
+    maxsk = min(64, max(8, ncg // 2))
+    for sk in range(8, maxsk + 1):
+        total = nt * sk
+        waves = (total + P - 1) // P
+        eff = total / float(P * waves) if total > 0 else 0.0
+        part = sk * M * 4 * 2 * max(1, MR)
+        cost = 1.0 / max(eff, 1e-6) + 1.0 * (part / max(1, weight_bytes)) + 1e-4 * sk
+        if best is None or cost < best[0]:
+            grid = max(1, (total + 7) // 8)
+            best = (cost, sk, grid)
+    res = (best[1], best[2]) if best else (16, 64)
+    _HELPERS[key] = res
+    return res
+
+
+def _load_layer_info(path: Path) -> Dict[str, Any]:
+    with safe_open(str(path), framework='pt', device='cpu') as f:
+        md = dict(f.metadata() or {})
+    return json.loads(md['info'])
+
+
+def _rss_gib() -> float:
+    try:
+        pages = int(open('/proc/self/statm').read().split()[1])
+        return pages * 4096 / (1024.0 ** 3)
+    except Exception:
+        return 0.0
+
+
+class _FallbackArena(LayerLayout):
+    """Pageable CPU fallback arena when pinned host allocation is unavailable."""
+
+    def __init__(self, layer_spans):
+        super().__init__(layer_spans)
+        self.buffer = torch.empty(self.total_bytes, dtype=torch.uint8)
+
+    def write_packed(self, L, gu_np, dn_np):
+        ug = torch.from_numpy(np.ascontiguousarray(gu_np).view(np.uint8).reshape(-1).copy())
+        ud = torch.from_numpy(np.ascontiguousarray(dn_np).view(np.uint8).reshape(-1).copy())
+        og = self.layer_off_gu[L]; od = self.layer_off_dn[L]
+        self.buffer[og:og + ug.numel()].copy_(ug)
+        self.buffer[od:od + ud.numel()].copy_(ud)
+
+    def free(self):
+        self.buffer = None
+
+
+class _NemoExpertSource:
+    """Unified range-copy source over pinned/pageable RAM or Tier-3 disk pack."""
+
+    def __init__(self, kind: str, backing, max_chunk_bytes: int):
+        self.kind = kind
+        self.inner = None
+        self.buf = None
+        if kind == 'disk':
+            self.inner = DiskExpertSource(backing, max_chunk_bytes=max_chunk_bytes,
+                                          ring_slots=32)
+        elif kind == 'pinned':
+            self.inner = RamExpertSource(backing)
+        else:
+            self.buf = backing.buffer
+
+    def copy_range_to_gpu(self, dst: torch.Tensor, dst_byte_off: int,
+                          src_byte_off: int, nbytes: int, stream_ptr: int = 0):
+        nbytes = int(nbytes)
+        if nbytes <= 0:
+            return
+        if self.inner is not None:
+            if self.kind == 'pinned':
+                self.inner.pinned.copy_h2d(dst, dst_byte_off, src_byte_off, nbytes, stream_ptr)
+            else:
+                self.inner.copy_range_to_gpu(dst, dst_byte_off, src_byte_off, nbytes, stream_ptr)
+            self.inner.n_reads += 1
+            self.inner.n_bytes += nbytes
+        else:
+            src = self.buf[src_byte_off:src_byte_off + nbytes]
+            dst[dst_byte_off:dst_byte_off + nbytes].copy_(src)
+
+    def close(self):
+        if self.inner is not None and hasattr(self.inner, 'close'):
+            try:
+                self.inner.close()
+            except Exception:
+                pass
+
+
+class NemoChonkOffload:
+    """Adaptive per-(rate1,rate2) GPU cache over a host arena / Tier-3 disk expert store."""
+
+    def __init__(self, cfg, mode: str, scan: dict, layout: LayerLayout, source: _NemoExpertSource,
+                 base_reserved_bytes: int, verbose: bool = False):
+        self.cfg = cfg
+        self.mode = mode
+        self.scan = scan
+        self.layout = layout
+        self.source = source
+        self.device = DEV
+        self.combos = scan['combos']
+        self.rates_of_layer = scan['rates_of_layer']
+        self.n_layers = self.rates_of_layer.shape[0]
+        self.n_experts = N_EXPERTS
+        self.layer_to_moe = scan['layer_to_moe']
+        self.off_w1 = scan['off_w1']
+        self.off_w2 = scan['off_w2']
+        self.combo_of_layer = scan['combo_of_layer']
+        budget = cfg.budget_bytes
+        if budget is None:
+            props = torch.cuda.get_device_properties(self.device)
+            budget = int(props.total_memory * 0.85)
+        self.budget_bytes = int(budget)
+        self.base_reserved_bytes = int(base_reserved_bytes)
+        margin = 2 * 1024 * 1024 * 1024
+        cache_budget = int(budget - base_reserved_bytes - margin)
+        if cache_budget < 256 * 1024 * 1024:
+            margin = 192 * 1024 * 1024
+            cache_budget = int(budget - base_reserved_bytes - margin)
+        self.cache_budget = cache_budget
+        pol = str(getattr(cfg, 'policy', None) or os.environ.get('WELQ_OFFLOAD_POLICY', 'adaptive')).lower()
+        self.policy = 'static' if pol == 'static' else 'adaptive'
+        self.cache = PerRateCache(
+            self.combos, self.n_layers, self.n_experts, self.rates_of_layer,
+            cache_budget, seed_scores=scan['seed_scores'], device=self.device,
+            adaptive=(self.policy != 'static'), decay=cfg.decay, admit_margin=cfg.admit_margin,
+            scratch_per_dir=8)
+        self.copy_stream = torch.cuda.Stream()
+        self.copy_event = torch.cuda.Event()
+        self.cache_words = self.cache.cache.view(torch.uint32)
+        self._preload_seed_slots()
+        self.stats = dict(mode=self.mode, policy=self.policy, budget_bytes=self.budget_bytes,
+                          base_reserved_bytes=self.base_reserved_bytes,
+                          cache_bytes=int(self.cache.total_bytes),
+                          cache_fraction=round(self.cache.total_bytes / float(layout.total_bytes), 4))
+        if verbose:
+            print(f'[nemochonk.offload] mode={self.mode} policy={self.policy} '
+                  f'budget={self.budget_bytes/2**30:.2f}GiB base={self.base_reserved_bytes/2**30:.2f}GiB '
+                  f'cache={self.cache.total_bytes/2**30:.2f}GiB slots={self.cache.n_slots.tolist()}', flush=True)
+
+    def _src_off(self, moe_li: int, eid: int, direction: str) -> int:
+        if direction == 'w1':
+            return int(self.layout.layer_off_gu[moe_li] + int(self.off_w1[moe_li][eid]))
+        return int(self.layout.layer_off_dn[moe_li] + int(self.off_w2[moe_li][eid]))
+
+    def _preload_seed_slots(self):
+        st = torch.cuda.current_stream().cuda_stream
+        n = 0
+        for r in range(self.cache.nrates):
+            g = self.combos[r]
+            for sl in range(int(self.cache.n_slots[r])):
+                Lm = int(self.cache.slot_L[r][sl]); E = int(self.cache.slot_E[r][sl])
+                if Lm < 0:
+                    continue
+                src_u = self._src_off(Lm, E, 'w1')
+                src_d = self._src_off(Lm, E, 'w2')
+                dst_u = self.cache.gu_word_offset(r, sl) * 4
+                dst_d = self.cache.dn_word_offset(r, sl) * 4
+                self.source.copy_range_to_gpu(self.cache.cache, dst_u, src_u, int(g['gu_bytes']), st)
+                self.source.copy_range_to_gpu(self.cache.cache, dst_d, src_d, int(g['dn_bytes']), st)
+                n += 1
+        torch.cuda.current_stream().synchronize()
+        self.preloaded_slots = n
+
+    def begin_decode_token(self):
+        self.cache.set_decode(True)
+        self.cache.begin_decode_token()
+
+    def begin_prefill(self):
+        self.cache.set_decode(False)
+
+    def prepare_decode_layer(self, L: int, ids: List[int]):
+        """Returns per-id (gu_word_off, dn_word_off) after copying any misses, plus stats."""
+        moe_li = self.layer_to_moe[L]
+        prep = self.cache.prepare_layer(moe_li, ids, cpu_cap=0, allow_swap=True)
+        misses = prep['misses']
+        if misses:
+            st = self.copy_stream.cuda_stream
+            for m in misses:
+                eid = int(m['eid'])
+                r = int(m['rate'])
+                g = self.combos[r]
+                self.source.copy_range_to_gpu(self.cache.cache, m['gu_byte'],
+                                              self._src_off(moe_li, eid, 'w1'),
+                                              int(g['gu_bytes']), st)
+                self.source.copy_range_to_gpu(self.cache.cache, m['dn_byte'],
+                                              self._src_off(moe_li, eid, 'w2'),
+                                              int(g['dn_bytes']), st)
+            self.copy_event.record(self.copy_stream)
+            torch.cuda.current_stream().wait_event(self.copy_event)
+        miss_map = {int(m['ae']): (int(m['gu_byte']) // 4, int(m['dn_byte']) // 4) for m in misses}
+        out = []
+        for ae, eid in enumerate(ids):
+            r = int(self.rates_of_layer[moe_li, eid])
+            if prep['decisions'][ae] == 0:
+                slot = int(self.cache.owner_slot[moe_li, eid])
+                out.append((self.cache.gu_word_offset(r, slot),
+                            self.cache.dn_word_offset(r, slot)))
+            else:
+                out.append(miss_map[ae])
+        return out, prep
+
+    def fetch_prefill_expert(self, L: int, eid: int) -> Tuple[int, int]:
+        """Copy one expert's packed w1/w2 bytes to the staging buffers for prefill."""
+        moe_li = self.layer_to_moe[L]
+        r = int(self.rates_of_layer[moe_li, eid])
+        g = self.combos[r]
+        self.cache.stats['prefill_accesses'] += 1
+        st = torch.cuda.current_stream().cuda_stream
+        self.source.copy_range_to_gpu(self._prefill_w1_buf, 0, self._src_off(moe_li, eid, 'w1'),
+                                      int(g['gu_bytes']), st)
+        self.source.copy_range_to_gpu(self._prefill_w2_buf, 0, self._src_off(moe_li, eid, 'w2'),
+                                      int(g['dn_bytes']), st)
+        return 0, 0
+
+    def stats_summary(self) -> dict:
+        s = dict(self.stats)
+        cs = self.cache.summary()
+        s.update(cs)
+        hits = int(cs.get('hits', 0)); misses = int(cs.get('misses', 0))
+        s['n_hits'] = hits
+        s['n_misses'] = misses
+        s['adaptive_hit_pct'] = round(100.0 * hits / max(1, hits + misses), 3)
+        s['source_bytes'] = int(getattr(self.source.inner, 'n_bytes', 0) or 0)
+        s['source_reads'] = int(getattr(self.source.inner, 'n_reads', 0) or 0)
+        return s
+
+    def close(self):
+        self.source.close()
+
+
+class NemoChonkEngine:
+    def __init__(self, ckpt_dir, max_ctx=32768, kv_dtype='bf16', verbose=False,
+                 offload='none', vram_budget_gb=None, ram_budget_gb=None,
+                 offload_cpu_threads=0, prefill_head_alias=False, engram_direct_io=False,
+                 offload_experts=None, offload_admit_margin=0.0, offload_policy=None,
+                 build_dir=None, kernel_build_dir=None, gemv_build_root=None,
+                 tokenizer_dir=None, prefill_chunk_size=2048, **kwargs):
+        t0 = time.time()
+        self.ckpt = Path(ckpt_dir)
+        self.verbose = bool(verbose)
+        self.wcfg = json.loads((self.ckpt / 'welq_config.json').read_text())
+        if self.wcfg.get('model_family') != 'nemochonk':
+            raise ValueError(f"expected model_family='nemochonk', got {self.wcfg.get('model_family')!r}")
+        self.cfg = NemoChonkTextConfig.from_dict(self.wcfg['config'])
+        self.specs = self.cfg.layer_specs
+        self.n_layers = len(self.specs)
+        assert self.n_layers == N_LAYERS
+        self.dev = DEV
+        self.max_ctx = int(max_ctx)
+        self.kv_dtype = str(kv_dtype)
+        if self.kv_dtype not in ('bf16', 'fp8', 'int4', 'fp32'):
+            raise ValueError(f'unsupported kv_dtype {kv_dtype!r}')
+        self.kv_mode = {'bf16': 0, 'fp8': 1, 'int4': 2, 'fp32': 3}[self.kv_dtype]
+        self.tokenizer_dir = Path(tokenizer_dir) if tokenizer_dir else (
+            self.ckpt / self.wcfg.get('tokenizer_subdir', 'tokenizer'))
+        self._offload_cfg = _offload_config(offload, vram_budget_gb, ram_budget_gb,
+                                            offload_cpu_threads, prefill_head_alias,
+                                            engram_direct_io, offload_experts,
+                                            offload_admit_margin, offload_policy)
+        req_mode = str(offload or 'none').lower()
+        if req_mode not in ('none', 'auto', 'hybrid', 'pcie', 'disk'):
+            raise ValueError(f'unsupported offload mode {offload!r}')
+        self.offload_mode = req_mode
+        self.offload = None
+        self._source = None
+        self._arena = None
+        self._store = None
+        self.ext = get_nemochonk_ext(kernel_build_dir or build_dir)
+        gemv_root = Path(gemv_build_root) if gemv_build_root else Path(
+            os.environ.get('WELQ_GEMV_BUILD_DIR', str(ROOT / '.welq_build' / 'nemochonk_gemv')))
+        self.gemv = {7: _get_gemv_ext(1 << 7, str(gemv_root / 'l7')),
+                     10: _get_gemv_ext(1 << 10, str(gemv_root / 'l10'))}
+        self.luts_u16 = {}
+        self.luts_f32 = {}
+        for nl in (128, 1024):
+            self.luts_u16[nl] = torch.from_numpy(
+                np.ascontiguousarray(build_lut(nl).view(np.uint16).copy())).to(self.dev).contiguous()
+            self.luts_f32[nl] = torch.from_numpy(
+                np.ascontiguousarray(build_lut(nl).astype('float32').copy())).to(self.dev).contiguous()
+        self.tabs_direct = {nl: build_direct_pair_table(nl).to(self.dev).contiguous()
+                            for nl in (128, 1024)}
+        # deterministic signs (seed 42) for all matrix dims used by WELQ
+        self.signs = {}
+        for n in (768, 1536, 3072, 4096, 4096, 4608, 9216, 12288, 256):
+            if n not in self.signs:
+                self.signs[n] = deterministic_signs(n, 42, self.dev).float().contiguous()
+        # buffers
+        self.partials = torch.empty(2_000_000, dtype=torch.float32, device=self.dev)
+        self.xrot_buf = torch.empty(8 * 12288 + 256, dtype=torch.float32, device=self.dev)
+        self.xp_buf = torch.empty(8 * (12288 // 2) + 16, dtype=torch.int32, device=self.dev)
+        self.dequant_scratch = torch.empty(12288 * 3072 + 1024, dtype=torch.float16, device=self.dev)
+        self.sa_scores = torch.empty(self.max_ctx, dtype=torch.float32, device=self.dev)
+        self.sa_keep = torch.empty(self.max_ctx, dtype=torch.uint8, device=self.dev)
+        self.attn_buf = torch.empty(4096, dtype=torch.float32, device=self.dev)
+        self.out_expert = torch.empty(8 * 4096, dtype=torch.float32, device=self.dev)
+        self.out_expert2 = torch.empty(8 * 4096, dtype=torch.float32, device=self.dev)
+        self._empty_u8 = torch.empty(0, dtype=torch.uint8, device=self.dev)
+        self._empty_f32 = torch.empty(0, dtype=torch.float32, device=self.dev)
+        self._tok_buf = torch.zeros(1, dtype=torch.int32, device=self.dev)
+        self._pending_tok = 0
+        self.graph = None
+        self.captured = False
+        self.logits = torch.zeros(VOCAB, dtype=torch.float32, device=self.dev)
+        self.pos = 0
+        self.prefill_chunk_size = int(prefill_chunk_size)
+        self.taps = None
+        self._prefill_active = False
+        self.last_prefill_s = 0.0
+
+        # ---- pre-scan layer files: expert layout / offload scan ----
+        layer_paths = [self.ckpt / f'layer_{L:02d}.safetensors' for L in range(self.n_layers)]
+        missing = [str(p) for p in layer_paths if not p.exists()]
+        if missing:
+            raise FileNotFoundError(f'checkpoint incomplete; missing {len(missing)} layer files e.g. {missing[:3]}')
+        layer_infos = [_load_layer_info(p) for p in layer_paths]
+        self.scan = self._prescan(layer_infos)
+        n_expert_bytes = int(self.scan['layout'].total_bytes)
+        # reusable prefill batch buffers
+        self._pb_max_rows = 64
+        self._pb_xrot = torch.empty(self._pb_max_rows * 4096, dtype=torch.float32, device=self.dev)
+        self._pb_xp = torch.empty(self._pb_max_rows * (4096 // 2), dtype=torch.uint32, device=self.dev)
+        max_part = 0
+        for c in self.scan['combos']:
+            for dn_ in ('w1', 'w2'):
+                wm = c[dn_]
+                max_part = max(max_part, self._pb_max_rows * int(wm['sk8']) * int(wm['M']))
+        self._pb_part = torch.empty(max_part, dtype=torch.float32, device=self.dev)
+        self._pb_out = {}
+
+        # ---- decide offload mode / prepare store ----
+        req = str(offload or 'none').lower()
+        if req == 'none':
+            props = torch.cuda.get_device_properties(self.dev)
+            if n_expert_bytes > int(props.total_memory * 0.70):
+                raise RuntimeError(
+                    f'--offload none cannot fit NemoChonk experts ({n_expert_bytes/2**30:.2f} GiB) '
+                    f'in {props.total_memory/2**30:.1f} GiB VRAM; use --offload hybrid/auto')
+            self._offload_active = False
+        else:
+            self._offload_active = True
+            self.offload_mode = 'hybrid' if req == 'auto' else req
+            ram_b = self._offload_cfg.ram_budget_bytes
+            if self._offload_cfg.mode == 'disk':
+                exp_path = (_offload_exp_path(self._offload_cfg, self.ckpt))
+                self.scan['experts_path'] = str(exp_path)
+                if exp_path.exists() and exp_path.stat().st_size == self.scan['layout'].total_bytes:
+                    self._store = None
+                else:
+                    self._store = DiskPackWriter(self.scan['layout'], exp_path)
+            else:
+                if ram_b is not None and n_expert_bytes > ram_b:
+                    raise RuntimeError(f'expert arena {n_expert_bytes/2**30:.2f} GiB > --ram-budget-gb '
+                                       f'{self._offload_cfg.ram_budget_gb}')
+                try:
+                    self._arena = HostArena(list(self.scan['layout'].layer_spans))
+                except Exception as e:
+                    if verbose:
+                        print(f'[nemochonk_engine] pinned arena failed ({type(e).__name__}: {e}); '
+                              f'using pageable CPU arena', flush=True)
+                    self._arena = _FallbackArena(self.scan['layout'].layer_spans)
+        self._prefill_w1_buf = torch.empty(max(c['gu_bytes'] for c in self.scan['combos']),
+                                           dtype=torch.uint8, device=self.dev)
+        self._prefill_w2_buf = torch.empty(max(c['dn_bytes'] for c in self.scan['combos']),
+                                           dtype=torch.uint8, device=self.dev)
+
+        # ---- non-layer weights ----
+        self._load_nonlayer()
+        # ---- layers ----
+        self.layers = []
+        self._moe_layer_count = 0
+        for L in range(self.n_layers):
+            self._load_layer(L, layer_paths[L], layer_infos[L])
+            if verbose and (L + 1) % 8 == 0:
+                print(f'[nemochonk_engine] loaded {L+1}/40 wall {time.time()-t0:.1f}s '
+                      f'vram {torch.cuda.memory_allocated()/2**30:.2f} GiB rss {_rss_gib():.2f} GiB',
+                      flush=True)
+        # ---- finish arena/disk + create adaptive cache ----
+        if self._store is not None:
+            self._store.close()
+            self._store = None
+        gc.collect(); torch.cuda.synchronize(); torch.cuda.empty_cache()
+        if self._offload_active:
+            layout = self.scan['layout']
+            if self.offload_mode == 'disk':
+                src = _NemoExpertSource('disk', self.scan['experts_path'],
+                                        max_chunk_bytes=max(max(c['gu_bytes'] for c in self.scan['combos']),
+                                                            max(c['dn_bytes'] for c in self.scan['combos'])))
+            else:
+                if isinstance(self._arena, HostArena):
+                    src = _NemoExpertSource('pinned', self._arena,
+                                            max_chunk_bytes=layout.max_layer_bytes)
+                else:
+                    src = _NemoExpertSource('pageable', self._arena,
+                                            max_chunk_bytes=layout.max_layer_bytes)
+            self._source = src
+            base_reserved = int(torch.cuda.memory_reserved())
+            try:
+                self.offload = NemoChonkOffload(self._offload_cfg, self.offload_mode, self.scan,
+                                                layout, src, base_reserved, verbose=verbose)
+            except Exception:
+                if self.offload_mode == 'disk' and self._offload_cfg.vram_budget_gb is not None:
+                    raise
+                raise
+            # attach prefill scratch hooks into offload for fetch_prefill_expert
+            self.offload._prefill_w1_buf = self._prefill_w1_buf
+            self.offload._prefill_w2_buf = self._prefill_w2_buf
+        if verbose:
+            print(f'[nemochonk_engine] ready {time.time()-t0:.1f}s vram '
+                  f'{torch.cuda.memory_allocated()/2**30:.2f} GiB reserved '
+                  f'{torch.cuda.memory_reserved()/2**30:.2f} GiB rss {_rss_gib():.2f} GiB', flush=True)
+        self.load_s = round(time.time() - t0, 2)
+        self.reset_state()
+
+    # ------------------------------------------------------------------ scan
+    def _prescan(self, layer_infos: List[dict]) -> dict:
+        infos = layer_infos
+        moe_Ls = [L for L in range(self.n_layers) if self.specs[L]['ffn_type'] == 'moe']
+        layer_to_moe = {L: i for i, L in enumerate(moe_Ls)}
+        combo_map = {}
+        combos = []
+        rates_of_layer = np.zeros((len(moe_Ls), N_EXPERTS), dtype=np.int32)
+        spans = []
+        off_w1 = []
+        off_w2 = []
+        combo_of_layer = []
+        for mi, L in enumerate(moe_Ls):
+            info = infos[L]
+            exp = info['experts']
+            # per direction: map eid -> rate group
+            gmap = {'w1': {}, 'w2': {}}
+            grp_bytes = {}
+            for d, (M, N) in (('w1', (4096, 768)), ('w2', (768, 4096))):
+                for rate_s, gi in exp[d].items():
+                    eids = list(gi['expert_ids'])
+                    k = int(gi['k']); nt = M // 256; ncg = N // 8
+                    nbytes = nt * ncg * 32 * k * 4
+                    grp_bytes[(d, rate_s)] = nbytes
+                    for eid in eids:
+                        gmap[d][int(eid)] = rate_s
+            # combo per expert
+            row = np.zeros(N_EXPERTS, dtype=np.int32)
+            combo_of_e = np.zeros(N_EXPERTS, dtype=np.int32)
+            for eid in range(N_EXPERTS):
+                r1 = gmap['w1'][eid]; r2 = gmap['w2'][eid]
+                if r1 not in exp['w1'] or r2 not in exp['w2']:
+                    raise RuntimeError(f'layer {L} expert {eid} missing rate group')
+                key = (r1, r2)
+                if key not in combo_map:
+                    g1 = exp['w1'][r1]; g2 = exp['w2'][r2]
+                    combo_map[key] = len(combos)
+                    combos.append(dict(
+                        name=f'{r1}/{r2}', rate1=r1, rate2=r2,
+                        gu_bytes=int(grp_bytes[('w1', r1)]),
+                        dn_bytes=int(grp_bytes[('w2', r2)]),
+                        w1=dict(M=4096, N=768, k=int(g1['k']), L=int(g1['L']), n_lut=int(g1['n_lut'])),
+                        w2=dict(M=768, N=4096, k=int(g2['k']), L=int(g2['L']), n_lut=int(g2['n_lut'])),
+                    ))
+                ci = combo_map[key]
+                row[eid] = ci
+                combo_of_e[eid] = ci
+            rates_of_layer[mi] = row
+            combo_of_layer.append(combo_of_e)
+            ow1 = np.zeros(N_EXPERTS, dtype=np.int64)
+            ow2 = np.zeros(N_EXPERTS, dtype=np.int64)
+            cur1 = 0; cur2 = 0
+            for eid in range(N_EXPERTS):
+                ow1[eid] = cur1; cur1 += grp_bytes[('w1', gmap['w1'][eid])]
+                ow2[eid] = cur2; cur2 += grp_bytes[('w2', gmap['w2'][eid])]
+            off_w1.append(ow1); off_w2.append(ow2)
+            spans.append((cur1, cur2))
+        layout = LayerLayout(spans)
+        # cache engine helper metadata on combos (sk/grid per MR for direct lds64)
+        for ci, c in enumerate(combos):
+            for d in ('w1', 'w2'):
+                wm = c[d]
+                M, N, k, L, nl = wm['M'], wm['N'], wm['k'], wm['L'], wm['n_lut']
+                wm['logn'] = 7 if nl == 128 else 10
+                wm['blk'] = choose_blk(N)
+                wbytes = (M // 256) * (N // 8) * 32 * k * 4
+                wm['sk1'], wm['grid1'] = _select_cfg(M, N, wbytes, MR=1, direct=True)
+                wm['sk8'], wm['grid8'] = _select_cfg(M, N, wbytes, MR=8, direct=True)
+        return dict(moe_Ls=moe_Ls, layer_to_moe=layer_to_moe, combos=combos,
+                    rates_of_layer=rates_of_layer, spans=spans,
+                    layout=layout, off_w1=off_w1, off_w2=off_w2,
+                    combo_of_layer=combo_of_layer,
+                    seed_scores=np.ones((len(moe_Ls), N_EXPERTS), dtype=np.float32))
+
+    # --------------------------------------------------------------- loading
+    def _load_nonlayer(self):
+        from safetensors.torch import load_file as st_load
+        ck = self.ckpt
+        emb = st_load(str(ck / 'embed_tokens.safetensors'), device='cpu')
+        self.embed_cpu = emb['embed_tokens.weight'].to('cpu', dtype=torch.bfloat16).contiguous()
+        self.embed_bf16 = None
+        assert tuple(self.embed_cpu.shape) == (VOCAB, HIDDEN)
+        del emb
+        fin = st_load(str(ck / 'final.safetensors'), device='cpu')
+        self.final_norm = fin['norm.weight'].to(self.dev, dtype=torch.float32).contiguous()
+        self.readout_logit = fin['wide_residual_readout.read_logit'].to(
+            self.dev, dtype=torch.float32).contiguous()
+        del fin
+        lm = st_load(str(ck / 'lm_head.safetensors'), device='cpu')
+        self.lm_payload = lm['lm_head.payload'].to(self.dev, dtype=torch.uint8).contiguous()
+        self.lm_scales = lm['lm_head.scales'].to(self.dev, dtype=torch.float16).contiguous()
+        assert self.lm_payload.dtype == torch.uint8
+        assert self.lm_payload.shape == (VOCAB, HIDDEN * 6 // 8), self.lm_payload.shape
+        assert self.lm_scales.shape == (VOCAB,)
+        del lm
+
+    def _load_layer(self, L: int, path: Path, info: dict):
+        raw, dense_entries, expert_groups, _info = read_layer_file(path)
+        spec = self.specs[L]
+        lay = dict(L=L, spec=spec, raw={}, dense={}, exp=None)
+        # raw exact tensors -> float32 on GPU
+        for rel, t in raw.items():
+            lay['raw'][rel] = t.to(self.dev, dtype=torch.float32).contiguous()
+        # dense entries -> GPU representations
+        for rel, e in dense_entries.items():
+            kind = e['kind']
+            if kind == 'welq':
+                M, N = int(e['M']), int(e['N'])
+                k, Lc, nl = int(e['k']), int(e['L']), int(e['n_lut'])
+                logn = 7 if nl == 128 else 10
+                delta = float(e['Delta'].float().reshape(-1)[0])
+                su_scaled = (e['su'].float().reshape(-1).to(self.dev) * delta).contiguous()
+                sv = e['sv'].float().reshape(-1).to(self.dev).contiguous()
+                packed = e['packed'].to(self.dev).contiguous()
+                sk = 16
+                de = dict(kind='welq', M=M, N=N, k=k, L=Lc, n_lut=nl, logn=logn,
+                          blk=choose_blk(N), packed=packed, su=su_scaled, sv=sv,
+                          dout=self.signs[M], din=self.signs[N], splitk=sk,
+                          lut=self.luts_u16[nl], lut_f32=self.luts_f32[nl])
+                lay['dense'][rel] = de
+            elif kind == 'int8':
+                q = e['q'].to(self.dev, dtype=torch.int8).contiguous()
+                scale = e['scale'].to(self.dev, dtype=torch.float16).reshape(-1).contiguous()
+                M, N = int(e['shape'][0]), int(e['shape'][1])
+                lay['dense'][rel] = dict(kind='int8', q=q, scale=scale, M=M, N=N)
+            elif kind == 'int6':
+                payload = e['payload'].to(self.dev, dtype=torch.uint8).contiguous()
+                scale = e['scale'].to(self.dev, dtype=torch.float16).reshape(-1).contiguous()
+                M, N = int(e['shape'][0]), int(e['shape'][1])
+                lay['dense'][rel] = dict(kind='int6', payload=payload, scale=scale, M=M, N=N)
+            else:
+                raise ValueError(kind)
+        # raw-derived concatenated conv weights for GDP
+        if spec['mixer_type'] == 'gdp':
+            qc = lay['raw']['mixer.q_conv1d']; kc = lay['raw']['mixer.k_conv1d']
+            vc = lay['raw']['mixer.v_conv1d']
+            lay['w_conv'] = torch.cat([qc, kc, vc], dim=0).contiguous()
+            lay['conv_state'] = torch.zeros((DTOT, 3), dtype=torch.float32, device=self.dev)
+            lay['recur_state'] = torch.zeros((24, 64, 128), dtype=torch.float32, device=self.dev)
+        if spec['mixer_type'] == 'sparse_mqa':
+            self._init_sa_cache(lay)
+        # experts
+        if spec['ffn_type'] == 'moe':
+            lay['exp'] = self._load_layer_experts(lay, L, expert_groups)
+        self.layers.append(lay)
+        del raw, dense_entries, expert_groups
+
+    def _init_sa_cache(self, lay):
+        ctx = self.max_ctx
+        mode = self.kv_mode
+        if mode == 0:
+            lay['kc'] = torch.zeros((ctx, 256), dtype=torch.bfloat16, device=self.dev)
+            lay['vc'] = torch.zeros((ctx, 256), dtype=torch.bfloat16, device=self.dev)
+            lay['ksc'] = None; lay['vsc'] = None
+        elif mode == 3:
+            lay['kc'] = torch.zeros((ctx, 256), dtype=torch.float32, device=self.dev)
+            lay['vc'] = torch.zeros((ctx, 256), dtype=torch.float32, device=self.dev)
+            lay['ksc'] = None; lay['vsc'] = None
+        elif mode == 1:
+            lay['kc'] = torch.zeros((ctx, 256), dtype=torch.uint8, device=self.dev)
+            lay['vc'] = torch.zeros((ctx, 256), dtype=torch.uint8, device=self.dev)
+            lay['ksc'] = None; lay['vsc'] = None
+        else:
+            lay['kc'] = torch.zeros((ctx, 128), dtype=torch.uint8, device=self.dev)
+            lay['vc'] = torch.zeros((ctx, 128), dtype=torch.uint8, device=self.dev)
+            lay['ksc'] = torch.zeros((ctx,), dtype=torch.float32, device=self.dev)
+            lay['vsc'] = torch.zeros((ctx,), dtype=torch.float32, device=self.dev)
+        lay['idxk'] = torch.zeros((ctx, 128), dtype=torch.float32, device=self.dev)
+
+    def _load_layer_experts(self, lay, L: int, expert_groups: dict) -> dict:
+        mi = self.scan['layer_to_moe'][L]
+        active = self._offload_active
+        exp = dict(
+            su1=torch.empty((N_EXPERTS, 4096), dtype=torch.float32, device=self.dev),
+            sv1=torch.empty((N_EXPERTS, 768), dtype=torch.float32, device=self.dev),
+            su2=torch.empty((N_EXPERTS, 768), dtype=torch.float32, device=self.dev),
+            sv2=torch.empty((N_EXPERTS, 4096), dtype=torch.float32, device=self.dev),
+            k1=np.zeros(N_EXPERTS, dtype=np.int32), L1=np.zeros(N_EXPERTS, dtype=np.int32),
+            nl1=np.zeros(N_EXPERTS, dtype=np.int32), logn1=np.zeros(N_EXPERTS, dtype=np.int32),
+            k2=np.zeros(N_EXPERTS, dtype=np.int32), L2=np.zeros(N_EXPERTS, dtype=np.int32),
+            nl2=np.zeros(N_EXPERTS, dtype=np.int32), logn2=np.zeros(N_EXPERTS, dtype=np.int32),
+            blk1=np.zeros(N_EXPERTS, dtype=np.int32), blk2=np.zeros(N_EXPERTS, dtype=np.int32),
+            rate1=[None] * N_EXPERTS, rate2=[None] * N_EXPERTS,
+            gid={'w1': [None] * N_EXPERTS, 'w2': [None] * N_EXPERTS},
+            gpu={'w1': {}, 'w2': {}},
+        )
+        for d, (su_key, sv_key, karr, Larr, nlarr, lognarr, blkarr, M, N, gkey) in (
+                ('w1', ('su1', 'sv1', 'k1', 'L1', 'nl1', 'logn1', 'blk1', 4096, 768, 'rate1')),
+                ('w2', ('su2', 'sv2', 'k2', 'L2', 'nl2', 'logn2', 'blk2', 768, 4096, 'rate2'))):
+            groups = expert_groups[d]
+            for rate_s, grp in groups.items():
+                ids = list(grp['expert_ids'])
+                ids_t = torch.tensor(ids, dtype=torch.long, device=self.dev)
+                delta = grp['Delta'].float().reshape(-1).to(self.dev)
+                su_sc = (grp['su'].float().to(self.dev) * delta[:, None]).contiguous()
+                sv_f = grp['sv'].float().to(self.dev).contiguous()
+                exp[su_key][ids_t] = su_sc
+                exp[sv_key][ids_t] = sv_f
+                k = int(grp['k']); Lc = int(grp['L']); nl = int(grp['n_lut'])
+                ek, eL, enl, elog, eblk = exp[karr], exp[Larr], exp[nlarr], exp[lognarr], exp[blkarr]
+                for j, eid in enumerate(ids):
+                    ek[eid] = k; eL[eid] = Lc; enl[eid] = nl
+                    elog[eid] = 7 if nl == 128 else 10
+                    eblk[eid] = choose_blk(N)
+                    exp[gkey][eid] = rate_s
+                    exp['gid'][d][eid] = (rate_s, j)
+                # permuted direct packed layout [E, nt, ncg, k, 32]
+                nt = M // 256; ncg = N // 8
+                if active and self.offload_mode == 'disk' and self._store is None:
+                    grp['packed'] = None
+                    continue
+                pk = grp['packed']
+                pk_perm = pk.reshape(-1, nt, ncg, 32, k).permute(0, 1, 2, 4, 3).contiguous()
+                grp['packed'] = None
+                del pk
+                if not active:
+                    gpu_pk = pk_perm.to(self.dev).contiguous()
+                    exp['gpu'][d][rate_s] = gpu_pk
+                else:
+                    exp[f'_pk_{d}_{rate_s}'] = pk_perm
+        if active:
+            if self.offload_mode == 'disk' and self._store is None:
+                for k in [k for k in list(exp.keys()) if k.startswith('_pk_')]:
+                    del exp[k]
+                return exp
+            # assemble layer blobs in eid order and write to arena/disk writer
+            nbytes_dir = {}
+            for d, (M, N, gkey, offkey) in (('w1', (4096, 768, 'rate1', 'w1')),
+                                            ('w2', (768, 4096, 'rate2', 'w2'))):
+                groups = expert_groups[d]
+                grp_b = {}
+                for rate_s, grp in groups.items():
+                    E = len(grp['expert_ids'])
+                    pk_perm = exp[f'_pk_{d}_{rate_s}']
+                    grp_b[rate_s] = (pk_perm.view(torch.uint8).reshape(E, -1).numpy(),
+                                     list(grp['expert_ids']))
+                total = int(sum(g[0].shape[1] * g[0].shape[0] for g in grp_b.values()))
+                blob = np.empty(total, dtype=np.uint8)
+                for rate_s, (arr, ids) in grp_b.items():
+                    # offsets were precomputed in scan
+                    offs = self.scan['off_w1' if d == 'w1' else 'off_w2'][mi]
+                    for j, eid in enumerate(ids):
+                        o = int(offs[eid])
+                        blob[o:o + arr.shape[1]] = arr[j]
+                exp[f'_blob_{d}'] = blob
+                nbytes_dir[d] = total
+            if self._store is not None:
+                self._store.write_layer(mi, exp['_blob_w1'], exp['_blob_w2'])
+            elif self._arena is not None:
+                self._arena.write_packed(mi, exp['_blob_w1'], exp['_blob_w2'])
+            # drop temporary permuted tensors and blobs
+            for k in [k for k in list(exp.keys()) if k.startswith('_pk_') or k.startswith('_blob_')]:
+                del exp[k]
+        return exp
+
+    # ------------------------------------------------------------------ utils
+    def _wide_read(self, streams: torch.Tensor, read_logit: torch.Tensor) -> torch.Tensor:
+        alpha = torch.sigmoid(read_logit.float())
+        return (streams * alpha.view(1, -1, 1)).sum(dim=1)
+
+    def _wide_write(self, streams: torch.Tensor, update: torch.Tensor,
+                    write_logit: torch.Tensor, retention_logit: torch.Tensor,
+                    max_forget: float) -> torch.Tensor:
+        w = 2.0 * torch.sigmoid(write_logit.float())
+        gamma = 1.0 - max_forget * torch.sigmoid(-retention_logit.float())
+        return gamma.view(1, -1, 1) * streams + w.view(1, -1, 1) * update.unsqueeze(1)
+
+    def _rms_norm(self, x: torch.Tensor, weight: torch.Tensor, eps: float) -> torch.Tensor:
+        var = x.float().pow(2).mean(dim=-1, keepdim=True)
+        return x.float() * torch.rsqrt(var + eps) * weight.float()
+
+    def _clamped_relu2(self, x: torch.Tensor, clamp_scale: float = 16.0) -> torch.Tensor:
+        c = clamp_scale * torch.tanh(x.float() / clamp_scale)
+        return F.relu(c).pow(2)
+
+    def _linbuf(self, lay: dict, rel: str, M: int):
+        bufs = lay.get('_linbuf')
+        if bufs is None:
+            bufs = {}; lay['_linbuf'] = bufs
+        b = bufs.get(rel)
+        if b is None or b.numel() != M:
+            b = torch.empty(M, dtype=torch.float32, device=self.dev)
+            bufs[rel] = b
+        return b
+
+    def _linear(self, lay: dict, rel: str, x: torch.Tensor) -> torch.Tensor:
+        e = lay['dense'].get(rel)
+        one_d = (x.dim() == 1)
+        if e is None:
+            W = lay['raw'][rel]
+            if one_d and W.dim() == 2:
+                out = self._linbuf(lay, rel, int(W.shape[0]))
+                torch.mv(W, x, out=out)
+                return out
+            return F.linear(x, W)
+        kind = e['kind']
+        if kind == 'welq':
+            if one_d:
+                out = self._linbuf(lay, rel, int(e['M']))
+                self._welq_linear_vec(e, x, out)
+                return out
+            W = self._dequant_welq_fp32(e)
+            return F.linear(x, W)
+        if kind == 'int8':
+            M, N = e['M'], e['N']
+            if one_d:
+                out = self._linbuf(lay, rel, M)
+                self.ext.int8_gemv(e['q'], e['scale'], x.contiguous(), out, M, N)
+                return out
+            W = decode_int8_packed(e['q'], e['scale'].float(), out_device=self.dev).float()
+            return F.linear(x, W)
+        if kind == 'int6':
+            M, N = e['M'], e['N']
+            if one_d:
+                out = self._linbuf(lay, rel, M)
+                self.ext.int6_gemv(e['payload'], e['scale'], x.contiguous(), out, M, N)
+                return out
+            W = decode_int6_packed(e['payload'], e['scale'], out_device=self.dev).float()
+            return F.linear(x, W)
+        raise ValueError(kind)
+
+    def _welq_linear_vec(self, e: dict, x: torch.Tensor, out=None) -> torch.Tensor:
+        M, N = e['M'], e['N']
+        x = x.contiguous()
+        xrot = self.xrot_buf[:N]
+        self.ext.prewht_sign(x, e['din'], xrot, 1, N, e['blk'])
+        if out is None:
+            out = torch.empty(M, dtype=torch.float32, device=self.dev)
+        sk = e['splitk']
+        part = self.partials[:sk * M]
+        extg = self.gemv[e['logn']]
+        extg.launch_dense_multi_tb(e['packed'], e['su'], xrot, e['sv'], e['dout'], part,
+                                   e['k'], 0, e['L'], e['logn'], e['lut'], M, N, 8, sk, 0)
+        extg.launch_dense_epilogue(part, e['su'], e['dout'], out, M, sk)
+        return out
+
+    def _dequant_welq_fp32(self, e: dict) -> torch.Tensor:
+        M, N = e['M'], e['N']
+        k, L, logn = e['k'], e['L'], e['logn']
+        need = N * M
+        if self.dequant_scratch.numel() < need:
+            self.dequant_scratch = torch.empty(need + 1024, dtype=torch.float16, device=self.dev)
+        outT = self.dequant_scratch[:need].view(N, M)
+        extg = self.gemv[logn]
+        extg.dequant_col256_fp16(e['packed'], outT, M, N, k, L, logn, e['lut_f32'], 0, 0, 0)
+        W = outT.t().float().contiguous()
+        W.mul_(e['su'][:, None])
+        W = had_rows_block(W.unsqueeze(0), 128)[0]
+        W.mul_(e['sv'][None, :]).mul_(e['dout'][:, None])
+        W = had_cols_block(W.unsqueeze(0), e['blk'])[0]
+        W.mul_(e['din'][None, :])
+        return W.contiguous()
+
+    # -------------------------------------------------------------- expert ops
+    def _expert_packed_view_decode(self, lay, direction: str, eid: int, packed_offsets):
+        """packed_offsets: (gu_word_off, dn_word_off) for this eid in the cache."""
+        moe_li = self.scan['layer_to_moe'][lay['L']]
+        ci = int(self.scan['rates_of_layer'][moe_li, eid])
+        combo = self.scan['combos'][ci]
+        wm = combo['w1' if direction == 'w1' else 'w2']
+        word_off = (packed_offsets[0] if direction == 'w1' else packed_offsets[1])
+        nwords = (wm['M'] // 256) * (wm['N'] // 8) * 32 * wm['k']
+        return self.offload.cache_words[word_off:word_off + nwords]
+
+    def _expert_packed_view_prefill(self, lay, direction: str, eid: int):
+        if self._offload_active:
+            self.offload.fetch_prefill_expert(lay['L'], eid)
+            buf = self._prefill_w1_buf if direction == 'w1' else self._prefill_w2_buf
+            return buf.view(torch.uint32)
+        d = lay['exp']
+        rate, j = d['gid'][direction][eid]
+        pk = d['gpu'][direction][rate][j].reshape(-1)
+        return pk
+
+    def _expert_meta(self, lay, direction: str, eid: int):
+        mc = lay.get('_emeta')
+        if mc is None:
+            mc = {}; lay['_emeta'] = mc
+        key = (direction, int(eid))
+        m = mc.get(key)
+        if m is not None:
+            return m
+        d = lay['exp']
+        if direction == 'w1':
+            su = d['su1'][eid]; sv = d['sv1'][eid]; M = 4096; N = 768
+            k = int(d['k1'][eid]); L = int(d['L1'][eid]); nl = int(d['nl1'][eid])
+            logn = int(d['logn1'][eid]); blk = int(d['blk1'][eid])
+        else:
+            su = d['su2'][eid]; sv = d['sv2'][eid]; M = 768; N = 4096
+            k = int(d['k2'][eid]); L = int(d['L2'][eid]); nl = int(d['nl2'][eid])
+            logn = int(d['logn2'][eid]); blk = int(d['blk2'][eid])
+        m = dict(su=su, sv=sv, M=M, N=N, k=k, L=L, n_lut=nl, logn=logn, blk=blk,
+                 dout=self.signs[M], din=self.signs[N], tab=self.tabs_direct[nl],
+                 gemv=self.gemv[logn])
+        mc[key] = m
+        return m
+
+    def _expert_gemv(self, lay, direction: str, eid: int, x_rows: torch.Tensor,
+                     packed_view=None) -> torch.Tensor:
+        meta = self._expert_meta(lay, direction, eid)
+        M, N = meta['M'], meta['N']
+        if packed_view is None:
+            packed_view = self._expert_packed_view_prefill(lay, direction, eid)
+        x_rows = x_rows.contiguous()
+        n = int(x_rows.shape[0])
+        if n == 1:
+            xrot = self.xrot_buf[:N]
+            self.ext.prewht_sign(x_rows[0].contiguous(), meta['din'], xrot, 1, N, meta['blk'])
+            if M == 4096:
+                if not hasattr(self, '_dec_out1'): self._dec_out1 = torch.empty(4096, dtype=torch.float32, device=self.dev)
+                out = self._dec_out1
+            else:
+                if not hasattr(self, '_dec_out2'): self._dec_out2 = torch.empty(768, dtype=torch.float32, device=self.dev)
+                out = self._dec_out2
+            sk = self.scan['combos'][int(self.scan['rates_of_layer'][
+                self.scan['layer_to_moe'][lay['L']], eid])]['w1' if direction == 'w1' else 'w2']['sk1']
+            grid = self.scan['combos'][int(self.scan['rates_of_layer'][
+                self.scan['layer_to_moe'][lay['L']], eid])]['w1' if direction == 'w1' else 'w2']['grid1']
+            part = self.partials[:sk * M]
+            self.ext.nemo_lds64(packed_view, meta['su'], xrot, meta['sv'],
+                                meta['dout'], out, part, meta['tab'],
+                                meta['k'], meta['L'], M, N, sk, grid)
+            return out.view(1, M)
+        # batched multi-row prefill: group up to 64 rows into one launch wave
+        wm = self.scan['combos'][int(self.scan['rates_of_layer'][
+            self.scan['layer_to_moe'][lay['L']], eid])]['w1' if direction == 'w1' else 'w2']
+        outs = []
+        max_rows = self._pb_max_rows
+        fill = 0
+        if M not in self._pb_out:
+            self._pb_out[M] = torch.empty(max_rows * M, dtype=torch.float32, device=self.dev)
+        outbuf = self._pb_out[M]
+        for a in range(0, n, max_rows):
+            b = min(n, a + max_rows)
+            nc = b - a
+            if nc <= 2:
+                mr = 2; ng = 1
+            elif nc <= 4:
+                mr = 4; ng = 1
+            elif nc <= 8:
+                mr = 8; ng = 1
+            else:
+                mr = 8; ng = (nc + 7) // 8
+            mrtot = ng * mr
+            padded = torch.zeros((mrtot, N), dtype=torch.float32, device=self.dev)
+            padded[:nc].copy_(x_rows[a:b])
+            xrot = self._pb_xrot[:mrtot * N]
+            xp = self._pb_xp[:mrtot * (N // 2)]
+            self.ext.prewht_sign(padded, meta['din'], xrot, mrtot, N, meta['blk'])
+            self.gemv[meta['logn']].launch_dense_prep_xp(xrot, meta['sv'], xp, mrtot, N)
+            sk = wm['sk8']; grid = wm['grid8']
+            part = self._pb_part[:mrtot * sk * M]
+            outb = outbuf[:mrtot * M]
+            self.ext.nemo_lds64_mr_batch(packed_view, meta['su'], xp,
+                                         meta['dout'], outb, part, meta['tab'],
+                                         meta['k'], meta['L'], M, N, mr, sk, grid, ng)
+            outs.append(outb[:nc * M].view(nc, M).clone())
+            del padded
+        if len(outs) == 1:
+            return outs[0].contiguous()
+        return torch.cat(outs, dim=0).contiguous()
+
+    # ---------------------------------------------------------------- caches
+    def _kv_store_chunk(self, lay, k: torch.Tensor, v: torch.Tensor, k_idx: torch.Tensor,
+                        pos0: int):
+        T = int(k.shape[0]); p1 = pos0 + T
+        assert p1 <= self.max_ctx, (p1, self.max_ctx)
+        mode = self.kv_mode
+        if mode == 0:
+            lay['kc'][pos0:p1].copy_(k.to(torch.bfloat16))
+            lay['vc'][pos0:p1].copy_(v.to(torch.bfloat16))
+        elif mode == 3:
+            lay['kc'][pos0:p1].copy_(k.float())
+            lay['vc'][pos0:p1].copy_(v.float())
+        elif mode == 1:
+            k8 = k.float().to(torch.float8_e4m3fn).contiguous().view(torch.uint8)
+            v8 = v.float().to(torch.float8_e4m3fn).contiguous().view(torch.uint8)
+            lay['kc'][pos0:p1].copy_(k8)
+            lay['vc'][pos0:p1].copy_(v8)
+        else:
+            kp, ks = _int4_pack_rows(k.float())
+            vp, vs = _int4_pack_rows(v.float())
+            lay['kc'][pos0:p1].copy_(kp)
+            lay['vc'][pos0:p1].copy_(vp)
+            lay['ksc'][pos0:p1].copy_(ks)
+            lay['vsc'][pos0:p1].copy_(vs)
+        lay['idxk'][pos0:p1].copy_(k_idx.float())
+
+    def _kv_read_all(self, lay, kv_len: int):
+        mode = self.kv_mode
+        if mode == 3:
+            return lay['kc'][:kv_len], lay['vc'][:kv_len]
+        if mode == 0:
+            return lay['kc'][:kv_len].float(), lay['vc'][:kv_len].float()
+        if mode == 1:
+            K = lay['kc'][:kv_len].contiguous().view(torch.float8_e4m3fn).float()
+            V = lay['vc'][:kv_len].contiguous().view(torch.float8_e4m3fn).float()
+            return K, V
+        K = _int4_unpack_rows(lay['kc'][:kv_len], lay['ksc'][:kv_len])
+        V = _int4_unpack_rows(lay['vc'][:kv_len], lay['vsc'][:kv_len])
+        return K, V
+
+    def reset_state(self):
+        self.pos = 0
+        for lay in self.layers:
+            if lay['spec']['mixer_type'] == 'gdp':
+                lay['conv_state'].zero_()
+                lay['recur_state'].zero_()
+        if self.offload is not None:
+            # preserve owner map but reset stats/scores deterministic seed
+            pass
+
+    def begin_prefill_state(self):
+        if self.offload is not None:
+            self.offload.begin_prefill()
+
+    def _begin_token(self):
+        if self.offload is not None:
+            self.offload.begin_decode_token()
+
+    # ------------------------------------------------------------ layer forward
+    def _layer_step(self, lay, streams: torch.Tensor, pos: int) -> torch.Tensor:
+        """T=1 layer forward FP32 matching welq.models.nemochonk (decoder_layer_forward)."""
+        cfg = self.cfg
+        spec = lay['spec']
+        raw = lay['raw']
+        eps = cfg.rms_norm_eps
+        streams_pre = streams  # [1,3,H]
+        x_mix = self._rms_norm(self._wide_read(streams_pre, raw['attention_connection.reader.read_logit']),
+                               raw['attention_norm.weight'], eps)  # [1,H]
+        if spec['mixer_type'] == 'gdp':
+            xi = x_mix[0]
+            q0 = self._linear(lay, 'mixer.q_proj.weight', xi)
+            k0 = self._linear(lay, 'mixer.k_proj.weight', xi)
+            v0 = self._linear(lay, 'mixer.v_proj.weight', xi)
+            z = self._linear(lay, 'mixer.o_gate_proj.weight', xi)
+            a = self._linear(lay, 'mixer.decay_proj.weight', xi)
+            b = self._linear(lay, 'mixer.beta_proj.weight', xi)
+            u0 = torch.empty(DO, dtype=torch.float32, device=self.dev)
+            lb = cfg.gdp_decay_lower_bound if cfg.gdp_decay_lower_bound is not None else -1e30
+            self.ext.gdp_step(q0, k0, v0, z, a, b, lay['w_conv'], lay['conv_state'],
+                              raw['mixer.A_log'], raw['mixer.dt_bias'], raw['mixer.o_norm'],
+                              lay['recur_state'], u0, float(eps), float(lb))
+            u_mix = self._linear(lay, 'mixer.o_proj.weight', u0).unsqueeze(0)
+        else:
+            xi = x_mix[0]
+            q = self._linear(lay, 'mixer.q_proj.weight', xi)
+            kv_k = self._linear(lay, 'mixer.k_proj.weight', xi)
+            v = self._linear(lay, 'mixer.v_proj.weight', xi)
+            wk = F.linear(xi, raw['mixer.indexer_wk.weight'])
+            k_idx = F.layer_norm(wk, (128,), raw['mixer.indexer_k_norm.weight'],
+                                 raw['mixer.indexer_k_norm.bias'], cfg.dsa_norm_eps)
+            self._kv_store_chunk(lay, kv_k.view(1, 256), v.view(1, 256), k_idx.view(1, 128), pos)
+            kv_len = pos + 1
+            if kv_len > cfg.dsa_topk:
+                q_in = F.layer_norm(xi, (HIDDEN,), raw['mixer.indexer_q_input_norm.weight'],
+                                    raw['mixer.indexer_q_input_norm.bias'], cfg.dsa_norm_eps)
+                q_idx = F.linear(q_in, raw['mixer.indexer_wq_b.weight']).view(4, 128).contiguous()
+                w_idx = (F.linear(xi, raw['mixer.indexer_weights_proj.weight'])
+                         * ((cfg.dsa_head_dim * cfg.dsa_n_heads) ** -0.5)).contiguous()
+                scores = self.sa_scores[:kv_len]
+                self.ext.dsa_scores(q_idx.view(-1), w_idx, lay['idxk'], scores, kv_len, pos)
+                keep = self.sa_keep[:kv_len]
+                self.ext.dsa_topk_mask(scores, keep, kv_len, cfg.dsa_topk)
+            else:
+                keep = self._empty_u8
+            q_contig = q.contiguous()
+            self.ext.sparse_mqa_attn(q_contig, lay['kc'], lay['vc'],
+                                     lay['ksc'] if lay['ksc'] is not None else self._empty_f32,
+                                     lay['vsc'] if lay['vsc'] is not None else self._empty_f32,
+                                     keep, self.attn_buf, kv_len, self.kv_mode)
+            u_mix = self._linear(lay, 'mixer.o_proj.weight', self.attn_buf).unsqueeze(0)
+        streams_mid = self._wide_write(
+            streams_pre, u_mix,
+            raw['attention_connection.writer.write_logit'],
+            raw['attention_connection.writer.retention_logit'],
+            cfg.wide_residual_max_forget)
+        if spec['ffn_type'] == 'none':
+            return streams_mid
+        x_ffn = self._rms_norm(self._wide_read(streams_mid, raw['ffn_connection.reader.read_logit']),
+                               raw['ffn_norm.weight'], eps)
+        if spec['ffn_type'] == 'dense':
+            h = self._clamped_relu2(self._linear(lay, 'ffn.w1.weight', x_ffn[0]), cfg.squared_relu_tanh_clamp_scale)
+            u_ffn = self._linear(lay, 'ffn.w2.weight', h).unsqueeze(0)
+        else:
+            u_ffn = self._moe_step(lay, streams_pre, x_ffn[0])
+        return self._wide_write(
+            streams_mid, u_ffn,
+            raw['ffn_connection.writer.write_logit'],
+            raw['ffn_connection.writer.retention_logit'],
+            cfg.wide_residual_max_forget)
+
+    def _moe_step(self, lay, streams_pre: torch.Tensor, x_ffn: torch.Tensor) -> torch.Tensor:
+        cfg = self.cfg; raw = lay['raw']; eps = cfg.rms_norm_eps
+        x_sc = self._rms_norm(self._wide_read(streams_pre, raw['ffn.shortcut_moe_reader.read_logit']),
+                              raw['ffn.shortcut_moe_pre_norm.weight'], eps)[0]
+        router_logits = F.linear(x_sc, raw['ffn.gate.weight'])
+        router_scores = torch.sigmoid(router_logits)
+        sel = router_scores + raw['ffn.router_biases']
+        topk_idx = torch.topk(sel, k=cfg.moe_num_experts_per_tok, dim=-1).indices
+        topk_w = torch.gather(router_scores, dim=-1, index=topk_idx)
+        topk_w = (topk_w / topk_w.sum(dim=-1, keepdim=True).clamp_min(1e-20)) * cfg.moe_routed_scale
+        z_in = self._linear(lay, 'ffn.routed_expert_down_proj.weight', x_sc)  # [768]
+        ids_gpu = topk_idx
+        ids = [int(x) for x in ids_gpu.tolist()]
+        wts = topk_w.tolist()
+        packed_offsets = None
+        if self._offload_active:
+            packed_offsets, _prep = self.offload.prepare_decode_layer(lay['L'], ids)
+        # reference iterates unique experts in sorted order
+        pairs = sorted(zip(ids, wts, range(len(ids))), key=lambda z: z[0])
+        # In rare duplicate-id case accumulate weights per eid
+        z_acc = torch.zeros(cfg.moe_expert_latent_dim, dtype=torch.float32, device=self.dev)
+        # group by eid preserving sorted order
+        seen = {}
+        for eid, wt, slot in pairs:
+            seen.setdefault(eid, []).append((wt, slot))
+        for eid in sorted(seen):
+            wt_sum = sum(w for w, _ in seen[eid])
+            slot0 = seen[eid][0][1]
+            pv1 = self._expert_packed_view_decode(lay, 'w1', eid, packed_offsets[slot0]) \
+                if self._offload_active else None
+            pv2 = self._expert_packed_view_decode(lay, 'w2', eid, packed_offsets[slot0]) \
+                if self._offload_active else None
+            h1 = self._expert_gemv(lay, 'w1', eid, z_in.view(1, -1), packed_view=pv1)[0]
+            h = self._clamped_relu2(h1, cfg.squared_relu_tanh_clamp_scale)
+            y = self._expert_gemv(lay, 'w2', eid, h.view(1, -1), packed_view=pv2)[0]
+            z_acc.add_(y, alpha=wt_sum)
+        zr = self._rms_norm(z_acc, raw['ffn.routed_expert_norm.weight'], eps)
+        u_routed = self._linear(lay, 'ffn.routed_expert_up_proj.weight', zr)
+        hsh = self._clamped_relu2(self._linear(lay, 'ffn.shared_w1.weight', x_ffn),
+                                  cfg.squared_relu_tanh_clamp_scale)
+        u_shared = self._linear(lay, 'ffn.shared_w2.weight', hsh)
+        return (u_routed + u_shared).unsqueeze(0)
+
+    def _forward_token(self, token_id: int, compute_logits: bool = True):
+        if self.pos >= self.max_ctx:
+            raise RuntimeError(f'context length {self.pos} >= max_ctx {self.max_ctx}')
+        self._begin_token()
+        emb = self.embed_cpu[int(token_id)].to(self.dev, dtype=torch.float32)  # [H]
+        streams = emb.view(1, 1, HIDDEN).expand(1, 3, HIDDEN).contiguous()  # [T=1,3,H]
+        pos_here = self.pos
+        for lay in self.layers:
+            streams = self._layer_step(lay, streams, pos_here)
+        self.pos += 1
+        if compute_logits:
+            hidden = self._rms_norm(self._wide_read(streams, self.readout_logit),
+                                    self.final_norm, self.cfg.rms_norm_eps)  # [1,H]
+            out = torch.empty(VOCAB, dtype=torch.float32, device=self.dev)
+            self.ext.int6_gemv(self.lm_payload, self.lm_scales,
+                               hidden[0].contiguous(), out, VOCAB, HIDDEN)
+            self.logits.copy_(out)
+        return streams
+
+    def _forward_ops(self, compute_logits: bool = True):
+        self._forward_token(int(self._pending_tok), compute_logits=compute_logits)
+
+    # ------------------------------------------------------------- prefill path
+    def _prefill_chunk_torch(self, token_ids: List[int], pos0: int, compute_logits: bool):
+        cfg = self.cfg; eps = cfg.rms_norm_eps
+        T = len(token_ids)
+        dev = self.dev
+        ids_cpu = torch.tensor(token_ids, dtype=torch.long)
+        emb = self.embed_cpu.index_select(0, ids_cpu).to(dev, dtype=torch.float32)  # [T,H]
+        streams = emb.unsqueeze(1).expand(T, 3, HIDDEN).contiguous()
+        self.offload_begin_prefill = True
+        for lay in self.layers:
+            spec = lay['spec']; raw = lay['raw']
+            streams_pre = streams
+            x_mix = self._rms_norm(self._wide_read(streams_pre, raw['attention_connection.reader.read_logit']),
+                                   raw['attention_norm.weight'], eps)
+            if spec['mixer_type'] == 'gdp':
+                q0 = self._linear(lay, 'mixer.q_proj.weight', x_mix)
+                k0 = self._linear(lay, 'mixer.k_proj.weight', x_mix)
+                v0 = self._linear(lay, 'mixer.v_proj.weight', x_mix)
+                z = self._linear(lay, 'mixer.o_gate_proj.weight', x_mix)
+                a = self._linear(lay, 'mixer.decay_proj.weight', x_mix)
+                b = self._linear(lay, 'mixer.beta_proj.weight', x_mix)
+                qkv = torch.cat([q0, k0, v0], dim=-1)  # [T,DTOT]
+                x_ch = qkv.transpose(0, 1).unsqueeze(0)  # [1,DTOT,T]
+                cs = lay['conv_state'].unsqueeze(0)  # [1,DTOT,3]
+                x_full = torch.cat([cs, x_ch], dim=2)
+                w_conv = lay['w_conv']
+                conv_out = F.conv1d(x_full, w_conv.unsqueeze(1), bias=None, stride=1,
+                                    padding=0, groups=DTOT)
+                conv_out = F.silu(conv_out).transpose(1, 2)[0]  # [T,DTOT]
+                pad = 3
+                lay['conv_state'] = x_full[0, :, -pad:].contiguous()
+                qt, kt, vt = torch.split(conv_out, [DQ, DK, DV], dim=-1)
+                qt = qt.contiguous(); kt = kt.contiguous(); vt = vt.contiguous()
+                u0 = torch.empty((T, DO), dtype=torch.float32, device=dev)
+                lb = cfg.gdp_decay_lower_bound if cfg.gdp_decay_lower_bound is not None else -1e30
+                self.ext.gdp_scan(qt, kt, vt, z.contiguous(), a.contiguous(), b.contiguous(),
+                                  raw['mixer.A_log'], raw['mixer.dt_bias'], raw['mixer.o_norm'],
+                                  lay['recur_state'], u0, T, float(eps), float(lb))
+                u_mix = self._linear(lay, 'mixer.o_proj.weight', u0)
+            else:
+                q = self._linear(lay, 'mixer.q_proj.weight', x_mix)  # [T,4096]
+                kk = self._linear(lay, 'mixer.k_proj.weight', x_mix)  # [T,256]
+                vv = self._linear(lay, 'mixer.v_proj.weight', x_mix)  # [T,256]
+                wk = F.linear(x_mix, raw['mixer.indexer_wk.weight'])  # [T,128]
+                k_idx = F.layer_norm(wk, (128,), raw['mixer.indexer_k_norm.weight'],
+                                     raw['mixer.indexer_k_norm.bias'], cfg.dsa_norm_eps)
+                self._kv_store_chunk(lay, kk, vv, k_idx, pos0)
+                kv_len = pos0 + T
+                K, V = self._kv_read_all(lay, kv_len)
+                qh = q.view(T, 16, 256).permute(1, 0, 2).contiguous()  # [16,T,256]
+                if kv_len <= cfg.dsa_topk:
+                    # dense causal attention over current chunk queries vs all cached keys (query-chunked)
+                    attn = torch.empty((16, T, 256), dtype=torch.float32, device=dev)
+                    QS = 256
+                    kpos = torch.arange(kv_len, device=dev)[None, :]
+                    for a0 in range(0, T, QS):
+                        a1 = min(T, a0 + QS)
+                        qh_s = qh[:, a0:a1, :]
+                        scores = torch.matmul(qh_s, K.t()) * (256 ** -0.5)
+                        qpos = torch.arange(pos0 + a0, pos0 + a1, device=dev)[:, None]
+                        allowed = (kpos <= qpos).unsqueeze(0)
+                        scores = scores.masked_fill(~allowed, float('-inf'))
+                        probs = torch.softmax(scores, dim=-1)
+                        attn[:, a0:a1, :] = torch.matmul(probs, V)
+                        del scores, probs
+                else:
+                    # DSA top-2048 sparse attention in query subchunks
+                    q_in = F.layer_norm(x_mix, (HIDDEN,), raw['mixer.indexer_q_input_norm.weight'],
+                                        raw['mixer.indexer_q_input_norm.bias'], cfg.dsa_norm_eps)
+                    q_idx_all = F.linear(q_in, raw['mixer.indexer_wq_b.weight']).view(T, 4, 128)
+                    w_idx_all = (F.linear(x_mix, raw['mixer.indexer_weights_proj.weight'])
+                                 * ((cfg.dsa_head_dim * cfg.dsa_n_heads) ** -0.5))
+                    k_idx_all = lay['idxk'][:kv_len]
+                    attn_buf = torch.empty((16, T, 256), dtype=torch.float32, device=dev)
+                    QS = 32
+                    kk = min(cfg.dsa_topk, kv_len)
+                    kpos = torch.arange(kv_len, device=dev)
+                    for a0 in range(0, T, QS):
+                        a1 = min(T, a0 + QS)
+                        qs = a1 - a0
+                        qs_idx = q_idx_all[a0:a1]
+                        dots = torch.einsum('qhd,kd->qhk', qs_idx, k_idx_all)
+                        s_idx = (F.relu(dots) * w_idx_all[a0:a1].unsqueeze(-1)).sum(dim=1)
+                        qpos_sub = torch.arange(pos0 + a0, pos0 + a1, device=dev)
+                        causal = kpos.unsqueeze(0) <= qpos_sub.unsqueeze(1)
+                        s_idx = s_idx.masked_fill(~causal, float('-inf'))
+                        topk = torch.topk(s_idx, k=kk, dim=-1).indices  # [qs, kk]
+                        valid = torch.gather(causal, 1, topk)  # bool [qs, kk]
+                        flat = topk.reshape(-1)
+                        Ksel = K.index_select(0, flat).view(qs, kk, 256)
+                        Vsel = V.index_select(0, flat).view(qs, kk, 256)
+                        qsub = qh[:, a0:a1, :].permute(1, 0, 2)  # [qs,16,256]
+                        sc = torch.einsum('qhd,qkd->qhk', qsub, Ksel) * (256 ** -0.5)
+                        sc = sc.masked_fill(~valid.unsqueeze(1), float('-inf'))
+                        pr = torch.softmax(sc, dim=-1)
+                        osub = torch.einsum('qhk,qkd->qhd', pr, Vsel)  # [qs,16,256]
+                        attn_buf[:, a0:a1, :] = osub.permute(1, 0, 2)
+                        del dots, s_idx, topk, valid, flat, Ksel, Vsel, qsub, sc, pr, osub
+                    attn = attn_buf
+                attn_t = attn.permute(1, 0, 2).reshape(T, 4096).contiguous()
+                u_mix = self._linear(lay, 'mixer.o_proj.weight', attn_t)
+            streams_mid = self._wide_write(
+                streams_pre, u_mix,
+                raw['attention_connection.writer.write_logit'],
+                raw['attention_connection.writer.retention_logit'],
+                cfg.wide_residual_max_forget)
+            if spec['ffn_type'] == 'none':
+                streams = streams_mid
+                continue
+            x_ffn = self._rms_norm(self._wide_read(streams_mid, raw['ffn_connection.reader.read_logit']),
+                                   raw['ffn_norm.weight'], eps)
+            if spec['ffn_type'] == 'dense':
+                h = self._clamped_relu2(self._linear(lay, 'ffn.w1.weight', x_ffn),
+                                        cfg.squared_relu_tanh_clamp_scale)
+                u_ffn = self._linear(lay, 'ffn.w2.weight', h)
+            else:
+                u_ffn = self._moe_prefill(lay, streams_pre, x_ffn, pos0)
+            streams = self._wide_write(
+                streams_mid, u_ffn,
+                raw['ffn_connection.writer.write_logit'],
+                raw['ffn_connection.writer.retention_logit'],
+                cfg.wide_residual_max_forget)
+        if compute_logits and T > 0:
+            hidden = self._rms_norm(self._wide_read(streams[-1:], self.readout_logit),
+                                    self.final_norm, eps)
+            out = torch.empty(VOCAB, dtype=torch.float32, device=dev)
+            self.ext.int6_gemv(self.lm_payload, self.lm_scales,
+                               hidden[0].contiguous(), out, VOCAB, HIDDEN)
+            self.logits.copy_(out)
+            return self.logits.clone()
+        return None
+
+    def _moe_prefill(self, lay, streams_pre: torch.Tensor, x_ffn: torch.Tensor, pos0: int):
+        cfg = self.cfg; raw = lay['raw']; eps = cfg.rms_norm_eps
+        T = int(x_ffn.shape[0])
+        x_sc = self._rms_norm(self._wide_read(streams_pre, raw['ffn.shortcut_moe_reader.read_logit']),
+                              raw['ffn.shortcut_moe_pre_norm.weight'], eps)
+        router_logits = F.linear(x_sc, raw['ffn.gate.weight'])
+        router_scores = torch.sigmoid(router_logits)
+        sel = router_scores + raw['ffn.router_biases']
+        k = cfg.moe_num_experts_per_tok
+        topk_idx = torch.topk(sel, k=k, dim=-1).indices  # [T,k]
+        topk_w = torch.gather(router_scores, dim=-1, index=topk_idx)
+        topk_w = (topk_w / topk_w.sum(dim=-1, keepdim=True).clamp_min(1e-20)) * cfg.moe_routed_scale
+        z_in = self._linear(lay, 'ffn.routed_expert_down_proj.weight', x_sc)  # [T,768]
+        fi = topk_idx.detach().cpu().numpy()
+        fw = topk_w.detach().cpu().numpy()
+        groups = {}
+        for t in range(T):
+            for s in range(k):
+                eid = int(fi[t, s])
+                groups.setdefault(eid, []).append((t, float(fw[t, s])))
+        z_out = torch.zeros((T, cfg.moe_expert_latent_dim), dtype=torch.float32, device=self.dev)
+        for eid in sorted(groups):
+            items = groups[eid]
+            toks = [x[0] for x in items]
+            wts = torch.tensor([x[1] for x in items], dtype=torch.float32, device=self.dev)
+            tok_idx = torch.tensor(toks, dtype=torch.long, device=self.dev)
+            x1 = z_in.index_select(0, tok_idx)
+            pv1 = self._expert_packed_view_prefill(lay, 'w1', eid)
+            h1 = self._expert_gemv(lay, 'w1', eid, x1, packed_view=pv1)
+            h = self._clamped_relu2(h1, cfg.squared_relu_tanh_clamp_scale)
+            pv2 = self._expert_packed_view_prefill(lay, 'w2', eid)
+            y = self._expert_gemv(lay, 'w2', eid, h, packed_view=pv2)
+            z_out.index_add_(0, tok_idx, y * wts[:, None])
+        zr = self._rms_norm(z_out, raw['ffn.routed_expert_norm.weight'], eps)
+        u_routed = self._linear(lay, 'ffn.routed_expert_up_proj.weight', zr)
+        hsh = self._clamped_relu2(self._linear(lay, 'ffn.shared_w1.weight', x_ffn),
+                                  cfg.squared_relu_tanh_clamp_scale)
+        u_shared = self._linear(lay, 'ffn.shared_w2.weight', hsh)
+        return u_routed + u_shared
+
+    def prefill_layer_major(self, ids, capture_taps=False):
+        """Chunked layer-major FP32 prefill updating KV/GDP caches; returns (last_logits, None)."""
+        ids = [int(x) for x in ids]
+        if len(ids) == 0:
+            raise ValueError('empty prefill')
+        if len(ids) > self.max_ctx:
+            raise ValueError(f'prefill length {len(ids)} > max_ctx {self.max_ctx}')
+        t0 = time.time()
+        self.reset_state()
+        self.begin_prefill_state()
+        cs = max(1, int(self.prefill_chunk_size))
+        pos = 0
+        logits = None
+        while pos < len(ids):
+            chunk = ids[pos:pos + cs]
+            is_last = (pos + len(chunk) >= len(ids))
+            logits = self._prefill_chunk_torch(chunk, pos, compute_logits=is_last)
+            pos += len(chunk)
+            if self.verbose:
+                print(f'[nemochonk.prefill] {pos}/{len(ids)} tokens wall {time.time()-t0:.1f}s', flush=True)
+        self.pos = len(ids)
+        self.last_prefill_s = time.time() - t0
+        return logits, None
+
+    # ------------------------------------------------------------------ public
+    def pre_step(self, token_id: int):
+        self._pending_tok = int(token_id)
+        self._tok_buf.fill_(int(token_id))
+
+    @torch.no_grad()
+    def step(self, token_id, use_graph=False):
+        if use_graph and self.graph is not None:
+            self.pre_step(int(token_id))
+            self.graph.replay()
+            return self
+        self._forward_token(int(token_id), compute_logits=True)
+        return self
+
+    def forward(self):
+        self._forward_token(int(self._pending_tok), compute_logits=True)
+
+    def capture_graph(self):
+        """Graph capture is optional; the first correctness implementation uses an eager replay."""
+        class _EagerGraph:
+            def __init__(self, eng):
+                self.eng = eng
+            def replay(self):
+                self.eng._forward_ops(compute_logits=True)
+        self.graph = _EagerGraph(self)
+        self.captured = True
+        self.reset_state()
+        return self.graph
+
+    @torch.no_grad()
+    def get_argmax(self):
+        return int(self.logits.argmax().item())
+
+    @torch.no_grad()
+    def generate_greedy(self, ids, n_tokens=32, use_graph=False):
+        logits, _ = self.prefill_layer_major(ids, capture_taps=False)
+        cur = int(logits.argmax().item())
+        gen = []
+        for i in range(int(n_tokens)):
+            if cur in (self.cfg.eos_token_id,):
+                break
+            gen.append(cur)
+            if i + 1 < int(n_tokens):
+                self.step(cur, use_graph=use_graph)
+                cur = self.get_argmax()
+        return gen
+
+    @torch.no_grad()
+    def logits_for_ids(self, ids, use_graph=False):
+        self.reset_state()
+        self.begin_prefill_state()
+        out = []
+        for tok in ids:
+            self._forward_token(int(tok), compute_logits=True)
+            out.append(self.logits.clone())
+        return torch.stack(out, dim=0)
+
+    @torch.no_grad()
+    def sample_next(self, temperature=0.0, top_p=1.0, top_k=0, generator=None):
+        if temperature is None or float(temperature) <= 0.0:
+            return int(self.logits.argmax().item())
+        x = self.logits.detach().float() / float(temperature)
+        if top_k and int(top_k) > 0:
+            k = min(int(top_k), x.numel())
+            vv, ii = torch.topk(x, k)
+            y = torch.full_like(x, float('-inf')); y[ii] = vv; x = y
+        if top_p and 0.0 < float(top_p) < 1.0:
+            vv, ii = torch.sort(x, descending=True)
+            pr = torch.softmax(vv, -1); cum = torch.cumsum(pr, -1)
+            mask = cum > float(top_p); keep = torch.ones_like(mask); keep[1:] = ~mask[:-1]
+            y = torch.full_like(x, float('-inf')); y[ii[keep]] = vv[keep]; x = y
+        probs = torch.softmax(x, -1)
+        return int(torch.multinomial(probs, 1, generator=generator).item())
+
+    def vram_gib(self):
+        return dict(alloc=round(torch.cuda.memory_allocated() / 2**30, 4),
+                    reserved=round(torch.cuda.memory_reserved() / 2**30, 4),
+                    peak_alloc=round(torch.cuda.max_memory_allocated() / 2**30, 4),
+                    peak_reserved=round(torch.cuda.max_memory_reserved() / 2**30, 4))
+
+    def offload_stats(self):
+        s = dict(offload_mode=self.offload_mode,
+                 vram_gib=round(torch.cuda.memory_allocated() / 2**30, 4),
+                 reserved_gib=round(torch.cuda.memory_reserved() / 2**30, 4),
+                 peak_reserved_gib=round(torch.cuda.max_memory_reserved() / 2**30, 4),
+                 rss_gib=round(_rss_gib(), 3),
+                 kv_dtype=self.kv_dtype, max_ctx=self.max_ctx)
+        if self.offload is not None:
+            s.update(self.offload.stats_summary())
+        else:
+            s.update(n_hits=0, n_misses=0, adaptive_hit_pct=0.0)
+        return s
+
+    # ---------------------------------------------------- FP32 reference helper
+    @torch.no_grad()
+    def forward_fp32_reference(self, ids, layers: Optional[List[int]] = None,
+                               device: Optional[str] = None):
+        """Exact FP32 decoded-WELQ reference over layers (memory-heavy, small test prompts).
+
+        Reads layer files lazily (one layer at a time) and decodes WELQ dense entries with
+        decode_welq_packed_float; routed experts are decoded on demand per selected expert.
+        Returns logits for every input position [T, VOCAB] (FP32) using the INT6-decoded
+        BF16-rounded lm_head weights cast to FP32, matching the exp146 evaluator.
+        """
+        from welq.models.nemochonk import (
+            rms_norm as _rn, wide_read as _wr, wide_write as _ww, clamped_relu2 as _cr,
+            gdp_forward as _gdp, sparse_mqa_forward as _sqa, dense_ffn_forward as _dffn,
+            NemoChonkKVCache,
+        )
+        dev = torch.device(device) if device else self.dev
+        cfg = self.cfg
+        ids_t = torch.tensor(ids, dtype=torch.long, device=dev).unsqueeze(0)
+        emb = self.embed_cpu[torch.tensor(ids, dtype=torch.long)].to(dev, dtype=torch.float32).unsqueeze(0)
+        T = int(ids_t.shape[1])
+        streams = emb.unsqueeze(2).expand(1, T, 3, HIDDEN).contiguous()  # [1,T,3,H]
+        layer_list = list(range(self.n_layers)) if layers is None else list(layers)
+        for L in layer_list:
+            raw, dense_entries, expert_groups, _info = read_layer_file(self.ckpt / f'layer_{L:02d}.safetensors')
+            w = {}
+            for rel, t in raw.items():
+                w[rel] = t.to(dev, dtype=torch.float32).contiguous()
+            for rel, e in dense_entries.items():
+                kind = e['kind']
+                if kind == 'welq':
+                    W = decode_welq_packed_float(e['packed'], e['su'], e['sv'], e['Delta'],
+                                                 int(e['M']), int(e['N']), int(e['k']),
+                                                 int(e['L']), int(e['n_lut']), device=dev)
+                    if W.shape[0] == 1:
+                        W = W[0]
+                    w[rel] = W.float().contiguous()
+                elif kind == 'int8':
+                    w[rel] = decode_int8_packed(e['q'], e['scale'], out_device=dev).float().contiguous()
+                elif kind == 'int6':
+                    w[rel] = decode_int6_packed(e['payload'], e['scale'], out_device=dev).float().contiguous()
+            spec = self.specs[L]
+            streams_pre = streams
+            x_mix = _rn(_wr(streams_pre, w['attention_connection.reader.read_logit']),
+                        w['attention_norm.weight'], cfg.rms_norm_eps)
+            if spec['mixer_type'] == 'gdp':
+                u_mix = _gdp(x_mix, w, cfg, cache=None, layer_idx=0)
+            elif spec['mixer_type'] == 'sparse_mqa':
+                u_mix = _sqa(x_mix, w, cfg, cache=None, layer_idx=0, attention_mask=None)
+            else:
+                raise ValueError(spec['mixer_type'])
+            streams_mid = _ww(streams_pre, u_mix, w['attention_connection.writer.write_logit'],
+                              w['attention_connection.writer.retention_logit'],
+                              cfg.wide_residual_max_forget)
+            if spec['ffn_type'] == 'none':
+                streams = streams_mid
+            else:
+                x_ffn = _rn(_wr(streams_mid, w['ffn_connection.reader.read_logit']),
+                            w['ffn_norm.weight'], cfg.rms_norm_eps)
+                if spec['ffn_type'] == 'dense':
+                    u_ffn = _dffn(x_ffn, w, cfg)
+                else:
+                    u_ffn = _moe_fp32_reference(streams_pre, x_ffn, w, cfg, expert_groups,
+                                                _rn, _wr, _cr, dev)
+                streams = _ww(streams_mid, u_ffn, w['ffn_connection.writer.write_logit'],
+                              w['ffn_connection.writer.retention_logit'],
+                              cfg.wide_residual_max_forget)
+            del w, raw, dense_entries, expert_groups
+            gc.collect()
+            if dev.type == 'cuda':
+                torch.cuda.empty_cache()
+        hidden = _rn(_wr(streams, self.readout_logit.to(dev)), self.final_norm.to(dev), cfg.rms_norm_eps)
+        lm_w = decode_int6_packed(self.lm_payload, self.lm_scales, out_device=dev).float()
+        logits = F.linear(hidden[0].float(), lm_w)
+        del lm_w
+        if dev.type == 'cuda':
+            torch.cuda.empty_cache()
+        return logits
+
+    def close(self):
+        if self.offload is not None:
+            self.offload.close()
+            self.offload = None
+        if self._arena is not None:
+            try:
+                self._arena.free()
+            except Exception:
+                pass
+            self._arena = None
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+def _int4_pack_rows(x: torch.Tensor):
+    # x [T,256] -> packed uint8 [T,128] (low nibble even dim, high nibble odd dim) + scale [T]
+    amax = x.abs().amax(dim=-1)
+    scale = torch.where(amax > 0, amax / 7.0, torch.ones_like(amax))
+    q = torch.round(x / scale[:, None].clamp_min(1e-12)).clamp(-8, 7).to(torch.int16)
+    u = (q & 0xF).to(torch.uint8)
+    packed = (u[:, 0::2] | (u[:, 1::2] << 4)).contiguous()
+    return packed, scale.float().contiguous()
+
+
+def _int4_unpack_rows(packed: torch.Tensor, scale: torch.Tensor):
+    lo = (packed & 0xF).to(torch.int8)
+    hi = ((packed >> 4) & 0xF).to(torch.int8)
+    lo = torch.where(lo >= 8, lo - 16, lo).float()
+    hi = torch.where(hi >= 8, hi - 16, hi).float()
+    out = torch.empty((packed.shape[0], packed.shape[1] * 2), dtype=torch.float32, device=packed.device)
+    out[:, 0::2] = lo
+    out[:, 1::2] = hi
+    return out * scale[:, None]
+
+
+def _offload_config(offload, vram_budget_gb, ram_budget_gb, cpu_threads, prefill_head_alias,
+                    engram_direct_io, experts_path, admit_margin, policy):
+    from welq.engine.offload.config import OffloadConfig
+    return OffloadConfig(mode=str(offload or 'none').lower(), vram_budget_gb=vram_budget_gb,
+                         ram_budget_gb=ram_budget_gb, cpu_threads=int(cpu_threads or 0),
+                         prefill_head_alias=bool(prefill_head_alias),
+                         engram_direct_io=bool(engram_direct_io),
+                         experts_path=experts_path,
+                         admit_margin=float(admit_margin or 0.0), policy=policy)
+
+
+def _offload_exp_path(cfg, ckpt: Path) -> Path:
+    p = cfg.experts_path or os.environ.get('WELQ_OFFLOAD_EXPERTS')
+    if p:
+        return Path(p)
+    return Path.cwd() / 'welq_nemochonk.experts'
+
+
+# ---- FP32 reference MoE helper ----
+def _decode_group_subset(grp, pos_list, dev):
+    """Decode selected positions of one expert group to FP32 [n,M,N] on dev."""
+    if not pos_list:
+        return None
+    idx = torch.tensor(pos_list, dtype=torch.long)
+    pk = grp['packed'][idx]
+    su = grp['su'][idx]; sv = grp['sv'][idx]; dl = grp['Delta'][idx]
+    W = decode_welq_packed_float(pk, su, sv, dl, int(grp['M']), int(grp['N']),
+                                 int(grp['k']), int(grp['L']), int(grp['n_lut']), device=dev)
+    return W.float().contiguous()
+
+
+def _moe_fp32_reference(streams_pre, x_shared, w, cfg, expert_groups, rn, wr, cr, dev, chunk=24):
+    from welq.quant.nemochonk_packed import decode_welq_packed_float
+    x_sc = rn(wr(streams_pre, w['ffn.shortcut_moe_reader.read_logit']),
+              w['ffn.shortcut_moe_pre_norm.weight'], cfg.rms_norm_eps)
+    bsz, T, H = x_sc.shape
+    dtype = x_sc.dtype
+    router_logits = F.linear(x_sc.float(), w['ffn.gate.weight'].float())
+    router_scores = torch.sigmoid(router_logits)
+    sel = router_scores + w['ffn.router_biases'].float()
+    topk_idx = torch.topk(sel, k=cfg.moe_num_experts_per_tok, dim=-1).indices
+    topk_w = torch.gather(router_scores, dim=-1, index=topk_idx)
+    topk_w = (topk_w / topk_w.sum(dim=-1, keepdim=True).clamp_min(1e-20)) * cfg.moe_routed_scale
+    z_in = F.linear(x_sc, w['ffn.routed_expert_down_proj.weight']).reshape(-1, cfg.moe_expert_latent_dim)
+    flat_idx = topk_idx.reshape(-1, cfg.moe_num_experts_per_tok)
+    flat_w = topk_w.reshape(-1, cfg.moe_num_experts_per_tok)
+    z_out = torch.zeros_like(z_in, dtype=torch.float32)
+    # maps from eid -> (rate_s, row index within group)
+    gmap = {'w1': {}, 'w2': {}}; idxmap = {'w1': {}, 'w2': {}}
+    for d in ('w1', 'w2'):
+        for rate_s, grp in expert_groups[d].items():
+            for j, eid in enumerate(grp['expert_ids']):
+                gmap[d][int(eid)] = (rate_s, grp); idxmap[d][int(eid)] = j
+    # token assignments per eid
+    asg = {}
+    for eid in torch.unique(flat_idx).tolist():
+        tok_pos, slot_pos = torch.where(flat_idx == eid)
+        asg[int(eid)] = (tok_pos, slot_pos)
+    uniq = sorted(asg)
+    for c0 in range(0, len(uniq), chunk):
+        cids = uniq[c0:c0 + chunk]
+        # batch decode w1 and w2 for this chunk grouped by rate string
+        W = {'w1': {}, 'w2': {}}
+        for d in ('w1', 'w2'):
+            by_rate = {}
+            for eid in cids:
+                rate_s, grp = gmap[d][eid]
+                by_rate.setdefault(rate_s, []).append(eid)
+            for rate_s, eids in by_rate.items():
+                grp = expert_groups[d][rate_s]
+                pos_list = [idxmap[d][eid] for eid in eids]
+                Wd = _decode_group_subset(grp, pos_list, dev)
+                for k, eid in enumerate(eids):
+                    W[d][eid] = Wd[k]
+        for eid in cids:
+            tok_pos, slot_pos = asg[eid]
+            w1 = W['w1'][eid]; w2 = W['w2'][eid]
+            h = cr(F.linear(z_in[tok_pos], w1), cfg.squared_relu_tanh_clamp_scale)
+            out = F.linear(h, w2).float() * flat_w[tok_pos, slot_pos].unsqueeze(-1)
+            z_out.index_add_(0, tok_pos, out)
+            del w1, w2, h, out
+        del W, Wd
+    z_out = rn(z_out.to(dtype).view(bsz, T, cfg.moe_expert_latent_dim),
+               w['ffn.routed_expert_norm.weight'], cfg.rms_norm_eps)
+    u_routed = F.linear(z_out, w['ffn.routed_expert_up_proj.weight'])
+    u_shared = F.linear(cr(F.linear(x_shared, w['ffn.shared_w1.weight']),
+                           cfg.squared_relu_tanh_clamp_scale), w['ffn.shared_w2.weight'])
+    return u_routed + u_shared
+
+
+def _decode_expert_fp32(grp, j, decode_welq_packed_float, dev):
+    W = decode_welq_packed_float(grp['packed'][j:j + 1], grp['su'][j:j + 1],
+                                 grp['sv'][j:j + 1], grp['Delta'][j:j + 1],
+                                 int(grp['M']), int(grp['N']), int(grp['k']),
+                                 int(grp['L']), int(grp['n_lut']), device=dev)
+    return W[0].float().contiguous()
+
+
+__all__ = ['NemoChonkEngine', 'NemoChonkOffload', 'get_nemochonk_ext']
