@@ -31,13 +31,14 @@ def resolve_dspine2_dir(arg=None, ckpt_dir=None):
         if v:
             cands.append(Path(v))
     root = Path(__file__).resolve().parents[2]
+    cands.append(root / 'exp_opt' / 'exp_opt147' / 'work' / 'dspine2_welq_int8')
     cands.append(root / 'exp_opt' / 'exp_opt145' / 'work' / 'welq_dspine2_draft_v145')
     if ckpt_dir is not None:
         ck = Path(ckpt_dir)
         cands.extend([ck / 'dspine2', ck / 'dspine2_welq'])
     for c in cands:
         try:
-            if (c / 'dspine2_packed_meta.json').exists():
+            if (c / 'dspine2_int8_meta.json').exists() or (c / 'dspine2_packed_meta.json').exists():
                 return c.resolve()
         except OSError:
             pass
@@ -132,13 +133,25 @@ class DSpine2TargetAdapter:
         vs = lay['vscale'].index_select(0, toks).float()
         return (k * ks.unsqueeze(-1)).to(torch.bfloat16), (v * vs.unsqueeze(-1)).to(torch.bfloat16)
 
-    def gather_kv_layer(self, lid, slots):
+    def gather_kv_layer(self, lid, slots, newest=None):
         """Decode selected target-KV rows -> staged BF16 pool; returns count."""
         S = int(slots.numel())
         if S == 0:
             return 0
         lay = self.eng.layers[lid]
         assert S <= self.k_sel, S
+        if lay.get('tier') is not None:
+            from .qwen4_kv_tiered import get_tiered_ext
+            _t = lay['tier']
+            if newest is None:
+                newest = int(self.eng.pos.item()) - 1
+            get_tiered_ext().dspine_decode_int4_mirror(
+                _t['gpu_k'], _t['gpu_v'], _t['gpu_ks'], _t['gpu_vs'],
+                _t['host_k'], _t['host_v'], _t['host_ks'], _t['host_vs'],
+                self.pool_k[lid], self.pool_v[lid],
+                slots.to(torch.int32).contiguous(), S, int(newest),
+                int(_t['sink']), int(_t['ring']), self.eng.tiered_stats)
+            return S
         if (self.kv_mode == 3 and not lay['kcache'].is_cuda
                 and getattr(self.eng, 'tiered_stage', None) is not None):
             # Fast HIP gather/decode directly from pinned-host int4 rows into the
@@ -219,11 +232,24 @@ class DSpine2TargetAdapter:
             if prev > S:
                 prev = 0
             if S > prev:
-                new_slots = torch.arange(prev, S, dtype=torch.long, device=self.dev)
-                k_new, v_new = self._decode_cache_rows(self.eng.layers[lid], new_slots)
-                self.pool_k[lid][prev:S].copy_(k_new)
-                self.pool_v[lid][prev:S].copy_(v_new)
-                self._dense_decoded[lid] = S
+                _lay = self.eng.layers[lid]
+                if _lay.get('tier') is not None:
+                    from .qwen4_kv_tiered import get_tiered_ext
+                    _t = _lay['tier']
+                    new_slots = torch.arange(prev, S, dtype=torch.int32, device=self.dev)
+                    get_tiered_ext().dspine_decode_int4_mirror(
+                        _t['gpu_k'], _t['gpu_v'], _t['gpu_ks'], _t['gpu_vs'],
+                        _t['host_k'], _t['host_v'], _t['host_ks'], _t['host_vs'],
+                        self.pool_k[lid][prev:S], self.pool_v[lid][prev:S],
+                        new_slots, int(S - prev), int(L - 1), int(_t['sink']),
+                        int(_t['ring']), self.eng.tiered_stats)
+                    self._dense_decoded[lid] = S
+                else:
+                    new_slots = torch.arange(prev, S, dtype=torch.long, device=self.dev)
+                    k_new, v_new = self._decode_cache_rows(self.eng.layers[lid], new_slots)
+                    self.pool_k[lid][prev:S].copy_(k_new)
+                    self.pool_v[lid][prev:S].copy_(v_new)
+                    self._dense_decoded[lid] = S
             self.slot_buf[lid][0, :cnt].copy_(slots)
             self.cnt[lid][0] = cnt
             self.last_slots[lid] = slots
@@ -245,7 +271,7 @@ class DSpine2TargetAdapter:
         self.slot_buf[lid][0].fill_(0)
         self.slot_buf[lid][0, :cnt].copy_(slots)
         self.cnt[lid][0] = cnt
-        self.gather_kv_layer(lid, slots)
+        self.gather_kv_layer(lid, slots, newest=int(L - 1))
         self.last_slots[lid] = slots
         return cnt
 

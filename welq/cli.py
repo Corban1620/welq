@@ -70,7 +70,8 @@ def _add_engine_args(ap, include_prompt=True, include_bench=False):
         ap.add_argument('--bench', action='store_true',
                         help='Run an extra warmed graph decode benchmark and print details')
     ap.add_argument('--model-dir', default=None, help='Optional Qwen4 HF model dir (config/tokenizer)')
-    ap.add_argument('--chunk-size', type=int, default=256, help='Prefill chunk size (default 256)')
+    ap.add_argument('--chunk-size', '--prefill-chunk', dest='chunk_size', type=int, default=256,
+                    help='Prefill chunk size (256 default; 8192/16384 large-chunk MoE with --prefill-head-alias)')
     ap.add_argument('--mtp', action='store_true', help='Enable native MTP speculative decoding')
     ap.add_argument('--mtp-path', default=None,
                     help='Packed MTP draft checkpoint (default: $WELQ_MTP_PATH or ./mtp_welq.pt)')
@@ -237,7 +238,10 @@ def _run_cmd(args):
         from welq.engine.qwen4_dspine2 import Qwen4DSpine2DraftModel
         from welq.engine.qwen4_dspine2_spec import Qwen4DSpine2Session, resolve_dspine2_dir
         ddir = resolve_dspine2_dir(getattr(args, 'dspine2_path', None), args.checkpoint)
-        draft = Qwen4DSpine2DraftModel.from_packed(ddir, target_engine=None, device=eng.device)
+        if (Path(ddir) / 'dspine2_int8_meta.json').exists():
+            draft = Qwen4DSpine2DraftModel.from_int8(ddir, target_engine=None, device=eng.device)
+        else:
+            draft = Qwen4DSpine2DraftModel.from_packed(ddir, target_engine=None, device=eng.device)
         spec = Qwen4DSpine2Session(eng, draft, spec_mode='dspine2',
                                    dspark_thresh=getattr(args, 'dspark_thresh', None),
                                    verbose=False)

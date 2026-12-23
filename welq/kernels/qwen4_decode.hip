@@ -3842,13 +3842,19 @@ __global__ void __launch_bounds__(256) qsa_post_fused_kernel(
         const float* __restrict__ qk_out, const uint16_t* __restrict__ qln_w,
         const uint16_t* __restrict__ kln_w, float* __restrict__ qidx,
         float* __restrict__ tail, float* __restrict__ group_keys, float eps,
-        int write_gk){
+        int write_gk,
+        void* __restrict__ khost, void* __restrict__ vhost,
+        uint16_t* __restrict__ kshost, uint16_t* __restrict__ vshost,
+        int sink, int ring){
   __shared__ float red[8];
   __shared__ float qs[256];
   __shared__ float mred[2][8];
   __shared__ float sscale[2];
   int b=blockIdx.x, tid=threadIdx.x, lane=tid&31;
   int pos=pos_buf[0];
+  int wpos=pos;
+  bool tier=(ring>0);
+  if(tier && pos>=sink) wpos=sink+((pos-sink)%ring);
   if(b<16){
     int h=b;
     float qv=qproj[h*512+tid];
@@ -3873,6 +3879,23 @@ __global__ void __launch_bounds__(256) qsa_post_fused_kernel(
   }
   if(b<18){
     int kh=b-16;
+    if constexpr(KVMODE==3){
+      if(tier && pos>=sink+ring){
+        int oldslot=pos-ring-sink;
+        if(tid<128){
+          size_t so=(((size_t)wpos*2+kh)*128)+tid;
+          size_t ho=(((size_t)oldslot*2+kh)*128)+tid;
+          ((uint8_t*)khost)[ho]=((const uint8_t*)kcache)[so];
+          ((uint8_t*)vhost)[ho]=((const uint8_t*)vcache)[so];
+        }
+        if(tid<8){
+          size_t so=(((size_t)wpos*2+kh)*8)+tid;
+          size_t ho=(((size_t)oldslot*2+kh)*8)+tid;
+          kshost[ho]=kscale[so];
+          vshost[ho]=vscale[so];
+        }
+      }
+    }
     float kv=kproj[kh*256+tid];
     float vv=vproj[kh*256+tid];
     float sq=warp_sum_down(kv*kv);
@@ -3891,15 +3914,15 @@ __global__ void __launch_bounds__(256) qsa_post_fused_kernel(
       else out=kn*c + qs[tid-32]*s;
     }
     if constexpr(KVMODE==0){
-      size_t off=((size_t)pos*2+kh)*256+tid;
+      size_t off=((size_t)wpos*2+kh)*256+tid;
       ((float*)kcache)[off]=out;
       ((float*)vcache)[off]=vv;
     } else if constexpr(KVMODE==1){
-      size_t off=((size_t)pos*2+kh)*256+tid;
+      size_t off=((size_t)wpos*2+kh)*256+tid;
       ((uint16_t*)kcache)[off]=f2b(out);
       ((uint16_t*)vcache)[off]=f2b(vv);
     } else if constexpr(KVMODE==2){
-      size_t off=((size_t)pos*2+kh)*256+tid;
+      size_t off=((size_t)wpos*2+kh)*256+tid;
       float ak=fabsf(out), av=fabsf(vv);
       float wk=warp_all_max(ak), wv=warp_all_max(av);
       if(lane==0){ mred[0][tid>>5]=wk; mred[1][tid>>5]=wv; }
@@ -3909,8 +3932,8 @@ __global__ void __launch_bounds__(256) qsa_post_fused_kernel(
         for(int k=0;k<8;k++){ mk=fmaxf(mk,mred[0][k]); mv=fmaxf(mv,mred[1][k]); }
         sscale[0]=(mk>0.f)?(mk/448.0f):1.0f;
         sscale[1]=(mv>0.f)?(mv/448.0f):1.0f;
-        kscale[(size_t)pos*2+kh]=f2h(sscale[0]);
-        vscale[(size_t)pos*2+kh]=f2h(sscale[1]);
+        kscale[(size_t)wpos*2+kh]=f2h(sscale[0]);
+        vscale[(size_t)wpos*2+kh]=f2h(sscale[1]);
       }
       __syncthreads();
       ((uint8_t*)kcache)[off]=f32_to_e4m3(out/sscale[0]);
@@ -3922,14 +3945,14 @@ __global__ void __launch_bounds__(256) qsa_post_fused_kernel(
       float sk=(wk>0.f)?(wk/7.0f):1.0f;
       float sv=(wv>0.f)?(wv/7.0f):1.0f;
       if(lane==0){
-        kscale[((size_t)pos*2+kh)*8+grp]=f2h(sk);
-        vscale[((size_t)pos*2+kh)*8+grp]=f2h(sv);
+        kscale[((size_t)wpos*2+kh)*8+grp]=f2h(sk);
+        vscale[((size_t)wpos*2+kh)*8+grp]=f2h(sv);
       }
       int qk=(int)lrintf(out/sk); if(qk<-7) qk=-7; if(qk>7) qk=7;
       int qv=(int)lrintf(vv/sv); if(qv<-7) qv=-7; if(qv>7) qv=7;
       int qk_n=__shfl_xor(qk,1), qv_n=__shfl_xor(qv,1);
       if((tid&1)==0){
-        size_t bidx=(((size_t)pos*2+kh)*128)+(tid>>1);
+        size_t bidx=(((size_t)wpos*2+kh)*128)+(tid>>1);
         ((uint8_t*)kcache)[bidx]=(uint8_t)((qk&0xF)|((qk_n&0xF)<<4));
         ((uint8_t*)vcache)[bidx]=(uint8_t)((qv&0xF)|((qv_n&0xF)<<4));
       }
@@ -5999,7 +6022,7 @@ void launch_qsa_post_fused(torch::Tensor qproj, torch::Tensor qw, torch::Tensor 
       (void*)kc.data_ptr(),(void*)vc.data_ptr(),(uint16_t*)ks.data_ptr(),(uint16_t*)vs.data_ptr(),
       qbuf.data_ptr<float>(),gatebuf.data_ptr<float>(),qk_out.data_ptr<float>(),
       (const uint16_t*)qln.data_ptr(),(const uint16_t*)kln.data_ptr(),qidx.data_ptr<float>(),
-      tail.data_ptr<float>(),gk.data_ptr<float>(),(float)eps,1);
+      tail.data_ptr<float>(),gk.data_ptr<float>(),(float)eps,1,nullptr,nullptr,nullptr,nullptr,0,0);
   } else if(kv_mode==1){
     qsa_post_fused_kernel<1><<<23,256,0,st>>>(qproj.data_ptr<float>(),(const uint16_t*)qw.data_ptr(),
       kproj.data_ptr<float>(),vproj.data_ptr<float>(),(const uint16_t*)kw.data_ptr(),
@@ -6007,7 +6030,7 @@ void launch_qsa_post_fused(torch::Tensor qproj, torch::Tensor qw, torch::Tensor 
       (void*)kc.data_ptr(),(void*)vc.data_ptr(),(uint16_t*)ks.data_ptr(),(uint16_t*)vs.data_ptr(),
       qbuf.data_ptr<float>(),gatebuf.data_ptr<float>(),qk_out.data_ptr<float>(),
       (const uint16_t*)qln.data_ptr(),(const uint16_t*)kln.data_ptr(),qidx.data_ptr<float>(),
-      tail.data_ptr<float>(),gk.data_ptr<float>(),(float)eps,1);
+      tail.data_ptr<float>(),gk.data_ptr<float>(),(float)eps,1,nullptr,nullptr,nullptr,nullptr,0,0);
   } else if(kv_mode==2){
     qsa_post_fused_kernel<2><<<23,256,0,st>>>(qproj.data_ptr<float>(),(const uint16_t*)qw.data_ptr(),
       kproj.data_ptr<float>(),vproj.data_ptr<float>(),(const uint16_t*)kw.data_ptr(),
@@ -6015,7 +6038,7 @@ void launch_qsa_post_fused(torch::Tensor qproj, torch::Tensor qw, torch::Tensor 
       (void*)kc.data_ptr(),(void*)vc.data_ptr(),(uint16_t*)ks.data_ptr(),(uint16_t*)vs.data_ptr(),
       qbuf.data_ptr<float>(),gatebuf.data_ptr<float>(),qk_out.data_ptr<float>(),
       (const uint16_t*)qln.data_ptr(),(const uint16_t*)kln.data_ptr(),qidx.data_ptr<float>(),
-      tail.data_ptr<float>(),gk.data_ptr<float>(),(float)eps,1);
+      tail.data_ptr<float>(),gk.data_ptr<float>(),(float)eps,1,nullptr,nullptr,nullptr,nullptr,0,0);
   } else {
     qsa_post_fused_kernel<3><<<23,256,0,st>>>(qproj.data_ptr<float>(),(const uint16_t*)qw.data_ptr(),
       kproj.data_ptr<float>(),vproj.data_ptr<float>(),(const uint16_t*)kw.data_ptr(),
@@ -6023,7 +6046,7 @@ void launch_qsa_post_fused(torch::Tensor qproj, torch::Tensor qw, torch::Tensor 
       (void*)kc.data_ptr(),(void*)vc.data_ptr(),(uint16_t*)ks.data_ptr(),(uint16_t*)vs.data_ptr(),
       qbuf.data_ptr<float>(),gatebuf.data_ptr<float>(),qk_out.data_ptr<float>(),
       (const uint16_t*)qln.data_ptr(),(const uint16_t*)kln.data_ptr(),qidx.data_ptr<float>(),
-      tail.data_ptr<float>(),gk.data_ptr<float>(),(float)eps,1);
+      tail.data_ptr<float>(),gk.data_ptr<float>(),(float)eps,1,nullptr,nullptr,nullptr,nullptr,0,0);
   }
 }
 void launch_qsa_post_fused_nogk(torch::Tensor qproj, torch::Tensor qw, torch::Tensor kproj,
@@ -6040,7 +6063,7 @@ void launch_qsa_post_fused_nogk(torch::Tensor qproj, torch::Tensor qw, torch::Te
       (void*)kc.data_ptr(),(void*)vc.data_ptr(),(uint16_t*)ks.data_ptr(),(uint16_t*)vs.data_ptr(),
       qbuf.data_ptr<float>(),gatebuf.data_ptr<float>(),qk_out.data_ptr<float>(),
       (const uint16_t*)qln.data_ptr(),(const uint16_t*)kln.data_ptr(),qidx.data_ptr<float>(),
-      tail.data_ptr<float>(),gk.data_ptr<float>(),(float)eps,0);
+      tail.data_ptr<float>(),gk.data_ptr<float>(),(float)eps,0,nullptr,nullptr,nullptr,nullptr,0,0);
   } else if(kv_mode==1){
     qsa_post_fused_kernel<1><<<23,256,0,st>>>(qproj.data_ptr<float>(),(const uint16_t*)qw.data_ptr(),
       kproj.data_ptr<float>(),vproj.data_ptr<float>(),(const uint16_t*)kw.data_ptr(),
@@ -6048,7 +6071,7 @@ void launch_qsa_post_fused_nogk(torch::Tensor qproj, torch::Tensor qw, torch::Te
       (void*)kc.data_ptr(),(void*)vc.data_ptr(),(uint16_t*)ks.data_ptr(),(uint16_t*)vs.data_ptr(),
       qbuf.data_ptr<float>(),gatebuf.data_ptr<float>(),qk_out.data_ptr<float>(),
       (const uint16_t*)qln.data_ptr(),(const uint16_t*)kln.data_ptr(),qidx.data_ptr<float>(),
-      tail.data_ptr<float>(),gk.data_ptr<float>(),(float)eps,0);
+      tail.data_ptr<float>(),gk.data_ptr<float>(),(float)eps,0,nullptr,nullptr,nullptr,nullptr,0,0);
   } else if(kv_mode==2){
     qsa_post_fused_kernel<2><<<23,256,0,st>>>(qproj.data_ptr<float>(),(const uint16_t*)qw.data_ptr(),
       kproj.data_ptr<float>(),vproj.data_ptr<float>(),(const uint16_t*)kw.data_ptr(),
@@ -6056,7 +6079,7 @@ void launch_qsa_post_fused_nogk(torch::Tensor qproj, torch::Tensor qw, torch::Te
       (void*)kc.data_ptr(),(void*)vc.data_ptr(),(uint16_t*)ks.data_ptr(),(uint16_t*)vs.data_ptr(),
       qbuf.data_ptr<float>(),gatebuf.data_ptr<float>(),qk_out.data_ptr<float>(),
       (const uint16_t*)qln.data_ptr(),(const uint16_t*)kln.data_ptr(),qidx.data_ptr<float>(),
-      tail.data_ptr<float>(),gk.data_ptr<float>(),(float)eps,0);
+      tail.data_ptr<float>(),gk.data_ptr<float>(),(float)eps,0,nullptr,nullptr,nullptr,nullptr,0,0);
   } else {
     qsa_post_fused_kernel<3><<<23,256,0,st>>>(qproj.data_ptr<float>(),(const uint16_t*)qw.data_ptr(),
       kproj.data_ptr<float>(),vproj.data_ptr<float>(),(const uint16_t*)kw.data_ptr(),
@@ -6064,8 +6087,49 @@ void launch_qsa_post_fused_nogk(torch::Tensor qproj, torch::Tensor qw, torch::Te
       (void*)kc.data_ptr(),(void*)vc.data_ptr(),(uint16_t*)ks.data_ptr(),(uint16_t*)vs.data_ptr(),
       qbuf.data_ptr<float>(),gatebuf.data_ptr<float>(),qk_out.data_ptr<float>(),
       (const uint16_t*)qln.data_ptr(),(const uint16_t*)kln.data_ptr(),qidx.data_ptr<float>(),
-      tail.data_ptr<float>(),gk.data_ptr<float>(),(float)eps,0);
+      tail.data_ptr<float>(),gk.data_ptr<float>(),(float)eps,0,nullptr,nullptr,nullptr,nullptr,0,0);
   }
+}
+
+void launch_qsa_post_fused_tier(torch::Tensor qproj, torch::Tensor qw, torch::Tensor kproj,
+    torch::Tensor vproj, torch::Tensor kw, torch::Tensor cos, torch::Tensor sin,
+    torch::Tensor pos, torch::Tensor kc, torch::Tensor vc, torch::Tensor ks, torch::Tensor vs,
+    torch::Tensor qbuf, torch::Tensor gatebuf, torch::Tensor qk_out, torch::Tensor qln,
+    torch::Tensor kln, torch::Tensor qidx, torch::Tensor tail, torch::Tensor gk,
+    double eps, int64_t kv_mode, torch::Tensor kh, torch::Tensor vh,
+    torch::Tensor ksh, torch::Tensor vsh, int64_t sink, int64_t ring){
+  hipStream_t st=cur_stream();
+  #define QPT(KV_) qsa_post_fused_kernel<KV_><<<23,256,0,st>>>(qproj.data_ptr<float>(),(const uint16_t*)qw.data_ptr(), \
+      kproj.data_ptr<float>(),vproj.data_ptr<float>(),(const uint16_t*)kw.data_ptr(), \
+      cos.data_ptr<float>(),sin.data_ptr<float>(),pos.data_ptr<int32_t>(), \
+      (void*)kc.data_ptr(),(void*)vc.data_ptr(),(uint16_t*)ks.data_ptr(),(uint16_t*)vs.data_ptr(), \
+      qbuf.data_ptr<float>(),gatebuf.data_ptr<float>(),qk_out.data_ptr<float>(), \
+      (const uint16_t*)qln.data_ptr(),(const uint16_t*)kln.data_ptr(),qidx.data_ptr<float>(), \
+      tail.data_ptr<float>(),gk.data_ptr<float>(),(float)eps,1, \
+      (void*)kh.data_ptr(),(void*)vh.data_ptr(),(uint16_t*)ksh.data_ptr(),(uint16_t*)vsh.data_ptr(), \
+      (int)sink,(int)ring);
+  if(kv_mode==0){ QPT(0) } else if(kv_mode==1){ QPT(1) } else if(kv_mode==2){ QPT(2) } else { QPT(3) }
+  #undef QPT
+}
+void launch_qsa_post_fused_nogk_tier(torch::Tensor qproj, torch::Tensor qw, torch::Tensor kproj,
+    torch::Tensor vproj, torch::Tensor kw, torch::Tensor cos, torch::Tensor sin,
+    torch::Tensor pos, torch::Tensor kc, torch::Tensor vc, torch::Tensor ks, torch::Tensor vs,
+    torch::Tensor qbuf, torch::Tensor gatebuf, torch::Tensor qk_out, torch::Tensor qln,
+    torch::Tensor kln, torch::Tensor qidx, torch::Tensor tail, torch::Tensor gk,
+    double eps, int64_t kv_mode, torch::Tensor kh, torch::Tensor vh,
+    torch::Tensor ksh, torch::Tensor vsh, int64_t sink, int64_t ring){
+  hipStream_t st=cur_stream();
+  #define QPN(KV_) qsa_post_fused_kernel<KV_><<<23,256,0,st>>>(qproj.data_ptr<float>(),(const uint16_t*)qw.data_ptr(), \
+      kproj.data_ptr<float>(),vproj.data_ptr<float>(),(const uint16_t*)kw.data_ptr(), \
+      cos.data_ptr<float>(),sin.data_ptr<float>(),pos.data_ptr<int32_t>(), \
+      (void*)kc.data_ptr(),(void*)vc.data_ptr(),(uint16_t*)ks.data_ptr(),(uint16_t*)vs.data_ptr(), \
+      qbuf.data_ptr<float>(),gatebuf.data_ptr<float>(),qk_out.data_ptr<float>(), \
+      (const uint16_t*)qln.data_ptr(),(const uint16_t*)kln.data_ptr(),qidx.data_ptr<float>(), \
+      tail.data_ptr<float>(),gk.data_ptr<float>(),(float)eps,0, \
+      (void*)kh.data_ptr(),(void*)vh.data_ptr(),(uint16_t*)ksh.data_ptr(),(uint16_t*)vsh.data_ptr(), \
+      (int)sink,(int)ring);
+  if(kv_mode==0){ QPN(0) } else if(kv_mode==1){ QPN(1) } else if(kv_mode==2){ QPN(2) } else { QPN(3) }
+  #undef QPN
 }
 void launch_qsa_tail_replay(torch::Tensor raw_full, torch::Tensor tail, torch::Tensor group_keys,
     torch::Tensor kln_w, torch::Tensor cos_tab, torch::Tensor sin_tab, torch::Tensor pos_buf,
@@ -9223,6 +9287,8 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m){
   m.def("qsa_epi3_idx",&launch_qsa_epi3_idx);
   m.def("qsa_post_fused",&launch_qsa_post_fused);
   m.def("qsa_post_fused_nogk",&launch_qsa_post_fused_nogk);
+  m.def("qsa_post_fused_tier",&launch_qsa_post_fused_tier);
+  m.def("qsa_post_fused_nogk_tier",&launch_qsa_post_fused_nogk_tier);
   m.def("qsa_tail_replay",&launch_qsa_tail_replay);
   m.def("qsa_prep_fused",&launch_qsa_prep_fused);
   m.def("qsa_indexer_norm",&launch_qsa_indexer_norm);

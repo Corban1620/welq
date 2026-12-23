@@ -873,8 +873,12 @@ class WELQServer:
                 from welq.engine.qwen4_dspine2 import Qwen4DSpine2DraftModel
                 from welq.engine.qwen4_dspine2_spec import Qwen4DSpine2Session, resolve_dspine2_dir
                 ddir = resolve_dspine2_dir(getattr(args, 'dspine2_path', None), args.checkpoint)
-                draft = Qwen4DSpine2DraftModel.from_packed(ddir, target_engine=None,
-                                                           device=self.eng.device)
+                if (Path(ddir) / 'dspine2_int8_meta.json').exists():
+                    draft = Qwen4DSpine2DraftModel.from_int8(ddir, target_engine=None,
+                                                             device=self.eng.device)
+                else:
+                    draft = Qwen4DSpine2DraftModel.from_packed(ddir, target_engine=None,
+                                                               device=self.eng.device)
                 self.session = Qwen4DSpine2Session(
                     self.eng, draft, spec_mode='dspine2',
                     dspark_thresh=getattr(args, 'dspark_thresh', None), verbose=False)
@@ -1654,7 +1658,7 @@ def main(argv=None):
     ap.add_argument('--vision', action='store_true', help='Enable shared Qwen4 vision tower for image_url inputs')
     ap.add_argument('--vision-path', default=None, help='Path to shared vision_welq.pt/.safetensors')
     ap.add_argument('--vision-cpu-offload', action='store_true', help='Keep vision tower in pinned host RAM and stage to GPU only during image encode')
-    ap.add_argument('--chunk-size', type=int, default=256)
+    ap.add_argument('--chunk-size', '--prefill-chunk', dest='chunk_size', type=int, default=256)
     ap.add_argument('--mtp', action='store_true', help='Enable native MTP speculative decoding')
     ap.add_argument('--mtp-path', default=None,
                     help='Packed MTP checkpoint (default: $WELQ_MTP_PATH or ./mtp_welq.pt)')

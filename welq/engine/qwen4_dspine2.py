@@ -23,7 +23,7 @@ import torch.nn.functional as F
 import triton
 
 from .dspine2_config import Qwen4DSpine2Config
-from .dspine2_packed import HeadAdapter, CoreHeadProxy, PackedLinearWeight
+from .dspine2_packed import HeadAdapter, CoreHeadProxy, PackedLinearWeight, Int8LinearWeight
 from .dspine2_kernels import (
     FP8LinearWeight,
     _aux5_rmsnorm_kernel,
@@ -438,6 +438,8 @@ class Qwen4DSpine2DraftModel(nn.Module):
             return HeadAdapter(w_bf16=w.detach().to(torch.bfloat16))
         if role == 'core_head':
             return CoreHeadProxy(self.lm_head_pack)
+        if getattr(self, '_int8_runtime', False) and not exact:
+            return Int8LinearWeight.from_bf16(w)
         return FP8LinearWeight.from_bf16(w, use_fp8=use_fp8)
 
     def _head_rows_orig(self, tok_ids):
@@ -715,7 +717,13 @@ class Qwen4DSpine2DraftModel(nn.Module):
                     )
                     _w_kvzab_obj = self._make_linear(w_kvzab, use_fp8=do_fp8)
                     _kv_rows = (16 // tp_size) * 128 + (32 // tp_size) * 128
-                    _kv_w = _w_kvzab_obj.w_bf16[:_kv_rows].contiguous()
+                    if isinstance(_w_kvzab_obj, Int8LinearWeight):
+                        _kv_only_obj = _w_kvzab_obj.slice_rows(0, _kv_rows)
+                    else:
+                        _kv_w = _w_kvzab_obj.w_bf16[:_kv_rows].contiguous()
+                        _kv_only_obj = FP8LinearWeight(None, None, None, None, _kv_w,
+                                                       _kv_rows, _w_kvzab_obj.in_features,
+                                                       False, "none")
                     gdn_d = {
                         "mode": "inblock_wy",
                         "target_lid": int(g_lid),
@@ -723,9 +731,7 @@ class Qwen4DSpine2DraftModel(nn.Module):
                         "w_kvzab": _w_kvzab_obj,
                         # no-copy first kv rows view; boundary projection computed as
                         # two linears to avoid storing the duplicated [q;k;v] matrix
-                        "w_kv_only": FP8LinearWeight(None, None, None, None, _kv_w,
-                                                     _kv_rows, _w_kvzab_obj.in_features,
-                                                     False, "none"),
+                        "w_kv_only": _kv_only_obj,
                         "conv_w": conv_qkv.to(torch.bfloat16).contiguous(),
                         "dt_bias": sd[f"{gp}.dt_bias"].float()[hv0:hv1].contiguous(),
                         "A_log": sd[f"{gp}.A_log"].float()[hv0:hv1].contiguous(),
@@ -1340,6 +1346,19 @@ class Qwen4DSpine2DraftModel(nn.Module):
         model = cls(SimpleNamespace(**cfg_dict))
         model.load_weights(sd.items())
         del sd
+        if target_engine is not None:
+            model.bind_target_vocab_and_pack(target_engine=target_engine, device=device, max_bs=max_bs)
+        return model
+
+    @classmethod
+    def from_int8(cls, ckpt_dir, target_engine=None, *, device='cuda:0', max_bs=32):
+        """Load exp147 per-channel INT8 zero-pickle DSpine2 artifact and bind."""
+        from types import SimpleNamespace
+        from .dspine2_packed import load_dspine2_int8
+        cfg_dict, sd = load_dspine2_int8(ckpt_dir, device=device)
+        model = cls(SimpleNamespace(**cfg_dict))
+        model._raw_state = sd
+        model._int8_runtime = True
         if target_engine is not None:
             model.bind_target_vocab_and_pack(target_engine=target_engine, device=device, max_bs=max_bs)
         return model

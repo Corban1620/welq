@@ -1,0 +1,1 @@
+{"capture_s": 1.22, "exact_7tok_rows": 15, "kind": "step1_real_parity147", "logit_cos_all": 1.0024361610412598, "logit_cos_mean": 0.9997047483921051, "logit_cos_min": 0.9985445737838745, "pass_all": true, "pass_argmax": true, "pass_cos": true, "steps": 16, "token_match": 111, "token_total": 112}

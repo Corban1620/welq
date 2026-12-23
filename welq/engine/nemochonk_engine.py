@@ -195,6 +195,18 @@ class NemoChonkOffload:
         self.copy_stream = torch.cuda.Stream()
         self.copy_event = torch.cuda.Event()
         self.cache_words = self.cache.cache.view(torch.uint32)
+        # exp147: multi-group async prefill copy ring (coalesced events per 8-expert group)
+        self.ring_slots = int(os.environ.get('WELQ_PREFILL_RING_SLOTS', '64'))
+        self.ring_group = 8
+        self.ring_groups = max(1, self.ring_slots // self.ring_group)
+        self.ring_slots = self.ring_groups * self.ring_group
+        max_gu = max((int(c['gu_bytes']) for c in self.combos), default=0)
+        max_dn = max((int(c['dn_bytes']) for c in self.combos), default=0)
+        self.ring_gu = torch.empty((self.ring_slots, max_gu), dtype=torch.uint8, device=self.device)
+        self.ring_dn = torch.empty((self.ring_slots, max_dn), dtype=torch.uint8, device=self.device)
+        self._ring_copy_events = [torch.cuda.Event() for _ in range(self.ring_groups)]
+        self._ring_comp_events = [torch.cuda.Event() for _ in range(self.ring_groups)]
+        self._ring_prefetched = 0
         self._preload_seed_slots()
         self.stats = dict(mode=self.mode, policy=self.policy, budget_bytes=self.budget_bytes,
                           base_reserved_bytes=self.base_reserved_bytes,
@@ -279,6 +291,45 @@ class NemoChonkOffload:
         self.source.copy_range_to_gpu(self._prefill_w2_buf, 0, self._src_off(moe_li, eid, 'w2'),
                                       int(g['dn_bytes']), st)
         return 0, 0
+
+    def ring_prefill_layer(self, moe_li: int, tasks: list, compute_cb):
+        """Copy tasks ahead in multi-slot VRAM ring on copy_stream and run compute_cb."""
+        G = self.ring_group
+        ng = (len(tasks) + G - 1) // G
+        A = max(1, min(4, self.ring_groups - 1))
+        cs = self.copy_stream.cuda_stream
+        compute_stream = torch.cuda.current_stream()
+        def launch_copy(g):
+            if g >= self.ring_groups:
+                self.copy_stream.wait_event(self._ring_comp_events[g % self.ring_groups])
+            base = (g % self.ring_groups) * G
+            for j, task in enumerate(tasks[g * G:(g + 1) * G]):
+                eid = int(task['eid']); slot = base + j
+                r = int(self.rates_of_layer[moe_li, eid]); gg = self.combos[r]
+                self.source.copy_range_to_gpu(self.ring_gu[slot], 0,
+                                              self._src_off(moe_li, eid, 'w1'),
+                                              int(gg['gu_bytes']), cs)
+                self.source.copy_range_to_gpu(self.ring_dn[slot], 0,
+                                              self._src_off(moe_li, eid, 'w2'),
+                                              int(gg['dn_bytes']), cs)
+            self._ring_copy_events[g % self.ring_groups].record(self.copy_stream)
+        for g in range(min(A, ng)):
+            launch_copy(g)
+        for g in range(ng):
+            compute_stream.wait_event(self._ring_copy_events[g % self.ring_groups])
+            base = (g % self.ring_groups) * G
+            for j, task in enumerate(tasks[g * G:(g + 1) * G]):
+                eid = int(task['eid']); slot = base + j
+                r = int(self.rates_of_layer[moe_li, eid]); gg = self.combos[r]
+                ngu = int(gg['gu_bytes']) // 4
+                ndn = int(gg['dn_bytes']) // 4
+                pv1 = self.ring_gu[slot].view(torch.uint32)[:ngu]
+                pv2 = self.ring_dn[slot].view(torch.uint32)[:ndn]
+                compute_cb(task, pv1, pv2)
+            self._ring_comp_events[g % self.ring_groups].record(compute_stream)
+            h = g + A
+            if h < ng:
+                launch_copy(h)
 
     def stats_summary(self) -> dict:
         s = dict(self.stats)
@@ -1289,18 +1340,33 @@ class NemoChonkEngine:
                 eid = int(fi[t, s])
                 groups.setdefault(eid, []).append((t, float(fw[t, s])))
         z_out = torch.zeros((T, cfg.moe_expert_latent_dim), dtype=torch.float32, device=self.dev)
+        tasks = []
         for eid in sorted(groups):
             items = groups[eid]
             toks = [x[0] for x in items]
             wts = torch.tensor([x[1] for x in items], dtype=torch.float32, device=self.dev)
             tok_idx = torch.tensor(toks, dtype=torch.long, device=self.dev)
             x1 = z_in.index_select(0, tok_idx)
-            pv1 = self._expert_packed_view_prefill(lay, 'w1', eid)
-            h1 = self._expert_gemv(lay, 'w1', eid, x1, packed_view=pv1)
-            h = self._clamped_relu2(h1, cfg.squared_relu_tanh_clamp_scale)
-            pv2 = self._expert_packed_view_prefill(lay, 'w2', eid)
-            y = self._expert_gemv(lay, 'w2', eid, h, packed_view=pv2)
-            z_out.index_add_(0, tok_idx, y * wts[:, None])
+            tasks.append(dict(eid=eid, tok_idx=tok_idx, wts=wts, x1=x1))
+        if self._offload_active and len(tasks) > 0 and os.environ.get('WELQ_PREFILL_NO_RING', '0') != '1':
+            moe_li = self.scan['layer_to_moe'][lay['L']]
+            self.offload.cache.stats['prefill_accesses'] += len(tasks)
+            def _compute(task, pv1, pv2):
+                eid = int(task['eid'])
+                h1 = self._expert_gemv(lay, 'w1', eid, task['x1'], packed_view=pv1)
+                h = self._clamped_relu2(h1, cfg.squared_relu_tanh_clamp_scale)
+                y = self._expert_gemv(lay, 'w2', eid, h, packed_view=pv2)
+                z_out.index_add_(0, task['tok_idx'], y * task['wts'][:, None])
+            self.offload.ring_prefill_layer(moe_li, tasks, _compute)
+        else:
+            for task in tasks:
+                eid = int(task['eid'])
+                pv1 = self._expert_packed_view_prefill(lay, 'w1', eid)
+                pv2 = self._expert_packed_view_prefill(lay, 'w2', eid)
+                h1 = self._expert_gemv(lay, 'w1', eid, task['x1'], packed_view=pv1)
+                h = self._clamped_relu2(h1, cfg.squared_relu_tanh_clamp_scale)
+                y = self._expert_gemv(lay, 'w2', eid, h, packed_view=pv2)
+                z_out.index_add_(0, task['tok_idx'], y * task['wts'][:, None])
         zr = self._rms_norm(z_out, raw['ffn.routed_expert_norm.weight'], eps)
         u_routed = self._linear(lay, 'ffn.routed_expert_up_proj.weight', zr)
         hsh = self._clamped_relu2(self._linear(lay, 'ffn.shared_w1.weight', x_ffn),

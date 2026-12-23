@@ -334,3 +334,150 @@ def load_dspine2_packed(ckpt_dir, device='cuda:0', verify_hashes=True):
         if dev.type == 'cuda':
             torch.cuda.empty_cache()
     return meta['config'], sd
+
+
+# ---------------------------------------------------------------------------
+# exp147: per-channel INT8 DSpine2 runtime + zero-pickle loader
+# ---------------------------------------------------------------------------
+_DSPINE2_INT8_EXT = None
+
+
+def get_dspine2_int8_ext():
+    global _DSPINE2_INT8_EXT
+    if _DSPINE2_INT8_EXT is None:
+        import os
+        from pathlib import Path
+        from torch.utils.cpp_extension import load as _cpp_load
+        root = Path(__file__).resolve().parents[2]
+        bd = Path(os.environ.get('WELQ_DSPINE2_INT8_BUILD',
+                                 str(root / '.welq_build' / 'dspine2_int8')))
+        bd.mkdir(parents=True, exist_ok=True)
+        _DSPINE2_INT8_EXT = _cpp_load(
+            name='dspine2_int8', sources=[str(root / 'welq/kernels/dspine2_int8.hip')],
+            extra_cuda_cflags=['-O3', '--offload-arch=gfx1201'],
+            build_directory=str(bd), verbose=False)
+    return _DSPINE2_INT8_EXT
+
+
+class Int8LinearWeight:
+    """Per-output-channel symmetric INT8 linear weight with fast M<=8 HIP kernel."""
+    def __init__(self, q, scale, out_features, in_features):
+        self.q = q.contiguous()
+        self.scale = scale.to(torch.float32).contiguous()
+        self.out_features = int(out_features)
+        self.in_features = int(in_features)
+        self.use_fp8 = False
+        self.ext = get_dspine2_int8_ext()
+        self.w_bf16 = None
+
+    @classmethod
+    def from_bf16(cls, w):
+        wf = w.detach().to(torch.float32)
+        M, N = int(wf.shape[0]), int(wf.shape[1])
+        assert N % 128 == 0, ('int8 group128 requires N%128==0', M, N)
+        NG = N // 128
+        wg = wf.view(M, NG, 128)
+        sc = (wg.abs().amax(dim=2) / 127.0).clamp_min(1e-12)
+        q = torch.clamp(torch.round(wg / sc[:, :, None]), -127, 127).to(torch.int8)
+        q = q.reshape(M, N).contiguous()
+        return cls(q, sc.contiguous(), M, N)
+
+    def slice_rows(self, r0: int, r1: int):
+        return Int8LinearWeight(self.q[r0:r1].contiguous(),
+                                self.scale[r0:r1].contiguous(),
+                                r1 - r0, self.in_features)
+
+    @torch.no_grad()
+    def forward_packed(self, x):
+        orig = tuple(x.shape)
+        N = self.in_features
+        Mout = self.out_features
+        xf = x.reshape(-1, N).float().contiguous()
+        M = int(xf.shape[0])
+        out = torch.empty((M, Mout), dtype=torch.bfloat16, device=xf.device)
+        if not hasattr(self, '_part'):
+            self._part = {}
+        if not hasattr(self, '_dummy'):
+            self._dummy = torch.empty(1, dtype=torch.float32, device=xf.device)
+        def run(xsub, osub, m):
+            ng = N // 128
+            ns = 4 if (m >= 4 and Mout < 8192 and ng >= 4) else (2 if (m >= 4 and Mout < 16384 and ng >= 2) else 1)
+            if ns == 1:
+                self.ext.int8_linear(self.q, self.scale, xsub, osub, self._dummy,
+                                     Mout, N, m, 1)
+            else:
+                key = (m, ns)
+                part = self._part.get(key)
+                if part is None:
+                    part = torch.empty((ns, m, Mout), dtype=torch.float32, device=xf.device)
+                    self._part[key] = part
+                self.ext.int8_linear(self.q, self.scale, xsub, osub, part,
+                                     Mout, N, m, ns)
+        if M <= 8:
+            run(xf, out, M)
+        else:
+            for a in range(0, M, 8):
+                b = min(M, a + 8); m = b - a
+                ob = out[a:b].contiguous()
+                run(xf[a:b].contiguous(), ob, m)
+                out[a:b].copy_(ob)
+        return out.view(*orig[:-1], Mout)
+
+
+class _Int8StateDict:
+    """Lazy zero-pickle mapping from packed INT8 safetensors to BF16 tensors."""
+    def __init__(self, tmap, exact_keys, quant_meta):
+        self.tmap = tmap
+        self.exact_set = set(exact_keys)
+        self.qmeta = quant_meta
+        self._cache = {}
+
+    def __contains__(self, k):
+        return k in self.exact_set or k in self.qmeta
+
+    def __getitem__(self, k):
+        v = self._cache.get(k)
+        if v is not None:
+            return v
+        if k in self.exact_set:
+            v = self.tmap['e|' + k]
+        else:
+            q = self.tmap['q|' + k]
+            sc = self.tmap['s|' + k].to(torch.float32)
+            M, N = int(q.shape[0]), int(q.shape[1])
+            NG = N // 128
+            v = (q.float().view(M, NG, 128) * sc.view(M, NG, 1)).reshape(M, N).to(torch.bfloat16)
+        self._cache[k] = v
+        return v
+
+    def get(self, k, default=None):
+        return self[k] if k in self else default
+
+    def clear(self):
+        self._cache.clear()
+        self.tmap = {}
+        self.exact_set = set()
+        self.qmeta = {}
+
+
+@torch.no_grad()
+def load_dspine2_int8(ckpt_dir, device='cuda:0', verify_hashes=True):
+    """Load exp147 INT8 zero-pickle DSpine2 artifact -> (cfg_dict, state mapping)."""
+    import hashlib, json
+    from pathlib import Path
+    from safetensors.torch import load_file
+    p = Path(ckpt_dir)
+    meta = json.loads((p / 'dspine2_int8_meta.json').read_text())
+    fpath = p / meta['file']
+    if verify_hashes:
+        h = hashlib.sha256()
+        with open(fpath, 'rb') as f:
+            while True:
+                b = f.read(32 * 1024 * 1024)
+                if not b:
+                    break
+                h.update(b)
+        assert h.hexdigest() == meta['file_sha256'], 'int8 artifact sha mismatch'
+    tmap = load_file(str(fpath), device='cpu')
+    sd = _Int8StateDict(tmap, meta['exact_keys'], meta['quant_meta'])
+    return meta['config'], sd

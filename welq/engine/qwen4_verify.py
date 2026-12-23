@@ -376,16 +376,27 @@ class Qwen4Verify:
                 # group_keys changes only at slot3 of a group, which is excluded from earlier
                 # tokens' G_t bound), then one batched M-query score+parallel select.
                 _idx_dt = getattr(eng, 'qsa_indexer_dtype', 'fp32')
+                _tier = lay.get('tier') if getattr(eng, 'tiered_mirror', None) is not None else None
                 if _idx_dt != 'fp32':
                     _base_pos = int(eng.pos.item())
                     for t in range(M):
                         pos_t = self.pos_m[t:t + 1]
-                        ext.qsa_post_fused_nogk(self.qproj_m[t], lay['q_norm_w'], self.kproj_m[t], self.vproj_m[t],
-                                                lay['k_norm_w'], eng.cos_tab, eng.sin_tab, pos_t,
-                                                lay['kcache'], lay['vcache'], lay['kscale'], lay['vscale'],
-                                                self.qbuf_m[t], self.gatebuf_m[t], sqk[t], lay['idx_qln'],
-                                                lay['idx_kln'], self.qidx_m[t], lay['tail'], eng._dummy_gk,
-                                                eps, eng.kv_mode)
+                        if _tier is not None:
+                            ext.qsa_post_fused_nogk_tier(
+                                self.qproj_m[t], lay['q_norm_w'], self.kproj_m[t], self.vproj_m[t],
+                                lay['k_norm_w'], eng.cos_tab, eng.sin_tab, pos_t,
+                                lay['kcache'], lay['vcache'], lay['kscale'], lay['vscale'],
+                                self.qbuf_m[t], self.gatebuf_m[t], sqk[t], lay['idx_qln'],
+                                lay['idx_kln'], self.qidx_m[t], lay['tail'], eng._dummy_gk,
+                                eps, eng.kv_mode, _tier['host_k'], _tier['host_v'],
+                                _tier['host_ks'], _tier['host_vs'], _tier['sink'], _tier['ring'])
+                        else:
+                            ext.qsa_post_fused_nogk(self.qproj_m[t], lay['q_norm_w'], self.kproj_m[t], self.vproj_m[t],
+                                                    lay['k_norm_w'], eng.cos_tab, eng.sin_tab, pos_t,
+                                                    lay['kcache'], lay['vcache'], lay['kscale'], lay['vscale'],
+                                                    self.qbuf_m[t], self.gatebuf_m[t], sqk[t], lay['idx_qln'],
+                                                    lay['idx_kln'], self.qidx_m[t], lay['tail'], eng._dummy_gk,
+                                                    eps, eng.kv_mode)
                         _pt = _base_pos + t
                         if (_pt & 3) == 3:
                             eng._store_group_key_from_tail(lay, _pt)
@@ -394,17 +405,33 @@ class Qwen4Verify:
                 else:
                     for t in range(M):
                         pos_t = self.pos_m[t:t + 1]
-                        ext.qsa_post_fused(self.qproj_m[t], lay['q_norm_w'], self.kproj_m[t], self.vproj_m[t],
-                                           lay['k_norm_w'], eng.cos_tab, eng.sin_tab, pos_t,
-                                           lay['kcache'], lay['vcache'], lay['kscale'], lay['vscale'],
-                                           self.qbuf_m[t], self.gatebuf_m[t], sqk[t], lay['idx_qln'],
-                                           lay['idx_kln'], self.qidx_m[t], lay['tail'], lay['group_keys'],
-                                           eps, eng.kv_mode)
+                        if _tier is not None:
+                            ext.qsa_post_fused_tier(
+                                self.qproj_m[t], lay['q_norm_w'], self.kproj_m[t], self.vproj_m[t],
+                                lay['k_norm_w'], eng.cos_tab, eng.sin_tab, pos_t,
+                                lay['kcache'], lay['vcache'], lay['kscale'], lay['vscale'],
+                                self.qbuf_m[t], self.gatebuf_m[t], sqk[t], lay['idx_qln'],
+                                lay['idx_kln'], self.qidx_m[t], lay['tail'], lay['group_keys'],
+                                eps, eng.kv_mode, _tier['host_k'], _tier['host_v'],
+                                _tier['host_ks'], _tier['host_vs'], _tier['sink'], _tier['ring'])
+                        else:
+                            ext.qsa_post_fused(self.qproj_m[t], lay['q_norm_w'], self.kproj_m[t], self.vproj_m[t],
+                                               lay['k_norm_w'], eng.cos_tab, eng.sin_tab, pos_t,
+                                               lay['kcache'], lay['vcache'], lay['kscale'], lay['vscale'],
+                                               self.qbuf_m[t], self.gatebuf_m[t], sqk[t], lay['idx_qln'],
+                                               lay['idx_kln'], self.qidx_m[t], lay['tail'], lay['group_keys'],
+                                               eps, eng.kv_mode)
                     ext.qsa_select_m(self.qidx_m, lay['group_keys'], self.qsa_scores_m, self.pos_m,
                                      self.qsa_sel_m, eng.max_groups, M)
                 if self.cap_dspine and li in self.qsa_sel_by_lid:
                     self.qsa_sel_by_lid[li].copy_(self.qsa_sel_m)
-                if (getattr(eng, 'tiered_stage', None) is not None
+                if _tier is not None:
+                    _k, _v, _ks, _vs, _sel = eng.tiered_stage.stage_multi_mirror(
+                        _tier, self.qsa_sel_m, self.pos_m, M, eng.tiered_stats)
+                    ext.qsa_attn_pass1_m(self.qbuf_m, _k, _v, _ks, _vs, _sel,
+                                         self.pos_m, self.qsa_pacc_m, self.qsa_pm_m, self.qsa_pl_m,
+                                         eng.kv_mode, M)
+                elif (getattr(eng, 'tiered_stage', None) is not None
                         and int(self.pos_m[0].item()) >= 2048
                         and (int(self.pos_m[0].item()) + 1) // 4 > 512):
                     _src = (lay['kcache'], lay['vcache'], lay['kscale'], lay['vscale'])

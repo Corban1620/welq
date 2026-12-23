@@ -31,7 +31,10 @@ _USE_UNION_SPARSE = True
 _MOE_PACK_RATIO = 1.25
 _MOE_NEXP_CUT = 4
 _MOE_LOW_T = 12
+import os as _os0
 _DENSE_TERMS = 3
+if _os0.environ.get('WELQ_PREFILL_DENSE_TERMS'):
+    _DENSE_TERMS = int(_os0.environ['WELQ_PREFILL_DENSE_TERMS'])
 # rate_of index -> (k, k_alt, L, logn); index 3 is fractional 2.75 (alternating 5/6 bits)
 EXP_CFG = [(4, 0, 10, 7), (5, 0, 9, 10), (6, 0, 8, 10), (5, 6, 10, 10)]
 TAP_LAYERS = (19, 23, 27, 31, 35)
@@ -123,7 +126,14 @@ class _PrefillCtx:
         # exp136: reusable block-layout BF16 pair weight slab and padded activation/D buffers.
         # Long-context checkpoints (max_ctx > 8K) use a smaller slab cap to stay inside the
         # 15.0 GiB VRAM budget at 32K/128K.
-        self.max_slab = 19 if int(getattr(eng, 'max_ctx', 8192)) <= 8192 else 8
+        # exp147: long-context checkpoints use a smaller slab cap; optional env override
+        # is a memory/speed tuning hook (same VRAM-safe default as exp145).
+        _maxctx = int(getattr(eng, 'max_ctx', 8192))
+        self.max_slab = 19 if _maxctx <= 8192 else 8
+        import os as _os
+        _ms = _os.environ.get('WELQ_PREFILL_MAX_SLAB')
+        if _ms:
+            self.max_slab = max(1, int(_ms))
         self.moe_w_pair = torch.empty(self.max_slab * 2048 * 2048, dtype=torch.bfloat16, device=self.dev)
         self._slab_bufs = {}
         self._moe_meta_cache = {}
@@ -475,10 +485,14 @@ class _PrefillCtx:
                 return packed, sc.to(torch.float16)
             pk, sk = _pack4(kpos)
             pv, sv = _pack4(vraw)
-            lay['kcache'][c0:c1].copy_(pk)
-            lay['vcache'][c0:c1].copy_(pv)
-            lay['kscale'][c0:c1].copy_(sk)
-            lay['vscale'][c0:c1].copy_(sv)
+            tier = lay.get('tier')
+            if tier is not None:
+                self.eng.tiered_kv_host.write_chunk(tier, pk, pv, sk, sv, c0, c1)
+            else:
+                lay['kcache'][c0:c1].copy_(pk)
+                lay['vcache'][c0:c1].copy_(pv)
+                lay['kscale'][c0:c1].copy_(sk)
+                lay['vscale'][c0:c1].copy_(sv)
 
     def _kv_read_head(self, lay, key, kh, n):
         mode = self.eng.kv_mode
@@ -500,9 +514,26 @@ class _PrefillCtx:
         sc = lay['kscale' if key == 'k' else 'vscale'][:n, kh].float()
         return raw * sc.unsqueeze(-1)
 
+    def _tiered_attn(self, lay, qpos, topg, c0, t, ng, attn):
+        from .qwen4_kv_tiered import get_tiered_ext
+        tier = lay['tier']
+        newest = int(c0) + int(t) - 1
+        if ng < 0:
+            tg = self._ws_tensor((0,), torch.int32)
+        else:
+            tg = topg
+        get_tiered_ext().tiered_qsa_sparse_attn(
+            qpos.contiguous(), tg.contiguous(),
+            tier['gpu_k'], tier['gpu_v'], tier['gpu_ks'], tier['gpu_vs'],
+            tier['host_k'], tier['host_v'], tier['host_ks'], tier['host_vs'],
+            attn, int(c0), int(t), newest, int(tier['sink']), int(tier['ring']),
+            self.eng.tiered_stats)
+
     def _qsa_dense_attn_fast(self, lay, qpos, c0, t, attn):
         # exp136: dense causal BF16/fp32/int4 attention via the register-math kernel for
         # prefixes <=2048 (c0==0); causal loop runs tok=0..pos inside the kernel.
+        if lay.get('tier') is not None:
+            return self._tiered_attn(lay, qpos, None, c0, t, -1, attn)
         dummy = self._ws_tensor((1,), torch.int32)
         self.extg.qsa_sparse_attn(qpos.contiguous(), dummy, lay['kcache'], lay['vcache'],
                                   lay['kscale'], lay['vscale'], attn, c0, t, -1,
@@ -515,7 +546,7 @@ class _PrefillCtx:
         Gt_all = (pos_q + 1) // 4
         qidx_f = qidx.reshape(t * 4, 128).float()
         gi = torch.arange(Gmax, device=dev, dtype=torch.int64)
-        QB = 64
+        QB = 16 if Gmax > 65536 else 64  # exp147: bound QSA top-k score workspace at >=512K ctx
         parts = []
         kk = 512 if Gmax >= 512 else Gmax
         for qa in range(0, t, QB):
@@ -525,6 +556,8 @@ class _PrefillCtx:
             sc = sc.masked_fill(gi[None, :] >= Gt_all[qa:qb, None], float('-inf'))
             parts.append(torch.topk(sc, kk, dim=-1, largest=True, sorted=False).indices)
         topg = torch.cat(parts, 0).to(torch.int32).contiguous()
+        if lay.get('tier') is not None:
+            return self._tiered_attn(lay, qpos, topg, c0, t, int(topg.shape[1]), attn)
         self.extg.qsa_sparse_attn(qpos.contiguous(), topg, lay['kcache'], lay['vcache'],
                                   lay['kscale'], lay['vscale'], attn, c0, t,
                                   int(topg.shape[1]), int(self.eng.kv_mode))
@@ -928,6 +961,10 @@ class _PrefillCtx:
             prefix[i + 1] = prefix[i] + counts_sorted_cpu[i]
         MAX_SLAB = self.max_slab
         MAX_PAD_ROWS = 16384 if L <= 2048 else (4096 if L <= 8192 else 2048)
+        import os as _os
+        _mp = _os.environ.get('WELQ_PREFILL_MAX_PAD')
+        if _mp:
+            MAX_PAD_ROWS = max(64, int(_mp))
         slabs = []
         for r, rs, re_ in groups:
             a = rs

@@ -404,11 +404,17 @@ class Qwen4Engine:
             self._dummy_gk = torch.zeros((1, 128), dtype=torch.float32, device=dev)
         self.tiered_kv_host = None
         self.tiered_stage = None
+        self.tiered_mirror = None
+        self.tiered_stats = torch.zeros(2, dtype=torch.int64, device=dev)
         if self.kv_vram_fraction < 1.0:
-            from .qwen4_kv_tiered import TieredKVHost, TieredKVStage
-            self.tiered_kv_host = TieredKVHost(self.max_ctx, self.kv_mode, dev)
+            from .qwen4_kv_tiered import TieredKVHost, TieredKVStage, TieredKVMirror
             if self.kv_mode == 3:
+                self.tiered_mirror = TieredKVMirror(self.max_ctx, self.kv_mode, dev,
+                                                    self.kv_vram_fraction)
+                self.tiered_kv_host = self.tiered_mirror
                 self.tiered_stage = TieredKVStage(dev)
+            else:
+                self.tiered_kv_host = TieredKVHost(self.max_ctx, self.kv_mode, dev)
         meta_keys = ('ple.ple_embedding.layer_multipliers', 'ple.ple_embedding.ngram_heads_offsets',
                      'ple.ple_embedding.ngram_heads_vocab_sizes')
         self.ple_meta = None
@@ -494,7 +500,13 @@ class Qwen4Engine:
                         'linear_attn.in_proj_a.weight','linear_attn.in_proj_b.weight'}
             else:
                 self.n_qsa += 1
-                if self.tiered_kv_host is not None:
+                _tier_info = None
+                if self.tiered_mirror is not None:
+                    _hkv = self.tiered_mirror.layer_tensors(L)
+                    _tier_info = _hkv
+                    _kv_t = dict(kcache=_hkv['gpu_k'], vcache=_hkv['gpu_v'],
+                                 kscale=_hkv['gpu_ks'], vscale=_hkv['gpu_vs'])
+                elif self.tiered_kv_host is not None:
                     _hkv = self.tiered_kv_host.layer_tensors(L)
                     _kv_t = dict(kcache=_hkv['kcache'], vcache=_hkv['vcache'],
                                  kscale=_hkv['kscale'], vscale=_hkv['vscale'])
@@ -531,6 +543,8 @@ class Qwen4Engine:
                     tail=torch.zeros((4, 128), dtype=torch.float32, device=dev),
                     **_kv_t,
                 )
+                if _tier_info is not None:
+                    lay['tier'] = _tier_info
                 lay['q_proj']['sk'] = 16
                 used = {'self_attn.q_norm.weight','self_attn.k_norm.weight',
                         'self_attn.indexer.q_layernorm.weight','self_attn.indexer.k_layernorm.weight'}
@@ -947,7 +961,9 @@ class Qwen4Engine:
             if lay['type'] == 'gdn':
                 lay['ssm_state'].zero_(); lay['conv_state'].zero_()
             else:
-                if self.tiered_kv_host is None:
+                if self.tiered_mirror is not None:
+                    self.tiered_mirror.reset_gpu()
+                elif self.tiered_kv_host is None:
                     lay['kcache'].zero_(); lay['vcache'].zero_()
                     lay['kscale'].zero_(); lay['vscale'].zero_()
                 lay['group_keys'].zero_(); lay['tail'].zero_()
@@ -960,6 +976,16 @@ class Qwen4Engine:
         self.pos.zero_(); self.kv_len.zero_(); self.input_tok.zero_()
         self.argmax_out.zero_(); self.logits.zero_()
         self.hist = [EOS, EOS]
+
+    def reset_tier_stats(self):
+        if getattr(self, 'tiered_stats', None) is not None:
+            self.tiered_stats.zero_()
+
+    def tier_stats(self):
+        if getattr(self, 'tiered_stats', None) is None:
+            return dict(total=0, misses=0, miss_pct=0.0)
+        tot, miss = [int(x) for x in self.tiered_stats.detach().cpu().tolist()]
+        return dict(total=tot, misses=miss, miss_pct=round(100.0 * miss / max(1, tot), 4))
 
     def _ngram_ids(self, token_id):
         h = self.hist
@@ -1080,7 +1106,10 @@ class Qwen4Engine:
                               part, dm['M'], dm['N'], dm['sk'], self.lut10, self.tb_mode)
 
     def _forward_ops(self, skip_lm=False):
-        if getattr(self, 'head_alias_rt', None) is not None and (self.embed is None or self.lm_payload is None):
+        _tier_host_head = (getattr(self, 'tiered_mirror', None) is not None
+                           and getattr(self, 'head_alias_rt', None) is not None)
+        if (not _tier_host_head and getattr(self, 'head_alias_rt', None) is not None
+                and (self.embed is None or self.lm_payload is None)):
             self.ensure_head_gpu()
         ext = self.ext; sg = self.signs; eps = self.eps
         if self.offload is not None:
@@ -1141,27 +1170,52 @@ class Qwen4Engine:
                                  lay['v_proj']['su'], sg[512], self.v_proj, lay['v_proj']['sk'],
                                  self.mixed, lay['idx_q'], lay['idx_scale'], self.qk_out)
                 if self.qsa_indexer_dtype != 'fp32':
-                    ext.qsa_post_fused_nogk(self.q_proj, lay['q_norm_w'], self.k_proj, self.v_proj, lay['k_norm_w'],
-                                            self.cos_tab, self.sin_tab, self.pos, lay['kcache'], lay['vcache'],
-                                            lay['kscale'], lay['vscale'], self.qbuf, self.gatebuf, self.qk_out,
-                                            lay['idx_qln'], lay['idx_kln'], self.qidx, lay['tail'], self._dummy_gk,
-                                            eps, self.kv_mode)
+                    if self.tiered_mirror is not None:
+                        _ti = lay['tier']
+                        ext.qsa_post_fused_nogk_tier(
+                            self.q_proj, lay['q_norm_w'], self.k_proj, self.v_proj, lay['k_norm_w'],
+                            self.cos_tab, self.sin_tab, self.pos, lay['kcache'], lay['vcache'],
+                            lay['kscale'], lay['vscale'], self.qbuf, self.gatebuf, self.qk_out,
+                            lay['idx_qln'], lay['idx_kln'], self.qidx, lay['tail'], self._dummy_gk,
+                            eps, self.kv_mode, _ti['host_k'], _ti['host_v'],
+                            _ti['host_ks'], _ti['host_vs'], _ti['sink'], _ti['ring'])
+                    else:
+                        ext.qsa_post_fused_nogk(self.q_proj, lay['q_norm_w'], self.k_proj, self.v_proj, lay['k_norm_w'],
+                                                self.cos_tab, self.sin_tab, self.pos, lay['kcache'], lay['vcache'],
+                                                lay['kscale'], lay['vscale'], self.qbuf, self.gatebuf, self.qk_out,
+                                                lay['idx_qln'], lay['idx_kln'], self.qidx, lay['tail'], self._dummy_gk,
+                                                eps, self.kv_mode)
                     _posi = int(self.pos.item())
                     if (_posi & 3) == 3:
                         self._store_group_key_from_tail(lay, _posi)
                     if ((_posi + 1) >> 2) > 512:
                         self._torch_qsa_select(lay, [_posi], self.qidx, self.qsa_sel, 1)
                 else:
-                    ext.qsa_post_fused(self.q_proj, lay['q_norm_w'], self.k_proj, self.v_proj, lay['k_norm_w'],
-                                       self.cos_tab, self.sin_tab, self.pos, lay['kcache'], lay['vcache'],
-                                       lay['kscale'], lay['vscale'], self.qbuf, self.gatebuf, self.qk_out,
-                                       lay['idx_qln'], lay['idx_kln'], self.qidx, lay['tail'], lay['group_keys'],
-                                       eps, self.kv_mode)
+                    if self.tiered_mirror is not None:
+                        _ti = lay['tier']
+                        ext.qsa_post_fused_tier(
+                            self.q_proj, lay['q_norm_w'], self.k_proj, self.v_proj, lay['k_norm_w'],
+                            self.cos_tab, self.sin_tab, self.pos, lay['kcache'], lay['vcache'],
+                            lay['kscale'], lay['vscale'], self.qbuf, self.gatebuf, self.qk_out,
+                            lay['idx_qln'], lay['idx_kln'], self.qidx, lay['tail'], lay['group_keys'],
+                            eps, self.kv_mode, _ti['host_k'], _ti['host_v'],
+                            _ti['host_ks'], _ti['host_vs'], _ti['sink'], _ti['ring'])
+                    else:
+                        ext.qsa_post_fused(self.q_proj, lay['q_norm_w'], self.k_proj, self.v_proj, lay['k_norm_w'],
+                                           self.cos_tab, self.sin_tab, self.pos, lay['kcache'], lay['vcache'],
+                                           lay['kscale'], lay['vscale'], self.qbuf, self.gatebuf, self.qk_out,
+                                           lay['idx_qln'], lay['idx_kln'], self.qidx, lay['tail'], lay['group_keys'],
+                                           eps, self.kv_mode)
                     ext.qsa_select(self.qidx, lay['group_keys'], self.qsa_scores, self.pos, self.qsa_sel, self.max_groups, self.hc_bar_count, self.hc_bar_gen)
                 if (getattr(self, 'capture_dspine_state', False)
                         and int(lay.get('L', -1)) in self._dspine_qsa_lids):
                     self._dspine_qsa_sel_dec[int(lay['L'])] = self.qsa_sel.detach().clone()
-                if self.tiered_stage is not None and int(self.pos.item()) >= 2048:
+                if self.tiered_mirror is not None:
+                    _k, _v, _ks, _vs, _sel = self.tiered_stage.stage_single_mirror(
+                        lay['tier'], self.qsa_sel, self.pos, self.tiered_stats)
+                    ext.qsa_attn_pass1(self.qbuf, _k, _v, _ks, _vs, _sel, self.pos,
+                                       self.qsa_pacc, self.qsa_pm, self.qsa_pl, self.kv_mode)
+                elif self.tiered_stage is not None and int(self.pos.item()) >= 2048:
                     _src = (lay['kcache'], lay['vcache'], lay['kscale'], lay['vscale'])
                     _k, _v, _ks, _vs, _sel = self.tiered_stage.stage_single(_src, self.qsa_sel, self.pos)
                     ext.qsa_attn_pass1(self.qbuf, _k, _v, _ks, _vs, _sel, self.pos,
@@ -1210,9 +1264,12 @@ class Qwen4Engine:
             ext.gemv_bf16(self.hc_w, self.fixed['up'], self.hc_up, 8192, 256, 0, 0)
             ext.hc_mix_prewht(self.hc_normed, self.hc_up, self.empty_f32, self.final_mixed, self.lm_xrot)
             # INT6 lm_head + argmax
-            ext.lmhead_int6_fast(self.lm_payload, self.lm_scales, self.lm_xrot, self.logits, self.V, 1024,
-                                 self.argmax_pv, self.argmax_pi)
-            ext.argmax_warps_fin(self.argmax_pv, self.argmax_pi, 8192, self.argmax_out)
+            if _tier_host_head and self.lm_payload is None:
+                self.head_alias_rt.decode_lmhead_chunked(self.lm_xrot)
+            else:
+                ext.lmhead_int6_fast(self.lm_payload, self.lm_scales, self.lm_xrot, self.logits, self.V, 1024,
+                                     self.argmax_pv, self.argmax_pi)
+                ext.argmax_warps_fin(self.argmax_pv, self.argmax_pi, 8192, self.argmax_out)
         ext.step_end(self.pos, self.kv_len)
 
     def _capture_one_graph(self, skip_lm):
