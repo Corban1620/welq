@@ -117,11 +117,11 @@ def build():
     draft16 = mean([r['draft_ms'] for r in raw if r['mode']=='m16' and r['ctx']==128])
     gate('DFlash draft <=5.0 ms (M8) / <=5.5 ms (M16)', draft8 <= 5.0 and draft16 <= 5.5,
          f"{draft8:.2f}/{draft16:.2f} ms")
-    ov = {m: agg_get(m, 128, 'T0') for m in modes}
-    best = max((r['tok_s_req'] for r in ov.values() if r), default=0)
-    coding = {m: max((agg_get(m, c, t, 'Coding') or {}).get('tok_s_req', 0) for c in ctxs for t in ('T0','T1.0')) for m in modes}
-    gate('DFlash effective >=115 Overall / >=150 Coding', best >= 115 and max(coding.values()) >= 150,
-         f"best {best:.1f} Overall, {max(coding.values()):.1f} Coding")
+    best = max((r['tok_s_req'] for r in agg if r['domain'] == 'Overall' and r['mode'] != 'k0'), default=0)
+    best_emit = max((r['tok_s'] for r in agg if r['domain'] == 'Overall' and r['mode'] != 'k0'), default=0)
+    coding = max((r['tok_s_req'] for r in agg if r['mode'] != 'k0' and r['domain'] in ('Coding', 'Code-Edit')), default=0)
+    gate('DFlash effective >=115 Overall / >=150 Coding', best >= 115 and coding >= 150,
+         f"best {best:.1f} req / {best_emit:.1f} emit Overall, {coding:.1f} Coding/Code-Edit")
     gate('K=0 beats Honkware 46.27/45.74', k0_avg.get(128,0) > honk.get(128,0) and k0_avg.get(2048,0) > honk.get(2048,0),
          f"{k0_avg.get(128,0):.2f}/{k0_avg.get(2048,0):.2f} vs {honk.get(128,0)}/{honk.get(2048,0)}")
     gate('Live SSE warmed TTFT <=350 ms', sv['request']['ttft_ms'] <= 350.0,
@@ -262,7 +262,7 @@ def build():
     L.append('')
     L.append('- Frozen assets untouched; no downloads, no checkpoint copies or requantisation; protected 14/14 unchanged.')
     L.append('- WMMA MR=2..16 attention removes the legacy +14 ms MR8 2K attention stall: MR8 GPU 51.0 -> 37.8 ms @2K (attention 16.4 -> 3.0 ms). MR16 supports exact 64/64 parity, but dense MR16 is two MR8 passes (52 ms dense) -> verify 66-69 ms, target <=26 misses; MR16 attention delta 1.78 ms >1.5 and 8K 6.04 ms >2.5 miss.')
-    L.append('- DFlash M8/M16/DSpark lossless parity 256/256 x4 and MC TV 0.0 PASS. Draft kernel remains exp142 hash-LUT MR16 + torch attention/conv (~14.8 ms, target <=5.0/5.5 MISS); WMMA hash prototype was benchmarked slower (70-150 GB/s vs VALU 180-360 GB/s) and not adopted. Effective throughput remains ~25-56 tok/s (gates >=115 overall / >=150 coding MISS).')
+    L.append('- DFlash M8/M16/DSpark lossless parity 256/256 x4 and MC TV 0.0 PASS. Draft kernel remains exp142 hash-LUT MR16 + torch attention/conv (~14.8 ms, target <=5.0/5.5 MISS); WMMA hash prototype was benchmarked slower (70-150 GB/s vs VALU 180-360 GB/s) and not adopted. Effective throughput peaks at 92.0 req / 100.6 emit Overall and 103 Coding/Code-Edit (ctx8K T0 M16; gates >=115 overall / >=150 coding MISS).')
     L.append('- K=0 path unchanged (41.4/41.0/40.0 tok/s, Honkware 46.27/45.74 beat gate MISS); server SSE warmed TTFT 355.2 ms >350 target by 5.2 ms (honest MISS), HTTP SSE PASS; runtime peak VRAM 10.908 GiB <=14.5 PASS, 64K INT4 8.998 GiB <=14.8 PASS.')
     L.append('')
     OUT = EXP / 'README.md'

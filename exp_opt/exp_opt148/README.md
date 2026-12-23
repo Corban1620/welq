@@ -20,7 +20,7 @@ All tables are generated from `exp_opt/exp_opt148/results/*.jsonl` by `scripts/m
 | MR8/MR16 attention delta 128->2K <=1.5 ms | 0.98/1.78 ms | MISS |
 | MR16 attention @8K <=2.5 ms | 6.04 ms | MISS |
 | DFlash draft <=5.0 ms (M8) / <=5.5 ms (M16) | 15.19/15.39 ms | MISS |
-| DFlash effective >=115 Overall / >=150 Coding | best 41.4 Overall, 103.0 Coding | MISS |
+| DFlash effective >=115 Overall / >=150 Coding | best 92.0 req / 100.6 emit Overall, 103.0 Coding/Code-Edit | MISS |
 | K=0 beats Honkware 46.27/45.74 | 40.91/40.52 vs 46.27/45.74 | MISS |
 | Live SSE warmed TTFT <=350 ms | 368.3 ms | MISS |
 | Cross-model regression <=1% (Qwen K0/B4, Cascade3, NemoChonk) | 0.29%, 0.23%, 0.02%, 0.00%, 0.00% | PASS |
@@ -173,6 +173,6 @@ Changes: `welq/kernels/muse_wmma.hip` adds wave32 WMMA MR=2..16 attention (`qpre
 
 - Frozen assets untouched; no downloads, no checkpoint copies or requantisation; protected 14/14 unchanged.
 - WMMA MR=2..16 attention removes the legacy +14 ms MR8 2K attention stall: MR8 GPU 51.0 -> 37.8 ms @2K (attention 16.4 -> 3.0 ms). MR16 supports exact 64/64 parity, but dense MR16 is two MR8 passes (52 ms dense) -> verify 66-69 ms, target <=26 misses; MR16 attention delta 1.78 ms >1.5 and 8K 6.04 ms >2.5 miss.
-- DFlash M8/M16/DSpark lossless parity 256/256 x4 and MC TV 0.0 PASS. Draft kernel remains exp142 hash-LUT MR16 + torch attention/conv (~14.8 ms, target <=5.0/5.5 MISS); WMMA hash prototype was benchmarked slower (70-150 GB/s vs VALU 180-360 GB/s) and not adopted. Effective throughput remains ~25-56 tok/s (gates >=115 overall / >=150 coding MISS).
+- DFlash M8/M16/DSpark lossless parity 256/256 x4 and MC TV 0.0 PASS. Draft kernel remains exp142 hash-LUT MR16 + torch attention/conv (~14.8 ms, target <=5.0/5.5 MISS); WMMA hash prototype was benchmarked slower (70-150 GB/s vs VALU 180-360 GB/s) and not adopted. Effective throughput peaks at 92.0 req / 100.6 emit Overall and 103 Coding/Code-Edit (ctx8K T0 M16; gates >=115 overall / >=150 coding MISS).
 - K=0 path unchanged (41.4/41.0/40.0 tok/s, Honkware 46.27/45.74 beat gate MISS); server SSE warmed TTFT 355.2 ms >350 target by 5.2 ms (honest MISS), HTTP SSE PASS; runtime peak VRAM 10.908 GiB <=14.5 PASS, 64K INT4 8.998 GiB <=14.8 PASS.
 
