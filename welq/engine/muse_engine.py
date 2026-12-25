@@ -28,6 +28,10 @@ from welq.quant.muse_packed import build_direct_pair_table, decode_welq_matrix_b
 ROOT = Path(__file__).resolve().parents[2]
 LOCAL_LAYERS = {i for i in range(52) if i % 4 != 3}
 
+def _lm_rotation_signs(n: int, seed: int = 42):
+    g = torch.Generator(device='cpu').manual_seed(int(seed))
+    return (torch.randint(0, 2, (n,), generator=g) * 2 - 1).float()
+
 _MUSE_EXT = {}
 
 def get_muse_ext(build_dir=None):
@@ -158,12 +162,67 @@ class MuseEngine:
         self.final_norm = nl['final_norm'].to(dev, dtype=torch.float32).contiguous()
         del nl, emb_src
         self.tap_dev = torch.empty((5, H), dtype=torch.bfloat16, device=dev) if self.capture_taps else None
-        lm = load_struct_safetensors(self.ckpt / 'lm_head_int6.safetensors')
-        self.lm_payload = lm['payload'].to(dev).contiguous()
-        self.lm_scales = lm['scales'].to(dev).contiguous()
+        self.lm_hwres = False
+        hw_path = self.ckpt / 'lm_head_hwres_int4.safetensors'
+        if hw_path.exists():
+            ho = load_struct_safetensors(hw_path)
+            p4_all = ho['payload']; s4 = ho['scales'].to(dev, dtype=torch.float16)
+            assert p4_all.shape == (self.V, H // 2) and s4.shape == (self.V,)
+            assert H % 4 == 0
+            p6 = torch.empty((self.V, H * 6 // 8), dtype=torch.uint8, device=dev)
+            for r0 in range(0, self.V, 8192):
+                r1 = min(self.V, r0 + 8192); Cc = r1 - r0
+                q4 = p4_all[r0:r1].to(dev).to(torch.int32)
+                c4 = torch.stack((q4 & 15, (q4 >> 4) & 15), dim=-1).reshape(Cc, H)
+                c6 = (c4 * 4).to(torch.int32)
+                g = c6.reshape(Cc, H // 4, 4)
+                b0 = (g[..., 0] | ((g[..., 1] & 3) << 6)).to(torch.uint8)
+                b1 = ((g[..., 1] >> 2) | ((g[..., 2] & 15) << 4)).to(torch.uint8)
+                b2 = ((g[..., 2] >> 4) | (g[..., 3] << 2)).to(torch.uint8)
+                p6[r0:r1] = torch.stack((b0, b1, b2), dim=-1).reshape(Cc, H * 6 // 8)
+                del q4, c4, c6, g, b0, b1, b2
+            self.lm_payload = p6.contiguous()
+            self.lm_scales = (s4.float() / 4.0).to(torch.float16).contiguous()
+            self.lm_res_signs = ho['signs'].to(dev).contiguous()
+            self.lm_res_rscale = ho['rscale'].to(dev, dtype=torch.float16).contiguous()
+            self.lm_res_cols = ho['res_cols'].to(dev, dtype=torch.int32).contiguous()
+            self.lm_res_nres = int(self.lm_res_cols.numel())
+            self.lm_res_xres = torch.empty((16, self.lm_res_nres), dtype=torch.float32, device=dev)
+            self.lm_hwres = True
+            self.lm_hwres_rot = False
+            self.lm_rot_signs = None
+            self.b_lmrot = None
+            self.mr_lmrot = None
+            if 'meta_json' in ho:
+                try:
+                    raw = bytes(ho['meta_json'].detach().cpu().numpy().tolist())
+                    md = json.loads(raw.decode('utf-8'))
+                    rot = int(md.get('rotated_block_hadamard', 0) or 0)
+                    if rot:
+                        assert rot == 512 and H % 512 == 0, rot
+                        self.lm_hwres_rot = True
+                        self.lm_rot_signs = _lm_rotation_signs(H, int(md.get('rotation_signs_seed', 42))).to(dev).contiguous()
+                        self.b_lmrot = torch.empty(H, dtype=torch.float32, device=dev)
+                except Exception:
+                    self.lm_hwres_rot = False
+                    self.lm_rot_signs = None
+                    self.b_lmrot = None
+            assert self.lm_res_signs.shape == (self.V, self.lm_res_nres // 8)
+            assert self.lm_res_rscale.shape == (self.V,)
+            del ho, p4_all, s4
+        else:
+            self.lm_hwres_rot = False
+            self.lm_rot_signs = None
+            self.b_lmrot = None
+            self.mr_lmrot = None
+            lm = load_struct_safetensors(self.ckpt / 'lm_head_int6.safetensors')
+            self.lm_payload = lm['payload'].to(dev).contiguous()
+            self.lm_scales = lm['scales'].to(dev).contiguous()
+            assert self.lm_payload.dtype == torch.uint8 and self.lm_payload.shape == (self.V, H * 6 // 8)
+            assert self.lm_scales.shape == (self.V,)
+            del lm
         assert self.lm_payload.dtype == torch.uint8 and self.lm_payload.shape == (self.V, H * 6 // 8)
         assert self.lm_scales.shape == (self.V,)
-        del lm
         # sign caches
         self.signs = {}
         for n in (H, 4096, self.inter, 256, 6656):
@@ -302,6 +361,32 @@ class MuseEngine:
             self._linear(xrot, dmB, outB)
         return outA, outB
 
+    def prepare_lm_input(self, h, MR=1):
+        """Rotate normalized hidden for the rotated-domain INT4 base (base residual stays original-domain)."""
+        if not getattr(self, 'lm_hwres_rot', False):
+            return h
+        MR = int(MR)
+        if MR == 1:
+            buf = self.b_lmrot
+            if buf is None:
+                buf = torch.empty(self.H, dtype=torch.float32, device=self.dev)
+                self.b_lmrot = buf
+            self.ext.muse_had512(h, self.lm_rot_signs, buf, self.H)
+            return buf
+        if self.ext_mr is None:
+            self.ext_mr = get_muse_mr_ext(self._mr_build_dir)
+        if getattr(self, 'mr_lmrot', None) is None:
+            self.mr_lmrot = torch.empty((16, self.H), dtype=torch.float32, device=self.dev)
+        buf = self.mr_lmrot[:MR]
+        self.ext_mr.muse_had512_r(h, self.lm_rot_signs, buf, MR, self.H)
+        return buf
+
+    def apply_lm_hwres(self, x, logits, MR):
+        if getattr(self, 'lm_hwres', False):
+            self.ext.muse_lmhead_hwres_add(x, self.lm_res_cols, self.lm_res_signs,
+                                           self.lm_res_rscale, self.lm_res_xres,
+                                           logits, self.V, int(MR), self.H)
+
     def _forward_ops(self):
         cfg = self.cfg; H = self.H; dev = self.dev
         ext = self.ext
@@ -343,7 +428,9 @@ class MuseEngine:
             if self.capture_taps and L in self._tap_index:
                 self.tap_dev[self._tap_index[L]].copy_(xcur)
         ext.muse_rmsnorm(xcur, self.final_norm, self.b_norm, H, cfg.rms_norm_eps, 0)
-        ext.muse_lmhead_int6_v2(self.lm_payload, self.lm_scales, self.b_norm, self.logits_raw, self.V, 1)
+        hq = self.prepare_lm_input(self.b_norm, 1)
+        ext.muse_lmhead_int6_v2(self.lm_payload, self.lm_scales, hq, self.logits_raw, self.V, 1)
+        self.apply_lm_hwres(self.b_norm, self.logits_raw, 1)
         self.logits_raw.mul_(cfg.output_multiplier)
         self.logits_raw.div_(cfg.final_logit_softcapping)
         self.logits_raw.tanh_()
@@ -385,6 +472,7 @@ class MuseEngine:
                          for _ in range(self.cfg.n_layers)]
         self.mr_tmp_v = [torch.zeros_like(t) for t in self.mr_tmp_k]
         self.mr_logits = torch.zeros((MRMAX, V), dtype=torch.float32, device=dev)
+        self.mr_lmrot = torch.empty((MRMAX, H), dtype=torch.float32, device=dev) if getattr(self, 'lm_hwres_rot', False) else None
         self.mr_tap = torch.zeros((5, MRMAX, H), dtype=torch.bfloat16, device=dev)
         self.mr_pos = torch.zeros(1, dtype=torch.int32, device=dev)
         self._mr_pos_cpu = torch.zeros(1, dtype=torch.int32).pin_memory()
@@ -465,8 +553,10 @@ class MuseEngine:
             if self.capture_taps and L in self._tap_index:
                 xm.muse_cast_bf16(self.mr_h, self.mr_tap[self._tap_index[L]], MR * H)
         xm.muse_rmsnorm_r(self.mr_h, self.final_norm, self.mr_norm, MR, H, cfg.rms_norm_eps, 0)
-        ext.muse_lmhead_int6_v2(self.lm_payload, self.lm_scales, self.mr_norm,
+        hq = self.prepare_lm_input(self.mr_norm, MR)
+        ext.muse_lmhead_int6_v2(self.lm_payload, self.lm_scales, hq,
                                 self.mr_logits, self.V, MR)
+        self.apply_lm_hwres(self.mr_norm, self.mr_logits, MR)
         xm.muse_logits_post(self.mr_logits, MR * self.V, cfg.output_multiplier,
                             cfg.final_logit_softcapping)
 

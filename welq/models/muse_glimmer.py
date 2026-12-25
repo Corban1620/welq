@@ -354,6 +354,8 @@ __all__ = [
     'centered_rms_norm', 'rms_norm_weightless', 'rms_norm_weight', 'final_norm',
     'logits_from_hidden', 'bf16_forward_prompt', 'bf16_forward_prompts_layer_major',
     'PROJ_KEYS', 'NORM_KEYS', 'TEXT_PREFIX', 'LAYER_PREFIX', 'EMBED_KEY', 'NORM_KEY', 'HEAD_KEY',
+    'pack_int4_rows', 'pack_int4_rows_opt', 'unpack_int4_rows', 'unpack_residual_signs', 'dequant_hwres_head',
+    'rotation_signs', 'hadamard_cols_512',
 ]
 
 
@@ -390,3 +392,136 @@ def unpack_int6_rows(payload: torch.Tensor, scales: torch.Tensor):
     g3 = (p[..., 2] >> 2) & 63
     q = torch.stack((g0, g1, g2, g3), dim=-1).reshape(V, H).to(torch.float32)
     return (q - 32.0) * scales.reshape(V).float().unsqueeze(-1)
+
+
+
+def pack_int4_rows_opt(W: torch.Tensor, hdiag: torch.Tensor | None = None,
+                       candidates=(0.68, 0.76, 0.83, 0.89, 0.94, 0.98, 1.0)):
+    """H-diagonal-weighted per-row scale search for symmetric INT4 row packing.
+
+    Searches scale = c * maxabs/7 for each row over clip ratios c, choosing the c that
+    minimizes sum_j hdiag_j * (W_ij - q_ij*s_i)^2. Same wire format/bytes as
+    pack_int4_rows; exact uint4 bit error 0.0 vs the chosen fp16 grid.
+    """
+    Wf = W.float()
+    V, H = Wf.shape
+    assert H % 2 == 0
+    if hdiag is None:
+        hdiag = torch.ones((H,), dtype=torch.float32, device=Wf.device)
+    hd = hdiag.to(device=Wf.device, dtype=torch.float32).reshape(1, H)
+    maxabs = Wf.abs().amax(dim=-1, keepdim=True)
+    base = (maxabs / 7.0).clamp_min(1e-30).to(torch.float16).float()
+    best_err = torch.full((V,), float('inf'), dtype=torch.float32, device=Wf.device)
+    best_q = torch.zeros((V, H), dtype=torch.int16, device=Wf.device)
+    best_s = torch.ones((V,), dtype=torch.float16, device=Wf.device)
+    for c in candidates:
+        sc = (base * float(c)).to(torch.float16)
+        sf = sc.float().clamp_min(1e-30)
+        q = torch.where(maxabs > 0, torch.round(Wf / sf).clamp(-7, 7), torch.zeros_like(Wf)).to(torch.int16)
+        deq = q.float() * sf
+        err = ((Wf - deq).square() * hd).sum(dim=-1)
+        upd = err < best_err
+        if bool(upd.any()):
+            best_err = torch.where(upd, err, best_err)
+            best_q[upd] = q[upd]
+            best_s[upd] = sc.reshape(V)[upd]
+        del sc, sf, q, deq, err
+    code = (best_q + 8).to(torch.uint8)
+    pairs = code.reshape(V, H // 2, 2)
+    payload = (pairs[..., 0] | (pairs[..., 1] << 4)).to(torch.uint8).contiguous()
+    scales = best_s.reshape(V).contiguous()
+    grid = (best_q.float() * scales.float().unsqueeze(-1))
+    deq_chk = unpack_int4_rows(payload, scales)
+    bit_err = float((deq_chk - grid).abs().max().item())
+    return payload, scales, grid.to(torch.bfloat16), bit_err
+
+
+def rotation_signs(n: int):
+    """Deterministic sign vector (seed 42) matching engine signs[n] for Hadamard head rotation."""
+    g = torch.Generator(device='cpu').manual_seed(42)
+    return (torch.randint(0, 2, (n,), generator=g) * 2 - 1).float()
+
+
+def hadamard_cols_512(x: torch.Tensor):
+    """Normalized block-512 Sylvester Hadamard on the last dimension (pure torch, float)."""
+    sh = x.shape; N = sh[-1]; assert N % 512 == 0
+    y = x.reshape(*sh[:-1], N // 512, 512)
+    h = 1
+    while h < 512:
+        y = y.reshape(*sh[:-1], N // 512, 512 // (2 * h), 2, h)
+        a = y[..., 0, :]; b = y[..., 1, :]
+        y = torch.stack((a + b, a - b), dim=-2).reshape(*sh[:-1], N // 512, 512)
+        h *= 2
+    return (y * (512 ** -0.5)).reshape(sh)
+
+# ---------------- H-weighted residual INT4 lm_head codec (exp150) ----------------
+def pack_int4_rows(W: torch.Tensor):
+    """Pack [V,H] rows to symmetric INT4 grid q in [-7,7] (4 bits code q+8) + fp16 scale."""
+    Wf = W.float()
+    V, H = Wf.shape
+    assert H % 2 == 0
+    maxabs = Wf.abs().amax(dim=-1, keepdim=True)
+    scale16 = (maxabs / 7.0).to(torch.float16)
+    sf = scale16.float().clamp_min(1e-30)
+    q = torch.where(scale16.float() > 0, torch.round(Wf / sf), torch.zeros_like(Wf)).clamp(-7, 7)
+    q = q.to(torch.int16)
+    code = (q + 8).to(torch.uint8)
+    pairs = code.reshape(V, H // 2, 2)
+    payload = (pairs[..., 0] | (pairs[..., 1] << 4)).to(torch.uint8).contiguous()
+    grid = q.float() * scale16.float()
+    deq = unpack_int4_rows(payload, scale16.reshape(-1))
+    bit_err = float((deq - grid).abs().max().item())
+    return payload, scale16.reshape(V).contiguous(), grid.to(torch.bfloat16), bit_err
+
+
+def unpack_int4_rows(payload: torch.Tensor, scales: torch.Tensor):
+    """Exact INT4 row dequant: byte -> low nibble first column, high nibble second."""
+    V, pb = payload.shape
+    H = pb * 2
+    p = payload.to(torch.int16)
+    codes = torch.stack((p & 15, (p >> 4) & 15), dim=-1).reshape(V, H)
+    q = codes.to(torch.float32) - 8.0
+    return q * scales.reshape(V).float().unsqueeze(-1)
+
+
+def unpack_residual_signs(signs: torch.Tensor, nres: int | None = None):
+    """Unpack bit-sign rows [V,nbytes] uint8 -> +1/-1 float32 [V,Nres] (bit i -> col i)."""
+    V, nb = signs.shape
+    N = nb * 8 if nres is None else int(nres)
+    shifts = torch.arange(8, dtype=torch.uint8, device=signs.device)
+    bits = ((signs.unsqueeze(-1) >> shifts) & 1).reshape(V, nb * 8)
+    return bits[:, :N].to(torch.float32) * 2.0 - 1.0
+
+
+def dequant_hwres_head(obj: dict, device='cuda:0', chunk: int = 4096, out_dtype=torch.bfloat16):
+    """Decode H-weighted residual INT4 head to dense [V,H] (exact residual application).
+
+    If metadata declares rotated_block_hadamard=512, base grid values are in the
+    S*H column-rotated domain and are unrotated by H*S before adding residual.
+    """
+    payload = obj['payload']; scales = obj['scales']; signs = obj['signs']
+    rscale = obj['rscale']; cols = obj['res_cols'].to(torch.long)
+    V, pb, H = int(payload.shape[0]), int(payload.shape[1]), int(payload.shape[1]) * 2
+    Nres = int(cols.numel())
+    rot_blk = 0
+    mj = obj.get('meta_json')
+    if mj is not None:
+        try:
+            raw = bytes(mj.detach().cpu().tolist())
+            md = json.loads(raw.decode('utf-8'))
+            rot_blk = int(md.get('rotated_block_hadamard', 0) or 0)
+        except Exception:
+            rot_blk = 0
+    rsgn = rotation_signs(H).to(device=device) if rot_blk else None
+    out = torch.empty((V, H), dtype=out_dtype, device=device)
+    for r0 in range(0, V, chunk):
+        r1 = min(V, r0 + chunk); C = r1 - r0
+        base = unpack_int4_rows(payload[r0:r1].to(device), scales[r0:r1].to(device))
+        if rot_blk:
+            base = hadamard_cols_512(base) * rsgn[None, :]
+        sg = unpack_residual_signs(signs[r0:r1].to(device), Nres)
+        rs = rscale[r0:r1].to(device, dtype=torch.float32).unsqueeze(-1)
+        base[:, cols] += sg * rs
+        out[r0:r1].copy_(base.to(out_dtype))
+        del base, sg, rs
+    return out

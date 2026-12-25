@@ -15,14 +15,14 @@ streams across rows) with lossless delta-proposal acceptance for T=0 greedy and 
 target verification.
 """
 from __future__ import annotations
-import os, json, math, time
+import os, json, math, time, gc
 from pathlib import Path
 import torch
 import torch.nn.functional as F
 import numpy as np
 
 from welq.io.checkpoint import load_struct_safetensors
-from welq.quant.muse_packed import decode_welq_mat_padded
+from welq.quant.muse_packed import decode_welq_mat_padded, decode_welq_matrix_bf16_chunked
 from welq.quant.moe_quant import deterministic_signs
 
 DATE = '2026-12-20'
@@ -158,8 +158,14 @@ class MuseDFlash2:
                            splitk=sk, lut=self.lut)
         self.qm = qm
         # ---- BF16 context feature/projection copies (fast GEMM for large chunk prefill) ----
-        self.fc_w = decode_welq_mat_padded(quant['fc.weight'], device=dev, build_dir=self.build_dir,
-                                           out_dtype=bf).contiguous()
+        # large context feature projection: decode chunked to a pinned CPU BF16 copy;
+        # prefill batches move it to GPU temporarily, decode steps use packed MR GEMV
+        _fcg = decode_welq_matrix_bf16_chunked(quant['fc.weight'], device=dev,
+                                               build_dir=self.build_dir, out_dtype=bf,
+                                               tile_chunk=2)
+        self.fc_w_cpu = _fcg.cpu().contiguous().pin_memory()
+        del _fcg
+        self.fc_w = None
         self.layers = []
         for i in range(self.n_layers):
             pfx = f'layers.{i}.'
@@ -183,6 +189,7 @@ class MuseDFlash2:
         self.taps_count = 0
         self.logits16 = torch.empty((self.block_size, self.cfg_target.vocab), dtype=torch.float32, device=dev)
         self.xh2 = torch.empty((self.block_size * (self.hidden // 2),), dtype=torch.int32, device=dev)
+        self._draft_xrot = torch.empty((self.block_size, self.hidden), dtype=torch.float32, device=dev) if getattr(engine, 'lm_hwres_rot', False) else None
         # persistent-KV graphed draft static state
         self.df_inv = (1.0 / (500000.0 ** (torch.arange(0, self.head_dim, 2, dtype=torch.float32) /
                                              self.head_dim))).to(dev).contiguous()
@@ -199,6 +206,36 @@ class MuseDFlash2:
         if verbose:
             print(f'[muse_dflash2] ready {self.load_s}s vram {torch.cuda.memory_allocated()/2**30:.3f} GiB', flush=True)
         del obj
+
+    def offload_draft_weights(self):
+        """Temporarily move draft linear tables to CPU (prefill memory headroom); invalidates draft graph."""
+        if getattr(self, '_qm_offloaded', False):
+            return
+        self._qm_saved = {}
+        for key, m in self.qm.items():
+            saved = {}
+            for k in ('packed', 'su', 'sv', 'dout', 'din'):
+                v = m.get(k)
+                if torch.is_tensor(v) and v.device.type != 'cpu':
+                    saved[k] = v.detach().cpu()
+                    m[k] = None
+            self._qm_saved[key] = saved
+        self._draft_graph = None
+        self._g_ids = None
+        self._g_conf = None
+        self._qm_offloaded = True
+        gc.collect(); torch.cuda.empty_cache()
+
+    def reload_draft_weights(self):
+        if not getattr(self, '_qm_offloaded', False):
+            return
+        for key, m in self.qm.items():
+            saved = self._qm_saved.pop(key, {})
+            for k, v in saved.items():
+                m[k] = v.to(self.dev).contiguous()
+        self._qm_saved = {}
+        self._qm_offloaded = False
+        gc.collect(); torch.cuda.empty_cache()
 
     # ---------------- packed WELQ linear [R,N] -> float32 [R,active_M] ----------------
     def _linear(self, key, x):
@@ -239,19 +276,37 @@ class MuseDFlash2:
             taps = taps[-self.window:]
             positions = positions[-self.window:]
             T = self.window
-        ctx = F.linear(taps, self.fc_w)
-        ctx = _rms_learned(ctx, self.hidden_norm, self.eps, out_dtype=bf)
+        small = T <= 16
+        if small:
+            # small per-token decode updates: use packed WELQ MR GEMV (no persistent BF16 fc copy on GPU)
+            ctx = self._linear('fc.weight', taps).to(bf)
+            ctx = _rms_learned(ctx, self.hidden_norm, self.eps, out_dtype=bf)
+        else:
+            if self.fc_w is None:
+                self.fc_w = self.fc_w_cpu.to(dev)
+            ctx = F.linear(taps, self.fc_w)
+            ctx = _rms_learned(ctx, self.hidden_norm, self.eps, out_dtype=bf)
         pos_t = positions.to(device=dev, dtype=torch.long)
         slots = torch.remainder(pos_t, self.window)
         cos, sin = _rope_tables(pos_t, self.head_dim, 500000.0, dev, bf)
-        for lay in self.layers:
-            k = F.linear(ctx, lay['ck_w']).view(T, self.n_kv, self.head_dim)
-            k = _rms_learned(k, lay['k_norm'], self.eps, out_dtype=bf)
-            k = k * cos[:, None, :] + _rotate_half(k) * sin[:, None, :]
-            v = F.linear(ctx, lay['cv_w']).view(T, self.n_kv, self.head_dim)
+        for i, lay in enumerate(self.layers):
+            if small:
+                pfx = f'layers.{i}.'
+                k = self._linear(pfx + 'self_attn.k_proj.weight', ctx).to(bf).view(T, self.n_kv, self.head_dim)
+                k = _rms_learned(k, lay['k_norm'], self.eps, out_dtype=bf)
+                k = k * cos[:, None, :] + _rotate_half(k) * sin[:, None, :]
+                v = self._linear(pfx + 'self_attn.v_proj.weight', ctx).to(bf).view(T, self.n_kv, self.head_dim)
+            else:
+                k = F.linear(ctx, lay['ck_w']).view(T, self.n_kv, self.head_dim)
+                k = _rms_learned(k, lay['k_norm'], self.eps, out_dtype=bf)
+                k = k * cos[:, None, :] + _rotate_half(k) * sin[:, None, :]
+                v = F.linear(ctx, lay['cv_w']).view(T, self.n_kv, self.head_dim)
             lay['ctx_k'].index_copy_(0, slots, k)
             lay['ctx_v'].index_copy_(0, slots, v)
         self.ctx_pos.index_copy_(0, slots, pos_t)
+        if not small and self.fc_w is not None:
+            self.fc_w = None
+            torch.cuda.empty_cache()
         self.pos += T_orig
         self.taps_count += T_orig
 
@@ -314,11 +369,19 @@ class MuseDFlash2:
             act = F.silu(gate) * up
             down = self._linear(pfx + 'mlp.down_proj.weight', act)
             x = _grouped_conv(down, dyn2[:, 1, :, :], lay['mbase'][1], self.conv_g, residual=resid)
-        xnorm = _rms_f32(x, self.final_norm, self.eps)
-        xf = xnorm.contiguous()
+        xnorm = _rms_f32(x, self.final_norm, self.eps).contiguous()
+        if self._draft_xrot is not None:
+            # rotated-domain base payload: rotate draft activation; residual add uses original xnorm
+            self.engine.ext_mr.muse_had512_r(xnorm, self.engine.lm_rot_signs, self._draft_xrot,
+                                             self.block_size, self.hidden)
+            xf = self._draft_xrot
+        else:
+            xf = xnorm
         self.engine.ext.muse_lmhead_prep_xh2(xf, self.xh2, self.block_size, self.hidden)
         self.engine.ext.muse_lmhead_dot2_mr16(self.engine.lm_payload, self.engine.lm_scales,
                                               self.xh2, self.logits16, self.engine.V)
+        if getattr(self.engine, 'lm_hwres', False):
+            self.engine.apply_lm_hwres(xnorm, self.logits16, self.block_size)
         cfg = self.cfg_target
         logits = self.logits16 * cfg.output_multiplier
         logits = torch.tanh(logits / cfg.final_logit_softcapping) * cfg.final_logit_softcapping
@@ -446,39 +509,46 @@ class MuseDFlashSession:
         ids = [int(x) for x in ids]
         self.reset_state()
         T = len(ids)
-        if T <= self.eng.max_ctx and self.eng.kv_mode == 0:
-            # fast layer-major BF16-dequant prefill (populates KV caches + taps)
-            logits, taps = self.eng.prefill_layer_major(ids, capture_taps=self.eng.capture_taps)
-            if taps is not None:
-                positions = torch.arange(T, dtype=torch.long, device=self.eng.dev)
-                self.dflash.append_context_batch(taps, positions)
-                del taps
-            sample_t = logits.detach().float()
-        else:
-            pos = 0; last_n = 0
-            taps_all = None
-            if self.eng.capture_taps:
-                taps_all = torch.empty((T, 5, self.eng.H), dtype=torch.bfloat16, device=self.eng.dev)
-            while pos < T:
-                chunk = ids[pos:min(T, pos + 8)]
-                n = len(chunk)
-                if n == 1:
-                    self.eng.batch_forward([chunk[0], chunk[0]], pos)
-                    n_proc = 1
-                else:
-                    self.eng.batch_forward(chunk, pos)
-                    n_proc = n
-                self.eng.commit_mr_batch(pos, n_proc)
+        _offload = bool(T > 16 and hasattr(self.dflash, 'offload_draft_weights'))
+        if _offload:
+            self.dflash.offload_draft_weights()
+        try:
+            if T <= self.eng.max_ctx and self.eng.kv_mode == 0:
+                # fast layer-major BF16-dequant prefill (populates KV caches + taps)
+                logits, taps = self.eng.prefill_layer_major(ids, capture_taps=self.eng.capture_taps)
+                if taps is not None:
+                    positions = torch.arange(T, dtype=torch.long, device=self.eng.dev)
+                    self.dflash.append_context_batch(taps, positions)
+                    del taps
+                sample_t = logits.detach().float()
+            else:
+                pos = 0; last_n = 0
+                taps_all = None
+                if self.eng.capture_taps:
+                    taps_all = torch.empty((T, 5, self.eng.H), dtype=torch.bfloat16, device=self.eng.dev)
+                while pos < T:
+                    chunk = ids[pos:min(T, pos + 8)]
+                    n = len(chunk)
+                    if n == 1:
+                        self.eng.batch_forward([chunk[0], chunk[0]], pos)
+                        n_proc = 1
+                    else:
+                        self.eng.batch_forward(chunk, pos)
+                        n_proc = n
+                    self.eng.commit_mr_batch(pos, n_proc)
+                    if taps_all is not None:
+                        taps_all[pos:pos + n_proc].copy_(
+                            self.eng.mr_tap[:, :n_proc].permute(1, 0, 2))
+                    last_n = n_proc
+                    pos += n_proc
                 if taps_all is not None:
-                    taps_all[pos:pos + n_proc].copy_(
-                        self.eng.mr_tap[:, :n_proc].permute(1, 0, 2))
-                last_n = n_proc
-                pos += n_proc
-            if taps_all is not None:
-                positions = torch.arange(T, dtype=torch.long, device=self.eng.dev)
-                self.dflash.append_context_batch(taps_all, positions)
-                del taps_all
-            sample_t = self.eng.mr_logits[last_n - 1]
+                    positions = torch.arange(T, dtype=torch.long, device=self.eng.dev)
+                    self.dflash.append_context_batch(taps_all, positions)
+                    del taps_all
+                sample_t = self.eng.mr_logits[last_n - 1]
+        finally:
+            if _offload:
+                self.dflash.reload_draft_weights()
         if sample:
             probs = filtered_probs(sample_t, temperature, top_p, top_k)
             self.pending = int(torch.multinomial(probs, 1, generator=generator).item())

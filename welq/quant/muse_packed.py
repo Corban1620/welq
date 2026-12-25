@@ -87,6 +87,52 @@ def decode_welq_matrix_bf16(mat, device='cuda:0', build_dir=None, out_dtype=torc
 
 
 @torch.no_grad()
+def decode_welq_matrix_bf16_chunked(mat, device='cuda:0', build_dir=None,
+                                    out_dtype=torch.bfloat16, tile_chunk: int = 2):
+    """Memory-bounded exact decode of an integer WELQ Col256 matrix (k2==0).
+
+    Decodes groups of 256-row tiles (packed is tile-major), applying row/column
+    transforms per chunk so decode peak scales with tile_chunk instead of full M.
+    Bit-identical to decode_welq_matrix_bf16.
+    """
+    from welq.quant.moe_quant import had_rows_block, had_cols_block
+    M = int(mat['M']); N = int(mat['N']); k = int(mat['k']); k2 = int(mat.get('k_alt', 0) or 0)
+    assert k2 == 0, 'chunked decoder supports integer rates only'
+    L = int(mat['L']); nl = int(mat['n_lut']); bpw = float(mat.get('bpw', k / 2.0))
+    tb = int(mat.get('tb_mode', 2)); nt = M // 256
+    packed = mat['packed']
+    if torch.is_tensor(packed):
+        packed = packed.detach().cpu().numpy()
+    packed = np.asarray(packed, dtype=np.uint32).reshape(nt, N // 8, 32, k)
+    delta = float(mat['Delta'].float().reshape(-1)[0]) if torch.is_tensor(mat['Delta']) else float(mat['Delta'])
+    su = mat['su'].float().reshape(-1).to(device)
+    sv = mat['sv'].float().reshape(1, -1).to(device)
+    dout = deterministic_signs(M, 42, device=device).float()
+    din = deterministic_signs(N, 42, device=device).float()
+    blk = choose_blk(N); blk_out = 128
+    codec = _codec(bpw, L, nl, device, build_dir)
+    out = torch.empty((M, N), dtype=out_dtype, device=device)
+    NW = 2 * k
+    for t0 in range(0, nt, int(tile_chunk)):
+        t1 = min(nt, t0 + int(tile_chunk)); ntc = t1 - t0
+        words = _packed_words_np(packed[t0:t1], ntc, N, k, 0)
+        wflat = torch.from_numpy(np.ascontiguousarray(words.reshape(-1, NW))).to(device=device)
+        if wflat.dtype != torch.int64:
+            wflat = wflat.to(torch.int64)
+        P = codec.decode_words(wflat, tb_mode=tb)
+        V = (P.reshape(ntc, N, 256).permute(0, 2, 1).reshape(1, ntc * 256, N) * delta)
+        y = V * su[t0 * 256:t1 * 256].reshape(1, ntc * 256)[:, :, None]
+        y = had_rows_block(y, blk_out)
+        y = y * dout[t0 * 256:t1 * 256][None, :, None] * sv[:, None, :]
+        y = had_cols_block(y, blk)
+        y = y * din[None, None, :]
+        out[t0 * 256:t1 * 256].copy_(y[0].to(out_dtype))
+        del words, wflat, P, V, y
+        torch.cuda.empty_cache() if str(device).startswith('cuda') else None
+    return out
+
+
+@torch.no_grad()
 def decode_welq_mat_padded(mat, device='cuda:0', build_dir=None, out_dtype=torch.bfloat16):
     """Decode matrix whose stored M may be padded above mat['active_M']."""
     W = decode_welq_matrix_bf16(mat, device=device, build_dir=build_dir, out_dtype=out_dtype)
@@ -134,7 +180,7 @@ def build_direct_pair_table(n_lut: int = 1024):
     v1 = mag[m1].astype(np.uint32) ^ s1
     return torch.from_numpy((v0 | (v1 << np.uint32(16))).astype(np.uint32))
 
-__all__ = ['decode_welq_matrix_bf16', 'decode_welq_mat_padded', 'dequantize_layer', 'build_direct_pair_table']
+__all__ = ['decode_welq_matrix_bf16', 'decode_welq_matrix_bf16_chunked', 'decode_welq_mat_padded', 'dequantize_layer', 'build_direct_pair_table']
 
 
 @torch.no_grad()

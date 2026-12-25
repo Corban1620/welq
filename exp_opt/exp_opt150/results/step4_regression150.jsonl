@@ -1,0 +1,4 @@
+{"baseline_tok_s": 41.03, "ckpt": "frozen_138_2.5bpw", "ctx": 128, "kind": "regression150", "pass_le_1pct": true, "peak_alloc_gib": 8.5544, "peak_reserved_gib": 8.7129, "regression_pct": -0.9, "tok_s": 41.4, "tokens": 128, "wall_s": 3.0919}
+{"baseline_tok_s": 39.06, "ckpt": "frozen_138_2.5bpw", "ctx": 2048, "kind": "regression150", "pass_le_1pct": true, "peak_alloc_gib": 8.5544, "peak_reserved_gib": 8.7129, "regression_pct": -4.906, "tok_s": 40.98, "tokens": 128, "wall_s": 3.1238}
+{"baseline_tok_s": 37.64, "ckpt": "frozen_138_2.5bpw", "ctx": 8192, "kind": "regression150", "pass_le_1pct": true, "peak_alloc_gib": 8.5544, "peak_reserved_gib": 8.7129, "regression_pct": -7.968, "tok_s": 40.64, "tokens": 128, "wall_s": 3.1497}
+{"all_pass": true, "kind": "regression_summary150", "max_regression_pct": -0.9}

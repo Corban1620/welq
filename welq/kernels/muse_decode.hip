@@ -1229,6 +1229,58 @@ void muse_attn_mr_split(torch::Tensor qraw, torch::Tensor gate, torch::Tensor hi
   muse_attn_mr_combine_kernel<<<g2,128,0,st>>>(pacc.data_ptr<float>(),pml.data_ptr<float>(),
       gate.data_ptr<float>(),out.data_ptr<float>(),MR);
 }
+
+// ================= exp150: H-weighted residual INT4 lm_head add-on =================
+__global__ void __launch_bounds__(256) muse_lmhead_hwres_gather_kernel(
+        const float* __restrict__ x, const int32_t* __restrict__ cols,
+        float* __restrict__ xres, int MR, int H, int Nres){
+  int idx=blockIdx.x*256+threadIdx.x;
+  int total=MR*Nres;
+  if(idx>=total) return;
+  int t=idx/Nres, j=idx-t*Nres;
+  int c=cols[j];
+  xres[idx]=x[(size_t)t*H+c];
+}
+__global__ void __launch_bounds__(256) muse_lmhead_hwres_add_kernel(
+        const uint8_t* __restrict__ signs, const uint16_t* __restrict__ rscale,
+        const float* __restrict__ xres, float* __restrict__ logits,
+        int V, int Nres, int MR){
+  int warp=threadIdx.x>>5, lane=threadIdx.x&31;
+  int row=blockIdx.x*8+warp;
+  if(row>=V) return;
+  int nb=Nres>>3;
+  const uint8_t* ps=signs+(size_t)row*nb;
+  float rs=mh2f(rscale[row]);
+  for(int t=0;t<MR;t++){
+    const float* xr=xres+(size_t)t*Nres;
+    float acc=0.f;
+    for(int b=lane;b<nb;b+=32){
+      uint32_t v=(uint32_t)ps[b];
+      const float* xp=xr+b*8;
+      #pragma unroll
+      for(int i=0;i<8;i++){
+        float xi=xp[i];
+        acc += ((v>>i)&1u) ? xi : -xi;
+      }
+    }
+    #pragma unroll
+    for(int off=16;off>0;off>>=1) acc += __shfl_down(acc,off);
+    if(lane==0) logits[(size_t)t*V+row] += acc*rs;
+  }
+}
+void muse_lmhead_hwres_add(torch::Tensor x, torch::Tensor cols, torch::Tensor signs,
+        torch::Tensor rscale, torch::Tensor xres, torch::Tensor logits,
+        int64_t V_, int64_t MR_, int64_t H_){
+  int V=(int)V_, MR=(int)MR_, H=(int)H_;
+  int Nres=(int)cols.numel();
+  hipStream_t st=at::cuda::getCurrentCUDAStream().stream();
+  int total=MR*Nres;
+  muse_lmhead_hwres_gather_kernel<<<(total+255)/256,256,0,st>>>(
+      x.data_ptr<float>(), cols.data_ptr<int32_t>(), xres.data_ptr<float>(), MR, H, Nres);
+  muse_lmhead_hwres_add_kernel<<<(V+7)/8,256,0,st>>>(
+      (const uint8_t*)signs.data_ptr(), (const uint16_t*)rscale.data_ptr(),
+      xres.data_ptr<float>(), logits.data_ptr<float>(), V, Nres, MR);
+}
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m){
   m.def("muse_embed",&muse_embed);
   m.def("muse_rmsnorm",&muse_rmsnorm);
@@ -1249,4 +1301,5 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m){
   m.def("muse_silu_had512",&muse_silu_had512);
   m.def("muse_postnorm_add_prenorm_had512",&muse_postnorm_add_prenorm_had512);
   m.def("muse_postnorm_add",&muse_postnorm_add);
+  m.def("muse_lmhead_hwres_add",&muse_lmhead_hwres_add);
 }

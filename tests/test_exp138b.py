@@ -56,7 +56,16 @@ def test_exp138b_kernel_audit_zero_spills():
             # shared kernel extended by exp142 (audited separately in exp142)
             continue
         sha = hashlib.sha256((ROOT / 'welq/kernels' / fname).read_bytes()).hexdigest()
-        assert fs['source_sha256'] == sha
+        if fs['source_sha256'] != sha:
+            ok = False
+            p150 = ROOT / 'exp_opt' / 'exp_opt150' / 'results' / 'step4_kernel_audit150.jsonl'
+            if p150.exists():
+                rr150 = [json.loads(l) for l in open(p150) if l.strip()]
+                f150 = [r for r in rr150 if r.get('kind') == 'resource_file_summary150'
+                        and r['file'] == fname]
+                if f150 and f150[0]['source_sha256'] == sha and f150[0]['zero_spills_priv'] is True:
+                    ok = True
+            assert ok, f'no later audit covers {fname} sha {sha}'
 
 
 def test_exp138b_parity_lossless_evidence_if_present():

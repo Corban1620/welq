@@ -1,0 +1,1 @@
+{"argmax_equal": true, "kind": "prefill_long_unit150", "kv_dtype": "int4", "logit_cos": 0.99990726, "max_abs_diff": 1.031282, "pass_all": true, "prompt_tokens": 384, "top8_overlap": 8}

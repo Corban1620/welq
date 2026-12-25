@@ -9,7 +9,7 @@ taps, and evaluates the exact INT6 head on the final position for the pending to
 Requires kv_mode=0 (bf16) and T <= 1024 (scores memory).
 """
 from __future__ import annotations
-import gc
+import gc, time
 import torch
 import torch.nn.functional as F
 
@@ -107,6 +107,8 @@ def layer_major_prefill(engine, ids, capture_taps=False, max_tokens=None):
 
     exp138b: fast FP16 dequant+matmul layer-major path with chunked attention.
     """
+    if engine.kv_mode == 2 and len(ids) > 2048:
+        return fast_layer_major_prefill_long(engine, ids, capture_taps=capture_taps)
     return fast_layer_major_prefill(engine, ids, capture_taps=capture_taps, max_tokens=max_tokens)
 
 
@@ -157,14 +159,214 @@ def layer_major_prefill_old(engine, ids, capture_taps=False, max_tokens=1024):
     xf = x[-1:].float()
     h = (xf * torch.rsqrt(xf.pow(2).mean(-1, keepdim=True) + cfg.rms_norm_eps) * fw).contiguous()
     logits = torch.empty((engine.V,), dtype=torch.float32, device=dev)
-    engine.ext.muse_lmhead_int6(engine.lm_payload, engine.lm_scales, h, logits, engine.V, 1)
+    hq = engine.prepare_lm_input(h, 1)
+    engine.ext.muse_lmhead_int6(engine.lm_payload, engine.lm_scales, hq, logits, engine.V, 1)
+    engine.apply_lm_hwres(h, logits, 1)
     logits.mul_(cfg.output_multiplier).div_(cfg.final_logit_softcapping).tanh_().mul_(
         cfg.final_logit_softcapping)
     engine.pos.fill_(T)
     return logits.clone(), taps
 
 
-__all__ = ['layer_major_prefill', 'fast_layer_major_prefill', 'layer_major_prefill_old']
+
+@torch.no_grad()
+def fast_layer_major_prefill_long(engine, ids, capture_taps=False, chunk_tokens: int = 1024):
+    """Memory-bounded chunked layer-major prefill for long (64K) INT4-KV NIAH.
+
+    Supports engine.kv_mode==2 (global int4 symmetric per-(token,head) caches; local
+    sliding-window rings kept BF16 exactly like decode). Global attention reads the
+    dequantized int4 cache values; local attention uses the BF16 cache values. Linear
+    projections are chunked over tokens so peak VRAM stays below 14.8 GiB at 64K.
+    """
+    assert engine.kv_mode == 2, 'long prefill supports kv_mode=2 int4'
+    if capture_taps:
+        raise ValueError('long prefill capture_taps not supported')
+    T = len(ids)
+    assert 1 <= T <= engine.max_ctx
+    dev = engine.dev; cfg = engine.cfg; H = cfg.hidden; inter = cfg.inter
+    bf = torch.bfloat16; f16 = torch.float16
+    # chunked embedding + weightless RMSNorm init avoids a full-T fp32 temporary
+    idx_cpu = torch.tensor([int(x) for x in ids], dtype=torch.long)
+    x = torch.empty((T, H), dtype=f16, device=dev)
+    for c0 in range(0, T, 1024):
+        c1 = min(T, c0 + 1024)
+        e = engine.embed_cpu[idx_cpu[c0:c1]].to(dev, dtype=f16)
+        ef = e.float()
+        x[c0:c1] = (ef * torch.rsqrt(ef.pow(2).mean(-1, keepdim=True) + cfg.rms_norm_eps)).to(f16)
+        del e, ef
+    del idx_cpu
+    positions = torch.arange(T, dtype=torch.long, device=dev)
+    cos_all, sin_all = build_rope_tables(positions, cfg.head_dim, 500000.0, dev, f16)
+    Wsc = torch.empty(inter * H, dtype=f16, device=dev)
+    ext = engine.ext
+
+    def prewht_chunk(xh, N):
+        out = torch.empty((xh.shape[0], N), dtype=f16, device=dev)
+        B = 2048 if (N % 2048 == 0) else 512
+        ext.muse_prewht_f16(xh.contiguous(), engine.signs[N], out, xh.shape[0], N, B)
+        return out
+
+    def deq_into(dm, buf, off):
+        M, N = dm['M'], dm['N']
+        W = buf[off:off + N * M].view(N, M)
+        engine.gemv[dm['logn']].launch_dequant_prefill(
+            dm['packed'], dm['su'], dm['dout'], dm['sv'], W,
+            dm['k'], dm['k_alt'], dm['L'], dm['logn'], M, N, dm['lut'], dm['tab'])
+        return W, off + N * M
+
+    def rms_last(t):
+        tf = t.float()
+        return (tf * torch.rsqrt(tf.pow(2).mean(-1, keepdim=True) + cfg.rms_norm_eps)).to(f16)
+
+    def rot_half(t):
+        a = t[..., :t.shape[-1] // 2]; b = t[..., t.shape[-1] // 2:]
+        return torch.cat((-b, a), dim=-1)
+
+    def quant_int4_cache(kv):
+        # kv [T,2,128] f16 -> packed bytes [T,2,64] u8, scale fp16 [T,2], deq f16 [T,2,128]
+        tf = kv.float()
+        mx = tf.abs().amax(dim=-1)
+        sf = torch.where(mx > 0, mx / 7.0, torch.ones_like(mx))
+        q = torch.round(tf / sf.unsqueeze(-1)).clamp(-7, 7)
+        q4 = (q.to(torch.int32) & 15).to(torch.uint8)
+        packed = (q4[..., 0::2] | (q4[..., 1::2] << 4)).contiguous()
+        sc = sf.to(f16)
+        deq = (q * sc.float().unsqueeze(-1)).to(f16)
+        return packed, sc, deq
+
+    t_all = time.time()
+    for L in range(cfg.n_layers):
+        lay = engine.layers[L]; m = lay['mat']; nrm = lay['norms']
+        lt = cfg.layer_types[L]; sliding = (lt == 'sliding_attention')
+        # ---- attention projections chunked ----
+        qbuf = torch.empty((T, 4096), dtype=f16, device=dev)
+        gate = torch.empty((T, 4096), dtype=f16, device=dev)
+        kbuf = torch.empty((T, 2, 128), dtype=f16, device=dev)
+        vbuf = torch.empty((T, 2, 128), dtype=f16, device=dev)
+        off = 0
+        Wq, off = deq_into(m['q'], Wsc, off)
+        Wk, off = deq_into(m['k'], Wsc, off)
+        Wv, off = deq_into(m['v'], Wsc, off)
+        Wg, off = deq_into(m['agate'], Wsc, off)
+        for c0 in range(0, T, chunk_tokens):
+            c1 = min(T, c0 + chunk_tokens)
+            h = _crms_f16(x[c0:c1], nrm['input_ln'], cfg.rms_norm_eps)
+            xr = prewht_chunk(h, H); del h
+            qbuf[c0:c1] = torch.matmul(xr, Wq)
+            kraw = torch.matmul(xr, Wk)
+            vbuf[c0:c1] = torch.matmul(xr, Wv).view(c1 - c0, 2, 128)
+            gate[c0:c1] = torch.matmul(xr, Wg)
+            del xr
+            kn = rms_last(kraw.view(c1 - c0, 2, 128))
+            if sliding:
+                c = cos_all[c0:c1][:, None, :]; sn = sin_all[c0:c1][:, None, :]
+                kn = kn * c + rot_half(kn) * sn
+            kbuf[c0:c1] = kn
+            del kraw, kn
+        del Wq, Wk, Wv, Wg
+        # ---- global int4 cache write / local bf16 ring write ----
+        if sliding:
+            take = min(T, 2048)
+            slots = positions[-take:] % 2048
+            lay['kc'].view(torch.bfloat16)[slots] = kbuf[-take:].to(bf).contiguous()
+            lay['vc'].view(torch.bfloat16)[slots] = vbuf[-take:].to(bf).contiguous()
+            k_use = kbuf.to(bf).to(f16)
+            v_use = vbuf.to(bf).to(f16)
+        else:
+            pk_k, sc_k, kdq = quant_int4_cache(kbuf)
+            pk_v, sc_v, vdq = quant_int4_cache(vbuf)
+            lay['kc'][positions] = pk_k
+            lay['vc'][positions] = pk_v
+            lay['ks'].view(torch.int16)[positions] = sc_k.view(torch.int16)
+            lay['vs'].view(torch.int16)[positions] = sc_v.view(torch.int16)
+            k_use = kdq; v_use = vdq
+            del pk_k, pk_v, sc_k, sc_v
+        # ---- chunked attention for 2 KV heads, 16 Q heads per KV head ----
+        scale = cfg.head_dim ** -0.5
+        QCH = 256 if sliding else 32
+        for c0 in range(0, T, QCH):
+            c1 = min(T, c0 + QCH); Q = c1 - c0
+            qn = rms_last(qbuf[c0:c1].view(Q, 32, 128)) * cfg.qk_scale_factor
+            if sliding:
+                c = cos_all[c0:c1][:, None, :]; sn = sin_all[c0:c1][:, None, :]
+                qn = qn * c + rot_half(qn) * sn
+            if sliding:
+                k0 = max(0, c0 - 2047); k1 = c1
+                kk = k_use[k0:k1]; vv = v_use[k0:k1]
+                qpos = torch.arange(c0, c1, device=dev)[:, None]
+                kpos = torch.arange(k0, k1, device=dev)[None, :]
+                mask = (kpos <= qpos) & (kpos > (qpos - 2048))
+            else:
+                kk = k_use; vv = v_use
+                qpos = torch.arange(c0, c1, device=dev)[:, None]
+                kpos = positions[None, :]
+                mask = kpos <= qpos
+            for kh in range(2):
+                qg = qn[:, kh * 16:(kh + 1) * 16, :].permute(1, 0, 2).contiguous()  # [16,Q,128]
+                kk_h = kk[:, kh, :]; vv_h = vv[:, kh, :]
+                scores = torch.matmul(qg, kk_h.t()).float() * scale
+                scores.masked_fill_(~mask[None, :, :], float('-inf'))
+                probs = torch.softmax(scores, dim=-1).to(f16)
+                out = torch.matmul(probs, vv_h)
+                qbuf[c0:c1, kh * 16 * 128:(kh + 1) * 16 * 128] = out.permute(1, 0, 2).reshape(Q, 16 * 128)
+                del qg, scores, probs, out
+            del qn
+        # gate multiply into qbuf (now attention output)
+        for c0 in range(0, T, chunk_tokens):
+            c1 = min(T, c0 + chunk_tokens)
+            qbuf[c0:c1].mul_(torch.sigmoid(gate[c0:c1]))
+        del gate, k_use, v_use, kbuf, vbuf
+        # ---- output projection chunked + residual add in place ----
+        Wo, _ = deq_into(m['o'], Wsc, 0)
+        for c0 in range(0, T, chunk_tokens):
+            c1 = min(T, c0 + chunk_tokens)
+            xo = prewht_chunk(qbuf[c0:c1], 4096)
+            o = torch.matmul(xo, Wo)
+            del xo
+            o = _crms_f16(o, nrm['post_attn_ln'], cfg.post_norm_eps)
+            x[c0:c1] = x[c0:c1] + o
+            del o
+        del qbuf, Wo
+        # ---- MLP chunked (three weight buffers: mgate, mup, mdown in Wsc) ----
+        W1 = torch.empty(inter * H, dtype=f16, device=dev)
+        W2 = torch.empty(inter * H, dtype=f16, device=dev)
+        Wmg, off1 = deq_into(m['mgate'], W1, 0)
+        Wmu, off2 = deq_into(m['mup'], W2, 0)
+        Wmd, off3 = deq_into(m['mdown'], Wsc, 0)
+        for c0 in range(0, T, chunk_tokens):
+            c1 = min(T, c0 + chunk_tokens)
+            h2 = _crms_f16(x[c0:c1], nrm['pre_ffn_ln'], cfg.rms_norm_eps)
+            xh2 = prewht_chunk(h2, H); del h2
+            mg = torch.matmul(xh2, Wmg)
+            mu = torch.matmul(xh2, Wmu)
+            del xh2
+            act = F.silu(mg) * mu
+            del mg, mu
+            xm = prewht_chunk(act.contiguous(), inter); del act
+            md = torch.matmul(xm, Wmd); del xm
+            md = _crms_f16(md, nrm['post_ffn_ln'], cfg.post_norm_eps)
+            x[c0:c1] = x[c0:c1] + md
+            del md
+        del Wmg, Wmu, Wmd, W1, W2
+        if (L + 1) % 4 == 0 or L == cfg.n_layers - 1:
+            print(f'[muse_prefill_long] L{L+1}/52 wall {time.time()-t_all:.1f}s '
+                  f'vram {torch.cuda.memory_allocated()/2**30:.2f}G', flush=True)
+        gc.collect(); torch.cuda.empty_cache()
+    del Wsc
+    xf = x[-1:].float()
+    hlast = (xf * torch.rsqrt(xf.pow(2).mean(-1, keepdim=True) + cfg.rms_norm_eps) *
+             engine.final_norm.float()).contiguous()
+    logits = torch.empty((engine.V,), dtype=torch.float32, device=dev)
+    hq = engine.prepare_lm_input(hlast, 1)
+    ext.muse_lmhead_int6_v2(engine.lm_payload, engine.lm_scales, hq, logits, engine.V, 1)
+    engine.apply_lm_hwres(hlast, logits, 1)
+    logits.mul_(cfg.output_multiplier).div_(cfg.final_logit_softcapping).tanh_().mul_(
+        cfg.final_logit_softcapping)
+    engine.pos.fill_(T)
+    return logits.clone(), None
+
+
+__all__ = ['layer_major_prefill', 'fast_layer_major_prefill', 'fast_layer_major_prefill_long', 'layer_major_prefill_old']
 
 
 # ======================= exp138b: fast FP16 layer-major prefill =======================
@@ -315,7 +517,9 @@ def fast_layer_major_prefill(engine, ids, capture_taps=False, max_tokens=None):
     xf = x[-1:].float()
     hlast = (xf * torch.rsqrt(xf.pow(2).mean(-1, keepdim=True) + cfg.rms_norm_eps) * engine.final_norm.float()).contiguous()
     logits = torch.empty((engine.V,), dtype=torch.float32, device=dev)
-    ext.muse_lmhead_int6_v2(engine.lm_payload, engine.lm_scales, hlast, logits, engine.V, 1)
+    hq = engine.prepare_lm_input(hlast, 1)
+    ext.muse_lmhead_int6_v2(engine.lm_payload, engine.lm_scales, hq, logits, engine.V, 1)
+    engine.apply_lm_hwres(hlast, logits, 1)
     logits.mul_(cfg.output_multiplier).div_(cfg.final_logit_softcapping).tanh_().mul_(cfg.final_logit_softcapping)
     engine.pos.fill_(T)
     return logits.clone(), taps
