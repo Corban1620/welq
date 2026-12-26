@@ -57,12 +57,24 @@ def decode_welq_col128(packed, su, sv, Delta, meta, device='cuda:0', build_dir=N
     return W[0].contiguous()
 
 
-def _decode_spine(ld, name, device='cuda:0', dtype=torch.bfloat16):
-    if 'int6' in ld:
+def _decode_spine(ld, name, device='cuda:0', dtype=torch.bfloat16, build_dir=None):
+    if 'int8' in ld and name in ld['int8']:
+        ent = ld['int8'][name]
+        return decode_int8(ent['q'], ent['scale'], device, dtype=dtype)
+    if 'int6' in ld and name in ld['int6']:
         ent = ld['int6'][name]
         return unpack_int6_rows(ent['payload'], ent['scale']).to(device, dtype=dtype)
-    ent = ld['int8'][name]
-    return decode_int8(ent['q'], ent['scale'], device, dtype=dtype)
+    spc = ld.get('welq_spine')
+    if spc and name in spc:
+        ent = spc[name]
+        pk = ent['packed']
+        M = int(pk.shape[0]) * 128; N = int(pk.shape[1]) * 8
+        meta = dict(M=M, N=N, k=int(ent['k']), k_alt=int(ent.get('k_alt', 0) or 0),
+                    L=int(ent.get('L', 8)), n_lut=int(ent.get('n_lut', 1024)),
+                    bpw=float(ent.get('bpw', ent.get('rate', 4.0))), blk=128, blk_out=128)
+        return decode_welq_col128(pk, ent['su'], ent['sv'], ent['Delta'], meta, device,
+                                  build_dir, out_dtype=dtype)
+    raise KeyError(('spine', name, sorted(ld.keys())))
 
 
 @torch.no_grad()
@@ -71,7 +83,7 @@ def dequantize_layer(ld, L, cfg, device='cuda:0', build_dir=None):
     fixed = ld['fixed']
     w = {'block_norm': fixed['norm'].to(device, dtype=torch.bfloat16).contiguous()}
     if typ == 'mamba':
-        w['in_proj_q'] = _decode_spine(ld, 'in_proj_q', device)
+        w['in_proj_q'] = _decode_spine(ld, 'in_proj_q', device, build_dir=build_dir)
         w['in_proj_dt'] = fixed['in_proj_dt'].to(device, dtype=torch.bfloat16).contiguous()
         w['conv1d_w'] = fixed['conv1d_w'].to(device, dtype=torch.bfloat16).contiguous()
         w['conv1d_b'] = fixed['conv1d_b'].to(device, dtype=torch.bfloat16).contiguous()
@@ -79,15 +91,15 @@ def dequantize_layer(ld, L, cfg, device='cuda:0', build_dir=None):
         w['A_log'] = fixed['A_log'].to(device, dtype=torch.bfloat16).contiguous()
         w['D'] = fixed['D'].to(device, dtype=torch.bfloat16).contiguous()
         w['mixer_norm'] = fixed['mixer_norm'].to(device, dtype=torch.bfloat16).contiguous()
-        w['out_proj'] = _decode_spine(ld, 'out_proj', device)
+        w['out_proj'] = _decode_spine(ld, 'out_proj', device, build_dir=build_dir)
     elif typ == 'attention':
         for k in ('q_proj', 'k_proj', 'v_proj', 'o_proj'):
-            w[k] = _decode_spine(ld, k, device)
+            w[k] = _decode_spine(ld, k, device, build_dir=build_dir)
     elif typ == 'moe':
         w['gate_w'] = fixed['gate_w'].to(device, dtype=torch.bfloat16).contiguous()
         w['gate_b'] = fixed['gate_b'].to(device, dtype=torch.float32).contiguous()
-        w['shared_up'] = _decode_spine(ld, 'shared_up', device)
-        w['shared_down'] = _decode_spine(ld, 'shared_down', device)
+        w['shared_up'] = _decode_spine(ld, 'shared_up', device, build_dir=build_dir)
+        w['shared_down'] = _decode_spine(ld, 'shared_down', device, build_dir=build_dir)
         up = [None] * N_EXPERTS; dn = [None] * N_EXPERTS
         for e in range(N_EXPERTS):
             eu = ld['welq']['expert_up'][str(e)]

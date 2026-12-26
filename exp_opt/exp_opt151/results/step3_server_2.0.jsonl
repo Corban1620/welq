@@ -1,0 +1,1 @@
+{"kind": "server151", "nonstream_content": "Hello there, how are you?", "pass_health": true, "pass_nostream": true, "pass_sse": true, "pass_ttft": true, "sse_content": "Hello there, how are you?", "sse_content2": "Hello there, how are you?", "tier": "2.0", "ttft_cold_s": 0.2374, "ttft_warm_s": 0.2366}

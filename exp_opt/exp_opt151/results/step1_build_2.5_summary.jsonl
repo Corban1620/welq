@@ -1,0 +1,1 @@
+{"batch": 8, "cal": "cal_sc_cascade3", "kind": "build_summary151", "layers": 52, "ldlq_damp": 0.001, "ldlq_passes": 2, "status": "PASS", "tier": "2.5", "tokens": 65536, "wall_s": 2935.9, "windows": 32}

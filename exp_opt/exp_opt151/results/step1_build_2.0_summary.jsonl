@@ -1,0 +1,5 @@
+{"batch": 8, "cal": "cal_sc_cascade3", "kind": "build_summary151", "layers": 1, "ldlq_damp": 0.001, "ldlq_passes": 2, "status": "PASS", "tier": "2.0", "tokens": 65536, "wall_s": 11.2, "windows": 32}
+{"batch": 8, "cal": "cal_sc_cascade3", "kind": "build_summary151", "layers": 2, "ldlq_damp": 0.001, "ldlq_passes": 2, "status": "PASS", "tier": "2.0", "tokens": 65536, "wall_s": 228.3, "windows": 32}
+{"batch": 8, "cal": "cal_sc_cascade3", "kind": "build_summary151", "layers": 18, "ldlq_damp": 0.001, "ldlq_passes": 2, "status": "PASS", "tier": "2.0", "tokens": 65536, "wall_s": 225.1, "windows": 32}
+{"batch": 8, "cal": "cal_sc_cascade3", "kind": "build_summary151", "layers": 52, "ldlq_damp": 0.001, "ldlq_passes": 2, "status": "PASS", "tier": "2.0", "tokens": 65536, "wall_s": 1866.1, "windows": 32}
+{"batch": 8, "cal": "cal_sc_cascade3", "kind": "build_summary151", "layers": 52, "ldlq_damp": 0.001, "ldlq_passes": 2, "status": "PASS", "tier": "2.0", "tokens": 65536, "wall_s": 906.7, "windows": 32}

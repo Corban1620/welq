@@ -21,10 +21,11 @@ from statistics import NormalDist
 from functools import lru_cache
 import numpy as np
 
-BPWS=(1.5,2.0,2.25,2.5,2.75,3.0,3.5,4.0)
+BPWS=(1.5,1.75,2.0,2.25,2.5,2.75,3.0,3.5,4.0)
 # Default L per rate and optional alternative-L candidates tested in exp124 Step1.
 CFGS={
     1.5: dict(b=1.5,k=3,L=11,L_options=(11,)),
+    1.75: dict(b=1.75,k=3,k_alt=4,L=11,L_options=(11,)),
     2.0: dict(b=2.0,k=4,L=10,L_options=(10,11,12)),
     2.25: dict(b=2.25,k=4,k_alt=5,L=10,L_options=(10,11)),
     2.5: dict(b=2.5,k=5,L=9, L_options=(9,10)),

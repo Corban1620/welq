@@ -1,0 +1,4 @@
+{"asset": "exp141_frozen_3.0", "baseline_tok_s": 120.65, "ctx": 128, "kind": "regression151", "pass_le_1pct": true, "peak_alloc_gib": 12.2798, "peak_reserved_gib": 12.377, "regression_pct": -8.737, "tok_s": 131.19, "tokens": 128, "wall_s": 0.9757}
+{"asset": "exp141_frozen_3.0", "baseline_tok_s": 118.89, "ctx": 2048, "kind": "regression151", "pass_le_1pct": true, "peak_alloc_gib": 12.2798, "peak_reserved_gib": 12.377, "regression_pct": -9.225, "tok_s": 129.86, "tokens": 128, "wall_s": 0.9857}
+{"asset": "exp141_frozen_3.0", "baseline_tok_s": 114.75, "ctx": 8192, "kind": "regression151", "pass_le_1pct": true, "peak_alloc_gib": 12.2798, "peak_reserved_gib": 12.377, "regression_pct": -10.134, "tok_s": 126.38, "tokens": 128, "wall_s": 1.0128}
+{"kind": "regression_summary151", "pass_all": true, "worst_regression_pct": -8.737}

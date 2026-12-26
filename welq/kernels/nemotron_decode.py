@@ -15,7 +15,7 @@ def get_nemotron_ext(build_dir=None):
     bd.mkdir(parents=True, exist_ok=True)
     key = str(bd)
     if key not in _EXT:
-        _EXT[key] = load(name='nemotron_decode', sources=[str(ROOT / 'welq' / 'kernels' / 'nemotron_decode.hip')],
+        _EXT[key] = load(name='nemotron_decode', sources=[str(ROOT / 'welq' / 'kernels' / 'nemotron_decode151.hip')],
                          extra_cuda_cflags=['-O3', '--offload-arch=gfx1201'],
                          build_directory=str(bd), verbose=False)
     return _EXT[key]

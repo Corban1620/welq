@@ -1,0 +1,2235 @@
+{
+ "dspine2_welq_int8": {
+  "kind": "file",
+  "sha256": "9d906bdaa46255cde2b3755de76f9804715639ec5e76cda5fb412290d5c56216"
+ },
+ "exp139_teacher_cache": {
+  "files_md5": "1edf7541d86caa5e7415aa3602cb6217",
+  "kind": "tree",
+  "md5": {
+   "CACHE_MANIFEST.json": "344142fdf1d41b9825ea306916ccf1fd",
+   "mia11_full_0000.json": "5554fec3a34ef3398c869bf995f8ed36",
+   "mia11_full_0000.npy": "cbc86f70d790bb020cab29f8204b0f88",
+   "mia11_full_0001.json": "180fdd18bddddd476eb6113d43ade695",
+   "mia11_full_0001.npy": "489dd7db5fe46e6ee69a089989d04560",
+   "mia11_full_0002.json": "b55c6d2aac5beb1d3a6319530ff511c0",
+   "mia11_full_0002.npy": "3b63207f0c5118661ce8f4da5dc80d5f",
+   "mia11_full_0003.json": "73418e6f56c6f75646fd41d0c9aa9ed5",
+   "mia11_full_0003.npy": "3f32947e73846397beb884856c00193b",
+   "mia11_full_0004.json": "c0972d20f02886196e9cc5ce96d80c65",
+   "mia11_full_0004.npy": "3f6f172f73fb073812810c809ea33aa0",
+   "mia11_full_0015.json": "c64d417239ca685c1196933d399810df",
+   "mia11_full_0015.npy": "113b7f67629de5100a9b995201079646",
+   "mia11_full_0016.json": "7051aa096e4004ead8dfe784fa335766",
+   "mia11_full_0016.npy": "fe5e7158c93fc434e0bafa6ec0a72b76",
+   "mia11_full_0017.json": "d3aab90f90db1d045b37c1df5b4638a5",
+   "mia11_full_0017.npy": "bb3f0ea602f24d40217f8618c79769bc",
+   "mia11_full_0018.json": "33f9bef563a1add588b3b4077325479c",
+   "mia11_full_0018.npy": "ae2aba1244a478305a1c0d59dc1f5d98",
+   "mia11_full_0019.json": "2e6a137b5ddc5cdc1fef4af2e78b4a64",
+   "mia11_full_0019.npy": "dc45865adbd3a3d05f2d10a10470704a",
+   "mia11_full_0030.json": "8bb711ad50a76eb9ab17b6d0f646871a",
+   "mia11_full_0030.npy": "9777f3a1cdea6432f0dc9fb1fa7a1738",
+   "mia11_full_0031.json": "63c1c573aa416d3426c6be50678ac843",
+   "mia11_full_0031.npy": "216579dc8c52af65a1f2de346c6a9ecb",
+   "mia11_full_0032.json": "3192272d7fbe03a4d05fd0b1acf69323",
+   "mia11_full_0032.npy": "23997e04372c435a96470b0e1e04d4fe",
+   "mia11_full_0033.json": "e8d40b31b6184823fb976e5dcb736c05",
+   "mia11_full_0033.npy": "c70c45434b6fe8ecc541d6e1a8b07e2d",
+   "mia11_full_0034.json": "535be42788e72e9cc1ae959085fb9645",
+   "mia11_full_0034.npy": "25e078b4ca9a287c62efbbde1e1cde6f",
+   "mia11_full_0045.json": "4f82576b338b12c4d7affc6659196448",
+   "mia11_full_0045.npy": "3282847333382946670c1a659448d98e",
+   "mia11_full_0046.json": "de1c134eca79a75983ff5b1d523f5617",
+   "mia11_full_0046.npy": "dd1ea97de80c4af4c2abe9cbe1c68fd0",
+   "mia11_full_0047.json": "3b88a96157bc50731b37fa7d6d25df7a",
+   "mia11_full_0047.npy": "0ca260102781d0d86d88c61856b51cb7",
+   "mia11_full_0048.json": "13a08b057d387ff287d978fd82ec6818",
+   "mia11_full_0048.npy": "22caa782c5bb82e1dbfca0d4bb396a2e",
+   "mia11_full_0049.json": "f42f662e6735f301c625d9dc1e114806",
+   "mia11_full_0049.npy": "71c17cab8441602bcd07ddb0899f45d1",
+   "mia11_full_0060.json": "a81490b007c6210f88bb3e5727faea8a",
+   "mia11_full_0060.npy": "f7942b38ee0524da43b0c3aff784e64f",
+   "mia11_full_0061.json": "7e8297d0507a05fafca444ff702ce9ad",
+   "mia11_full_0061.npy": "a3f897bd2aec7b7e086a3c32c305a278",
+   "mia11_full_0062.json": "a0110fa8647d2f60d9c5400cab34e55a",
+   "mia11_full_0062.npy": "440fdfd548cde56654a53f874d27817b",
+   "mia11_full_0063.json": "b55a001b709c97ff1351b03995811bc3",
+   "mia11_full_0063.npy": "9b2207ddec0106f03917f8fab8ab385f",
+   "mia11_full_0064.json": "84ee3b4646fb5aa429413fd124ea5809",
+   "mia11_full_0064.npy": "25738a6fe421c166f293b7ad59cab96a",
+   "mia11_full_0075.json": "e7a5eddfef187e19f7705c8d5743b707",
+   "mia11_full_0075.npy": "295ae2b05a65e326f9bd8947661ddea9",
+   "mia11_full_0076.json": "1e17001b04f04cf8dc49f11551fa48b8",
+   "mia11_full_0076.npy": "75427bed9d2a814dfe02de3041848a17",
+   "mia11_full_0077.json": "e168a91c0e1632e911f6b916dc75145a",
+   "mia11_full_0077.npy": "d2e2daa5b2fdde05566bfff37e60405e",
+   "mia11_full_0078.json": "25aec95e5129a621e9d625562d107ea6",
+   "mia11_full_0078.npy": "ee435487151fe013614582504c7dff70",
+   "mia11_full_0079.json": "7c452141c4455606adfca5d278bb9927",
+   "mia11_full_0079.npy": "4e80a0015b869462bd550dcca354636c",
+   "mia11_full_0090.json": "19245e1587817ae0a7ca7604f95e7b01",
+   "mia11_full_0090.npy": "9da918389b6733b7c4c2cf8166eda2e1",
+   "mia11_full_0091.json": "56a26281454cc10a2705f32981655234",
+   "mia11_full_0091.npy": "13f163d0863b4166872381b5acdf1c10",
+   "mia11_full_0092.json": "2d8b8011ecaefb98b9225edfc8fffeef",
+   "mia11_full_0092.npy": "7dec0362d4f76ef0ef8e4b6c06cbbce8",
+   "mia11_full_0093.json": "2d03b2f32823a8c55ec9bc0d9e77aeef",
+   "mia11_full_0093.npy": "5a0a3e3939e43ec7202dd183e7cd9bf6",
+   "mia11_full_0094.json": "051dc49d837a02884a97cd3faecaa777",
+   "mia11_full_0094.npy": "5809aa13885d774dce4c655c1017b7a9",
+   "mia11_full_0104.json": "3a65aedad5da657864a91310cb8778f5",
+   "mia11_full_0104.npy": "4832f82140e7075a1da0d8cb434ecce5",
+   "mia11_full_0105.json": "eb41c0c3c2d8d1400b1bc8e15afc103b",
+   "mia11_full_0105.npy": "db45686ce0cb22dd893c22356cbcae5e",
+   "mia11_full_0106.json": "131cc2e2e7a9c3a67bf4de7a60ad7de3",
+   "mia11_full_0106.npy": "be2ac393914e72d736096ea344798c85",
+   "mia11_full_0107.json": "9a5c689bc4ef88f1e15a275d660523aa",
+   "mia11_full_0107.npy": "fc761b95dc2cc39340e800c2e63e9ea1",
+   "mia11_full_0108.json": "78b362fab04a1237091ee31da2dbf41b",
+   "mia11_full_0108.npy": "c34fb1b9b95b1f093d2666335a09b143",
+   "mia11_full_0118.json": "ed1e83e468d936bee66682869c6b4852",
+   "mia11_full_0118.npy": "bac0c6a0b9c5c6865021dabcdecfadbe",
+   "mia11_full_0119.json": "c930d802cc3ca799559b9d3dc8057f85",
+   "mia11_full_0119.npy": "1c47ec0668b0294a3c2dbfc031bbc4b2",
+   "mia11_full_0120.json": "3815103c36785f44e1d032bbf07e9a9a",
+   "mia11_full_0120.npy": "9439e061c3c2ed6680953b3b5fec9a72",
+   "mia11_full_0121.json": "08c695d6ad567da64a070c8dca47e049",
+   "mia11_full_0121.npy": "700bac8876d4b7b54a51f6cdce47c99b",
+   "mia11_full_0122.json": "8ebb6a70599ba723f213e0ceaf2eb6d9",
+   "mia11_full_0122.npy": "c4169cd46f00336e02a8dcb0b7ad5505",
+   "mia11_full_0132.json": "6378e6eddec44e5640c0d534a6346dd1",
+   "mia11_full_0132.npy": "569129baba4d32e2b99fb8c33da59991",
+   "mia11_full_0133.json": "0a6cf669bee6caacfdb1168c5f21b2ac",
+   "mia11_full_0133.npy": "bb06e4423245a25fbe88a8552a7cde98",
+   "mia11_full_0134.json": "8425226790ab5f56955d8065641f2ff6",
+   "mia11_full_0134.npy": "7128361ba096154c79786a06f817b523",
+   "mia11_full_0135.json": "8ea781d5f816dc004e47fb725219bd60",
+   "mia11_full_0135.npy": "44ada6279bb40c38bf61d78820e0b9d6",
+   "mia11_full_0136.json": "b35f35073f3ba9e1f9ae90ef02047d3c",
+   "mia11_full_0136.npy": "4dfe1340c03f2a0e8ef59c0096606457",
+   "mia11_full_0146.json": "fa77ee9cdfa8ed50ec81974bf5217762",
+   "mia11_full_0146.npy": "cb4ae0b223f84f06db6be78f7734f843",
+   "mia11_full_0147.json": "760a4cefe9c1d25cbdb6f64307c9eafb",
+   "mia11_full_0147.npy": "a47fb1ef0d37f9eb50d58c8785e4025b",
+   "mia11_full_0148.json": "356434cb90834eafa8b67e47c57ee882",
+   "mia11_full_0148.npy": "0441213bf1929d24239170245c4db7f5",
+   "mia11_full_0149.json": "f5c74b5c5c15bbf2cf9396a48c947b04",
+   "mia11_full_0149.npy": "b461207f58cbe353f134e5e752b19c76",
+   "mia11_full_0150.json": "0d29092fa24efbe807d06cb5e6b0ca7b",
+   "mia11_full_0150.npy": "0da696714bb92f6db9d8315541b8311f"
+  },
+  "n_files": 111
+ },
+ "exp141_cascade3": {
+  "files": {
+   "SHA256SUMS": [
+    5567,
+    1797912743579018969
+   ],
+   "layer_00.safetensors": [
+    38982192,
+    1797857096676893399
+   ],
+   "layer_01.safetensors": [
+    415406392,
+    1797857814234033451
+   ],
+   "layer_02.safetensors": [
+    38982192,
+    1797857824533437923
+   ],
+   "layer_03.safetensors": [
+    418793296,
+    1797858515038569346
+   ],
+   "layer_04.safetensors": [
+    38982192,
+    1797858525540982146
+   ],
+   "layer_05.safetensors": [
+    23417656,
+    1797858532141241572
+   ],
+   "layer_06.safetensors": [
+    432502192,
+    1797859119982349679
+   ],
+   "layer_07.safetensors": [
+    38982192,
+    1797859130365757885
+   ],
+   "layer_08.safetensors": [
+    433147304,
+    1797859750465210087
+   ],
+   "layer_09.safetensors": [
+    38982192,
+    1797859760773694375
+   ],
+   "layer_10.safetensors": [
+    440404928,
+    1797860420504946687
+   ],
+   "layer_11.safetensors": [
+    38982192,
+    1797860431247404697
+   ],
+   "layer_12.safetensors": [
+    23417656,
+    1797860437688679152
+   ],
+   "layer_13.safetensors": [
+    442179008,
+    1797861068377125237
+   ],
+   "layer_14.safetensors": [
+    38982192,
+    1797861078649551372
+   ],
+   "layer_15.safetensors": [
+    447339976,
+    1797866442371864289
+   ],
+   "layer_16.safetensors": [
+    38982192,
+    1797866462883631586
+   ],
+   "layer_17.safetensors": [
+    439437256,
+    1797893900085106107
+   ],
+   "layer_18.safetensors": [
+    38982192,
+    1797893911950534177
+   ],
+   "layer_19.safetensors": [
+    23417656,
+    1797893918841782787
+   ],
+   "layer_20.safetensors": [
+    443146696,
+    1797894586194600908
+   ],
+   "layer_21.safetensors": [
+    38982192,
+    1797894598735104040
+   ],
+   "layer_22.safetensors": [
+    444598216,
+    1797895292443883021
+   ],
+   "layer_23.safetensors": [
+    38982192,
+    1797895309009506604
+   ],
+   "layer_24.safetensors": [
+    452500936,
+    1797896020009995278
+   ],
+   "layer_25.safetensors": [
+    38982192,
+    1797896034210520919
+   ],
+   "layer_26.safetensors": [
+    23417656,
+    1797896045383934455
+   ],
+   "layer_27.safetensors": [
+    457984456,
+    1797896866930975625
+   ],
+   "layer_28.safetensors": [
+    38982192,
+    1797896881168575636
+   ],
+   "layer_29.safetensors": [
+    473628616,
+    1797897710236871140
+   ],
+   "layer_30.safetensors": [
+    38982192,
+    1797897729077606138
+   ],
+   "layer_31.safetensors": [
+    491369416,
+    1797899417032800012
+   ],
+   "layer_32.safetensors": [
+    38982192,
+    1797899428751278754
+   ],
+   "layer_33.safetensors": [
+    23417656,
+    1797899436038576328
+   ],
+   "layer_34.safetensors": [
+    509432776,
+    1797900194486175441
+   ],
+   "layer_35.safetensors": [
+    38982192,
+    1797900206325649550
+   ],
+   "layer_36.safetensors": [
+    517980616,
+    1797900985244531878
+   ],
+   "layer_37.safetensors": [
+    38982192,
+    1797900997834057655
+   ],
+   "layer_38.safetensors": [
+    522335176,
+    1797901775508000317
+   ],
+   "layer_39.safetensors": [
+    38982192,
+    1797901790061592103
+   ],
+   "layer_40.safetensors": [
+    527012296,
+    1797902612815980048
+   ],
+   "layer_41.safetensors": [
+    38982192,
+    1797902632783793514
+   ],
+   "layer_42.safetensors": [
+    23417656,
+    1797902648815446448
+   ],
+   "layer_43.safetensors": [
+    531366856,
+    1797903525919026065
+   ],
+   "layer_44.safetensors": [
+    38982192,
+    1797903542760707709
+   ],
+   "layer_45.safetensors": [
+    529754064,
+    1797909741502611246
+   ],
+   "layer_46.safetensors": [
+    38982192,
+    1797909753163033003
+   ],
+   "layer_47.safetensors": [
+    542495192,
+    1797910692190860430
+   ],
+   "layer_48.safetensors": [
+    38982192,
+    1797910702879382899
+   ],
+   "layer_49.safetensors": [
+    538947024,
+    1797911590947777855
+   ],
+   "layer_50.safetensors": [
+    38982192,
+    1797911601613205243
+   ],
+   "layer_51.safetensors": [
+    542817744,
+    1797912551420306021
+   ],
+   "lm_head_col128_res.safetensors": [
+    220469388,
+    1797912605968406367
+   ],
+   "non_layer.safetensors": [
+    704648928,
+    1797912611635624493
+   ],
+   "tokenizer/chat_template.jinja": [
+    10667,
+    1797775224624018606
+   ],
+   "tokenizer/config.json": [
+    1803,
+    1797775224639019158
+   ],
+   "tokenizer/configuration_nemotron_h.py": [
+    12893,
+    1797775224640565582
+   ],
+   "tokenizer/generation_config.json": [
+    138,
+    1797775224655019747
+   ],
+   "tokenizer/modeling_nemotron_h.py": [
+    83189,
+    1797775224650019563
+   ],
+   "tokenizer/special_tokens_map.json": [
+    449,
+    1797775224641019232
+   ],
+   "tokenizer/tokenizer.json": [
+    17078326,
+    1797775228606165097
+   ],
+   "tokenizer/tokenizer_config.json": [
+    177210,
+    1797775224883028135
+   ],
+   "welq_config.json": [
+    4786531,
+    1797912736516389677
+   ]
+  },
+  "kind": "snapshot",
+  "n_files": 64
+ },
+ "exp146_nemochonk": {
+  "files": {
+   "chat_template.jinja": [
+    3117,
+    1797963308882413176
+   ],
+   "config.json": [
+    3408,
+    1797963308882413176
+   ],
+   "configuration_nemochonk.py": [
+    9549,
+    1797963308882413176
+   ],
+   "embed_tokens.safetensors": [
+    1610612888,
+    1797967693627268528
+   ],
+   "final.safetensors": [
+    6366,
+    1797967693825276256
+   ],
+   "layer_00.safetensors": [
+    86977268,
+    1797967909755710036
+   ],
+   "layer_01.safetensors": [
+    85804048,
+    1797968135834817620
+   ],
+   "layer_02.safetensors": [
+    38552218,
+    1797968257145755988
+   ],
+   "layer_03.safetensors": [
+    898371422,
+    1797969046338325674
+   ],
+   "layer_04.safetensors": [
+    913261074,
+    1797969891530745126
+   ],
+   "layer_05.safetensors": [
+    912473642,
+    1797970728163474768
+   ],
+   "layer_06.safetensors": [
+    39722090,
+    1797970856431605356
+   ],
+   "layer_07.safetensors": [
+    907417942,
+    1797971679304345069
+   ],
+   "layer_08.safetensors": [
+    915226650,
+    1797972508766578984
+   ],
+   "layer_09.safetensors": [
+    924663338,
+    1797973388968797161
+   ],
+   "layer_10.safetensors": [
+    928988714,
+    1797974280936389170
+   ],
+   "layer_11.safetensors": [
+    39722090,
+    1797974409419546612
+   ],
+   "layer_12.safetensors": [
+    916459366,
+    1797975173002079642
+   ],
+   "layer_13.safetensors": [
+    926629418,
+    1797976001828136933
+   ],
+   "layer_14.safetensors": [
+    928202282,
+    1797976824418093954
+   ],
+   "layer_15.safetensors": [
+    930954794,
+    1797977734393453674
+   ],
+   "layer_16.safetensors": [
+    39725446,
+    1797977863056590071
+   ],
+   "layer_17.safetensors": [
+    919605094,
+    1797978683518481610
+   ],
+   "layer_18.safetensors": [
+    933707306,
+    1797979567082860453
+   ],
+   "layer_19.safetensors": [
+    932527658,
+    1797980402262358630
+   ],
+   "layer_20.safetensors": [
+    935682366,
+    1797981274173667447
+   ],
+   "layer_21.safetensors": [
+    31480750,
+    1797981403011853788
+   ],
+   "layer_22.safetensors": [
+    896221606,
+    1797982143816626467
+   ],
+   "layer_23.safetensors": [
+    907363866,
+    1797983025333420424
+   ],
+   "layer_24.safetensors": [
+    907757074,
+    1797983891314899908
+   ],
+   "layer_25.safetensors": [
+    904611850,
+    1797984715878118653
+   ],
+   "layer_26.safetensors": [
+    31480750,
+    1797984844145319502
+   ],
+   "layer_27.safetensors": [
+    874987942,
+    1797985563376311090
+   ],
+   "layer_28.safetensors": [
+    885736978,
+    1797986381610158845
+   ],
+   "layer_29.safetensors": [
+    893208082,
+    1797987198460919470
+   ],
+   "layer_30.safetensors": [
+    887322706,
+    1797987996972938379
+   ],
+   "layer_31.safetensors": [
+    31480750,
+    1797988125256082141
+   ],
+   "layer_32.safetensors": [
+    864956530,
+    1797988882049120074
+   ],
+   "layer_33.safetensors": [
+    875133010,
+    1797989663942294432
+   ],
+   "layer_34.safetensors": [
+    875133010,
+    1797990529122305388
+   ],
+   "layer_35.safetensors": [
+    31480750,
+    1797990657826380580
+   ],
+   "layer_36.safetensors": [
+    863777378,
+    1797991430196863786
+   ],
+   "layer_37.safetensors": [
+    872773714,
+    1797992216628919341
+   ],
+   "layer_38.safetensors": [
+    69298752,
+    1797992448220065632
+   ],
+   "layer_39.safetensors": [
+    69298752,
+    1797992673005943330
+   ],
+   "lm_head.safetensors": [
+    604504344,
+    1797967695402337808
+   ],
+   "progress.json": [
+    114,
+    1797992686885581389
+   ],
+   "tekken.json": [
+    33528416,
+    1797962987353262367
+   ],
+   "tokenizer.json": [
+    22176222,
+    1797962989157336464
+   ],
+   "tokenizer_config.json": [
+    237,
+    1797963308882413176
+   ],
+   "welq_config.json": [
+    9156,
+    1797993476068688980
+   ]
+  },
+  "kind": "snapshot",
+  "n_files": 51
+ },
+ "exp149_225": {
+  "files": {
+   "SHA256SUMS": [
+    3992,
+    1798037266749885804
+   ],
+   "checkpoint_meta.json": [
+    1587,
+    1798037253505292059
+   ],
+   "engram_meta.json": [
+    227,
+    1798037034672328267
+   ],
+   "engram_v2.bin": [
+    10560236544,
+    1797511352095708083
+   ],
+   "layer_00.safetensors": [
+    271747928,
+    1798036904189600374
+   ],
+   "layer_01.safetensors": [
+    313907800,
+    1798036904480612162
+   ],
+   "layer_02.safetensors": [
+    271847672,
+    1798036904781624354
+   ],
+   "layer_03.safetensors": [
+    268606124,
+    1798036905057635535
+   ],
+   "layer_04.safetensors": [
+    271849088,
+    1798036905324646350
+   ],
+   "layer_05.safetensors": [
+    271849056,
+    1798036905605657733
+   ],
+   "layer_06.safetensors": [
+    271848880,
+    1798036905885669075
+   ],
+   "layer_07.safetensors": [
+    268606188,
+    1798036906164680376
+   ],
+   "layer_08.safetensors": [
+    271849136,
+    1798036906467692651
+   ],
+   "layer_09.safetensors": [
+    271848984,
+    1798036907191721978
+   ],
+   "layer_10.safetensors": [
+    271848736,
+    1798036907915751306
+   ],
+   "layer_11.safetensors": [
+    268702892,
+    1798036908813787682
+   ],
+   "layer_12.safetensors": [
+    271849016,
+    1798036909711824059
+   ],
+   "layer_13.safetensors": [
+    271750792,
+    1798036910671862947
+   ],
+   "layer_14.safetensors": [
+    271847816,
+    1798036911644902361
+   ],
+   "layer_15.safetensors": [
+    268703012,
+    1798036912681944369
+   ],
+   "layer_16.safetensors": [
+    271848872,
+    1798036913811990144
+   ],
+   "layer_17.safetensors": [
+    271848888,
+    1798036915378053582
+   ],
+   "layer_18.safetensors": [
+    271849080,
+    1798036918072162714
+   ],
+   "layer_19.safetensors": [
+    268606012,
+    1798036919987240290
+   ],
+   "layer_20.safetensors": [
+    271847368,
+    1798036920988280841
+   ],
+   "layer_21.safetensors": [
+    271848848,
+    1798036921990321432
+   ],
+   "layer_22.safetensors": [
+    271848944,
+    1798036922757352503
+   ],
+   "layer_23.safetensors": [
+    268606116,
+    1798036923641388314
+   ],
+   "layer_24.safetensors": [
+    271848664,
+    1798036924521423964
+   ],
+   "layer_25.safetensors": [
+    271847360,
+    1798036925421460423
+   ],
+   "layer_26.safetensors": [
+    271847296,
+    1798036926334497410
+   ],
+   "layer_27.safetensors": [
+    268702916,
+    1798036927323537475
+   ],
+   "layer_28.safetensors": [
+    271749000,
+    1798036928405581308
+   ],
+   "layer_29.safetensors": [
+    271847352,
+    1798036929624630691
+   ],
+   "layer_30.safetensors": [
+    271847376,
+    1798036931609711107
+   ],
+   "layer_31.safetensors": [
+    268702892,
+    1798036936688916867
+   ],
+   "layer_32.safetensors": [
+    271847256,
+    1798036939604034961
+   ],
+   "layer_33.safetensors": [
+    271848856,
+    1798036941323104602
+   ],
+   "layer_34.safetensors": [
+    271847360,
+    1798036942816165089
+   ],
+   "layer_35.safetensors": [
+    268604676,
+    1798036944280224400
+   ],
+   "layer_36.safetensors": [
+    271847296,
+    1798036945569276622
+   ],
+   "layer_37.safetensors": [
+    271848512,
+    1798036946878329655
+   ],
+   "layer_38.safetensors": [
+    271848816,
+    1798036947930372275
+   ],
+   "layer_39.safetensors": [
+    268604748,
+    1798036949140421297
+   ],
+   "lm_head_int6.safetensors": [
+    381917704,
+    1798036958036781716
+   ],
+   "non_layer.safetensors": [
+    1025524576,
+    1798036951281508038
+   ],
+   "welq_config.json": [
+    7324,
+    1798037034672467830
+   ]
+  },
+  "kind": "snapshot",
+  "n_files": 47
+ },
+ "exp149_30": {
+  "files": {
+   "SHA256SUMS": [
+    3992,
+    1798048152240658754
+   ],
+   "checkpoint_meta.json": [
+    1576,
+    1798048135000492552
+   ],
+   "engram_meta.json": [
+    227,
+    1798047850639040084
+   ],
+   "engram_v2.bin": [
+    10560236544,
+    1797511352095708083
+   ],
+   "layer_00.safetensors": [
+    347144040,
+    1798047692409210005
+   ],
+   "layer_01.safetensors": [
+    389400736,
+    1798047692762224399
+   ],
+   "layer_02.safetensors": [
+    347340616,
+    1798047693117238874
+   ],
+   "layer_03.safetensors": [
+    343999292,
+    1798047693454252616
+   ],
+   "layer_04.safetensors": [
+    347143944,
+    1798047693791266357
+   ],
+   "layer_05.safetensors": [
+    347340520,
+    1798047694125279976
+   ],
+   "layer_06.safetensors": [
+    347340336,
+    1798047694458293555
+   ],
+   "layer_07.safetensors": [
+    343999348,
+    1798047694795307296
+   ],
+   "layer_08.safetensors": [
+    347144008,
+    1798047695134321119
+   ],
+   "layer_09.safetensors": [
+    347340448,
+    1798047695517336736
+   ],
+   "layer_10.safetensors": [
+    347340208,
+    1798047696371371558
+   ],
+   "layer_11.safetensors": [
+    343999220,
+    1798047697286408868
+   ],
+   "layer_12.safetensors": [
+    347143872,
+    1798047698284449562
+   ],
+   "layer_13.safetensors": [
+    347340568,
+    1798047699344492784
+   ],
+   "layer_14.safetensors": [
+    347340760,
+    1798047700432537147
+   ],
+   "layer_15.safetensors": [
+    343999340,
+    1798047701608585099
+   ],
+   "layer_16.safetensors": [
+    347143728,
+    1798047702991641491
+   ],
+   "layer_17.safetensors": [
+    347340352,
+    1798047704303694988
+   ],
+   "layer_18.safetensors": [
+    347340544,
+    1798047705622748770
+   ],
+   "layer_19.safetensors": [
+    343999196,
+    1798047706850798842
+   ],
+   "layer_20.safetensors": [
+    347143704,
+    1798047708116850463
+   ],
+   "layer_21.safetensors": [
+    347340320,
+    1798047710263938006
+   ],
+   "layer_22.safetensors": [
+    347340424,
+    1798047714548112684
+   ],
+   "layer_23.safetensors": [
+    343999276,
+    1798047715732160960
+   ],
+   "layer_24.safetensors": [
+    347143528,
+    1798047716967211317
+   ],
+   "layer_25.safetensors": [
+    347340304,
+    1798047718215262203
+   ],
+   "layer_26.safetensors": [
+    347340232,
+    1798047719459312926
+   ],
+   "layer_27.safetensors": [
+    343999252,
+    1798047720688363037
+   ],
+   "layer_28.safetensors": [
+    347143632,
+    1798047721855410620
+   ],
+   "layer_29.safetensors": [
+    347340296,
+    1798047723144463178
+   ],
+   "layer_30.safetensors": [
+    347340312,
+    1798047724797530577
+   ],
+   "layer_31.safetensors": [
+    343999212,
+    1798047728603685761
+   ],
+   "layer_32.safetensors": [
+    347340192,
+    1798047733757895906
+   ],
+   "layer_33.safetensors": [
+    347143712,
+    1798047735111951113
+   ],
+   "layer_34.safetensors": [
+    347340296,
+    1798047736616012435
+   ],
+   "layer_35.safetensors": [
+    343999316,
+    1798047738215077631
+   ],
+   "layer_36.safetensors": [
+    347340240,
+    1798047740008150737
+   ],
+   "layer_37.safetensors": [
+    347143360,
+    1798047741665218298
+   ],
+   "layer_38.safetensors": [
+    347340288,
+    1798047743132278111
+   ],
+   "layer_39.safetensors": [
+    343999380,
+    1798047744919350971
+   ],
+   "lm_head_int6.safetensors": [
+    381917704,
+    1798047754591745319
+   ],
+   "non_layer.safetensors": [
+    1025524576,
+    1798047747023436756
+   ],
+   "welq_config.json": [
+    7319,
+    1798047850639173831
+   ]
+  },
+  "kind": "snapshot",
+  "n_files": 47
+ },
+ "exp150_20": {
+  "files": {
+   "SHA256SUMS": [
+    4792,
+    1798179818561741995
+   ],
+   "layer_00.safetensors": [
+    127257824,
+    1798107216991820998
+   ],
+   "layer_01.safetensors": [
+    130665720,
+    1798107348742055702
+   ],
+   "layer_02.safetensors": [
+    128961992,
+    1798123078924251039
+   ],
+   "layer_03.safetensors": [
+    127258040,
+    1798123082437392231
+   ],
+   "layer_04.safetensors": [
+    125554080,
+    1798123085825528399
+   ],
+   "layer_05.safetensors": [
+    125554072,
+    1798123089287667540
+   ],
+   "layer_06.safetensors": [
+    123850120,
+    1798123092735806117
+   ],
+   "layer_07.safetensors": [
+    125554064,
+    1798123096224946342
+   ],
+   "layer_08.safetensors": [
+    123850112,
+    1798123099640083592
+   ],
+   "layer_09.safetensors": [
+    125554048,
+    1798123103105222851
+   ],
+   "layer_10.safetensors": [
+    123850112,
+    1798123106560361707
+   ],
+   "layer_11.safetensors": [
+    125554064,
+    1798123110009500322
+   ],
+   "layer_12.safetensors": [
+    123850120,
+    1798123113440638212
+   ],
+   "layer_13.safetensors": [
+    123850104,
+    1798123116928778393
+   ],
+   "layer_14.safetensors": [
+    123850128,
+    1798123120399917889
+   ],
+   "layer_15.safetensors": [
+    123850128,
+    1798123123843056260
+   ],
+   "layer_16.safetensors": [
+    123850112,
+    1798123127232192460
+   ],
+   "layer_17.safetensors": [
+    123850128,
+    1798123130672330709
+   ],
+   "layer_18.safetensors": [
+    123849928,
+    1798109589607532139
+   ],
+   "layer_19.safetensors": [
+    123849912,
+    1798109720302553378
+   ],
+   "layer_20.safetensors": [
+    123850112,
+    1798123140852739826
+   ],
+   "layer_21.safetensors": [
+    123850104,
+    1798123144301878434
+   ],
+   "layer_22.safetensors": [
+    125554048,
+    1798123147779018167
+   ],
+   "layer_23.safetensors": [
+    123850088,
+    1798123151270158461
+   ],
+   "layer_24.safetensors": [
+    123849896,
+    1798110376432400518
+   ],
+   "layer_25.safetensors": [
+    123850128,
+    1798123156855382908
+   ],
+   "layer_26.safetensors": [
+    123850136,
+    1798123160372524246
+   ],
+   "layer_27.safetensors": [
+    123850120,
+    1798123163805662208
+   ],
+   "layer_28.safetensors": [
+    123850120,
+    1798123167191798280
+   ],
+   "layer_29.safetensors": [
+    123849912,
+    1798111029381571499
+   ],
+   "layer_30.safetensors": [
+    123850136,
+    1798123172847025535
+   ],
+   "layer_31.safetensors": [
+    123850104,
+    1798123176395168116
+   ],
+   "layer_32.safetensors": [
+    123850112,
+    1798123179789304508
+   ],
+   "layer_33.safetensors": [
+    123850120,
+    1798123183243443311
+   ],
+   "layer_34.safetensors": [
+    123850136,
+    1798123186684581590
+   ],
+   "layer_35.safetensors": [
+    123850104,
+    1798123190121719709
+   ],
+   "layer_36.safetensors": [
+    123850136,
+    1798123193515856098
+   ],
+   "layer_37.safetensors": [
+    123850112,
+    1798123196990995742
+   ],
+   "layer_38.safetensors": [
+    123850112,
+    1798123200530137958
+   ],
+   "layer_39.safetensors": [
+    125554048,
+    1798123203989276958
+   ],
+   "layer_40.safetensors": [
+    123850120,
+    1798123207414414591
+   ],
+   "layer_41.safetensors": [
+    125553848,
+    1798112601675523307
+   ],
+   "layer_42.safetensors": [
+    123850112,
+    1798123215885754995
+   ],
+   "layer_43.safetensors": [
+    123850128,
+    1798123219361894676
+   ],
+   "layer_44.safetensors": [
+    125554048,
+    1798123222854034999
+   ],
+   "layer_45.safetensors": [
+    127258016,
+    1798123226351175523
+   ],
+   "layer_46.safetensors": [
+    125554072,
+    1798123229908318457
+   ],
+   "layer_47.safetensors": [
+    123850112,
+    1798123233392458457
+   ],
+   "layer_48.safetensors": [
+    127258032,
+    1798123236834596769
+   ],
+   "layer_49.safetensors": [
+    127258064,
+    1798123240554746252
+   ],
+   "layer_50.safetensors": [
+    123849984,
+    1798113781407392012
+   ],
+   "layer_51.safetensors": [
+    125553904,
+    1798113914767615936
+   ],
+   "lm_head_hwres_int4.safetensors": [
+    737891743,
+    1798127071987437621
+   ],
+   "non_layer.safetensors": [
+    2689677168,
+    1798148680439416016
+   ],
+   "tokenizer/chat_template.jinja": [
+    17034,
+    1797726143164045573
+   ],
+   "tokenizer/config.json": [
+    5179,
+    1797726143161045449
+   ],
+   "tokenizer/generation_config.json": [
+    178,
+    1797726143165045614
+   ],
+   "tokenizer/processor_config.json": [
+    1119,
+    1797726143165045614
+   ],
+   "tokenizer/tokenizer.json": [
+    28129897,
+    1797726153749480893
+   ],
+   "tokenizer/tokenizer_config.json": [
+    79967,
+    1797726143162045491
+   ],
+   "welq_config.json": [
+    21886,
+    1798179818561625984
+   ]
+  },
+  "kind": "snapshot",
+  "n_files": 62
+ },
+ "exp150_225": {
+  "files": {
+   "SHA256SUMS": [
+    4792,
+    1798179947155822186
+   ],
+   "layer_00.safetensors": [
+    169004240,
+    1798127661332812313
+   ],
+   "layer_01.safetensors": [
+    169004440,
+    1798148195332151078
+   ],
+   "layer_02.safetensors": [
+    169004248,
+    1798128063084380883
+   ],
+   "layer_03.safetensors": [
+    169004424,
+    1798148201820408839
+   ],
+   "layer_04.safetensors": [
+    137268592,
+    1798148205925571926
+   ],
+   "layer_05.safetensors": [
+    137268608,
+    1798148211016774185
+   ],
+   "layer_06.safetensors": [
+    137268624,
+    1798148216546993886
+   ],
+   "layer_07.safetensors": [
+    137268608,
+    1798148222029211678
+   ],
+   "layer_08.safetensors": [
+    137268592,
+    1798148227163415646
+   ],
+   "layer_09.safetensors": [
+    128961896,
+    1798148231413584493
+   ],
+   "layer_10.safetensors": [
+    128961912,
+    1798148235018727714
+   ],
+   "layer_11.safetensors": [
+    137268608,
+    1798148238693873717
+   ],
+   "layer_12.safetensors": [
+    128961904,
+    1798148242207013284
+   ],
+   "layer_13.safetensors": [
+    128961904,
+    1798148245743153764
+   ],
+   "layer_14.safetensors": [
+    137268608,
+    1798148249464301519
+   ],
+   "layer_15.safetensors": [
+    128961912,
+    1798148253156448119
+   ],
+   "layer_16.safetensors": [
+    128961896,
+    1798148256643586578
+   ],
+   "layer_17.safetensors": [
+    128961912,
+    1798148260319732543
+   ],
+   "layer_18.safetensors": [
+    137268632,
+    1798148264045880495
+   ],
+   "layer_19.safetensors": [
+    137268608,
+    1798148267827030630
+   ],
+   "layer_20.safetensors": [
+    137268392,
+    1798130706374575452
+   ],
+   "layer_21.safetensors": [
+    137268616,
+    1798148277449412700
+   ],
+   "layer_22.safetensors": [
+    137268600,
+    1798148281547575424
+   ],
+   "layer_23.safetensors": [
+    137268592,
+    1798148285306724688
+   ],
+   "layer_24.safetensors": [
+    137268416,
+    1798131306806337883
+   ],
+   "layer_25.safetensors": [
+    137268424,
+    1798131456974278135
+   ],
+   "layer_26.safetensors": [
+    137268616,
+    1798148296180156439
+   ],
+   "layer_27.safetensors": [
+    135564672,
+    1798148299877303243
+   ],
+   "layer_28.safetensors": [
+    137268616,
+    1798148303545448895
+   ],
+   "layer_29.safetensors": [
+    137268640,
+    1798148307418602688
+   ],
+   "layer_30.safetensors": [
+    137268632,
+    1798148311132750168
+   ],
+   "layer_31.safetensors": [
+    135564664,
+    1798148315028904875
+   ],
+   "layer_32.safetensors": [
+    137268616,
+    1798148318678049774
+   ],
+   "layer_33.safetensors": [
+    127258008,
+    1798148322619206269
+   ],
+   "layer_34.safetensors": [
+    135564488,
+    1798132776322076709
+   ],
+   "layer_35.safetensors": [
+    137268608,
+    1798148329576482529
+   ],
+   "layer_36.safetensors": [
+    137268608,
+    1798148333188625960
+   ],
+   "layer_37.safetensors": [
+    137268400,
+    1798133226344798015
+   ],
+   "layer_38.safetensors": [
+    137268600,
+    1798148339374871606
+   ],
+   "layer_39.safetensors": [
+    137268592,
+    1798148343162021987
+   ],
+   "layer_40.safetensors": [
+    137268416,
+    1798133676360539297
+   ],
+   "layer_41.safetensors": [
+    137268608,
+    1798148351998372867
+   ],
+   "layer_42.safetensors": [
+    137268384,
+    1798133976477319653
+   ],
+   "layer_43.safetensors": [
+    137268384,
+    1798134126498134474
+   ],
+   "layer_44.safetensors": [
+    137268608,
+    1798148360272701431
+   ],
+   "layer_45.safetensors": [
+    137268632,
+    1798148364032850742
+   ],
+   "layer_46.safetensors": [
+    137268416,
+    1798134576726700384
+   ],
+   "layer_47.safetensors": [
+    137268416,
+    1798134726840580729
+   ],
+   "layer_48.safetensors": [
+    169004232,
+    1798134927015432735
+   ],
+   "layer_49.safetensors": [
+    169004224,
+    1798135127315298176
+   ],
+   "layer_50.safetensors": [
+    169004256,
+    1798135327610169191
+   ],
+   "layer_51.safetensors": [
+    169004432,
+    1798148384500663505
+   ],
+   "lm_head_hwres_int4.safetensors": [
+    737891743,
+    1798127457826579900
+   ],
+   "non_layer.safetensors": [
+    2689677168,
+    1798148786976647237
+   ],
+   "tokenizer/chat_template.jinja": [
+    17034,
+    1797726143164045573
+   ],
+   "tokenizer/config.json": [
+    5179,
+    1797726143161045449
+   ],
+   "tokenizer/generation_config.json": [
+    178,
+    1797726143165045614
+   ],
+   "tokenizer/processor_config.json": [
+    1119,
+    1797726143165045614
+   ],
+   "tokenizer/tokenizer.json": [
+    28129897,
+    1797726153749480893
+   ],
+   "tokenizer/tokenizer_config.json": [
+    79967,
+    1797726143162045491
+   ],
+   "welq_config.json": [
+    21902,
+    1798179947155678134
+   ]
+  },
+  "kind": "snapshot",
+  "n_files": 62
+ },
+ "exp150_30": {
+  "files": {
+   "SHA256SUMS": [
+    4792,
+    1798180099693419792
+   ],
+   "layer_00.safetensors": [
+    169004232,
+    1798151851381284353
+   ],
+   "layer_01.safetensors": [
+    169004224,
+    1798152086568621742
+   ],
+   "layer_02.safetensors": [
+    169004240,
+    1798152321396945293
+   ],
+   "layer_03.safetensors": [
+    175819976,
+    1798152632663068022
+   ],
+   "layer_04.safetensors": [
+    185617784,
+    1798165976517528295
+   ],
+   "layer_05.safetensors": [
+    185617816,
+    1798165980723701253
+   ],
+   "layer_06.safetensors": [
+    185617816,
+    1798165984903873143
+   ],
+   "layer_07.safetensors": [
+    192433560,
+    1798165989067044337
+   ],
+   "layer_08.safetensors": [
+    192433528,
+    1798165993083209487
+   ],
+   "layer_09.safetensors": [
+    160697704,
+    1798165997233380150
+   ],
+   "layer_10.safetensors": [
+    160697752,
+    1798166001336548882
+   ],
+   "layer_11.safetensors": [
+    175820176,
+    1798166005446717904
+   ],
+   "layer_12.safetensors": [
+    160697736,
+    1798166009497884502
+   ],
+   "layer_13.safetensors": [
+    177311136,
+    1798166013812061917
+   ],
+   "layer_14.safetensors": [
+    169004432,
+    1798166018519255497
+   ],
+   "layer_15.safetensors": [
+    167513480,
+    1798166022695427242
+   ],
+   "layer_16.safetensors": [
+    160697752,
+    1798166026769594793
+   ],
+   "layer_17.safetensors": [
+    167513496,
+    1798166030954766912
+   ],
+   "layer_18.safetensors": [
+    169004440,
+    1798166035233942898
+   ],
+   "layer_19.safetensors": [
+    192433320,
+    1798156706862498520
+   ],
+   "layer_20.safetensors": [
+    185617592,
+    1798156907984299893
+   ],
+   "layer_21.safetensors": [
+    185617800,
+    1798166045015345177
+   ],
+   "layer_22.safetensors": [
+    202230976,
+    1798157506612308855
+   ],
+   "layer_23.safetensors": [
+    209046904,
+    1798166052186640117
+   ],
+   "layer_24.safetensors": [
+    202231000,
+    1798158377200408249
+   ],
+   "layer_25.safetensors": [
+    202231200,
+    1798166058714908616
+   ],
+   "layer_26.safetensors": [
+    202231200,
+    1798166063014085437
+   ],
+   "layer_27.safetensors": [
+    209046720,
+    1798159644505108412
+   ],
+   "layer_28.safetensors": [
+    192433360,
+    1798159922080582485
+   ],
+   "layer_29.safetensors": [
+    192433560,
+    1798166075343592550
+   ],
+   "layer_30.safetensors": [
+    185404848,
+    1798166079657769996
+   ],
+   "layer_31.safetensors": [
+    192433528,
+    1798166083757938641
+   ],
+   "layer_32.safetensors": [
+    192433552,
+    1798166088039114733
+   ],
+   "layer_33.safetensors": [
+    192433568,
+    1798166092272288852
+   ],
+   "layer_34.safetensors": [
+    192433560,
+    1798166096851477206
+   ],
+   "layer_35.safetensors": [
+    192433560,
+    1798166101249658116
+   ],
+   "layer_36.safetensors": [
+    189025688,
+    1798166105622837999
+   ],
+   "layer_37.safetensors": [
+    185617816,
+    1798166110058020435
+   ],
+   "layer_38.safetensors": [
+    185617608,
+    1798162431830752374
+   ],
+   "layer_39.safetensors": [
+    192433536,
+    1798166117392322127
+   ],
+   "layer_40.safetensors": [
+    185617808,
+    1798166121749501359
+   ],
+   "layer_41.safetensors": [
+    202231176,
+    1798166125910672530
+   ],
+   "layer_42.safetensors": [
+    202230960,
+    1798163706256346696
+   ],
+   "layer_43.safetensors": [
+    209046720,
+    1798164179664891797
+   ],
+   "layer_44.safetensors": [
+    185617800,
+    1798166135683074526
+   ],
+   "layer_45.safetensors": [
+    185617808,
+    1798166139830245127
+   ],
+   "layer_46.safetensors": [
+    185617624,
+    1798164784191721843
+   ],
+   "layer_47.safetensors": [
+    192433552,
+    1798166146862534414
+   ],
+   "layer_48.safetensors": [
+    185617624,
+    1798165263939279355
+   ],
+   "layer_49.safetensors": [
+    185617624,
+    1798165465682545728
+   ],
+   "layer_50.safetensors": [
+    185617816,
+    1798166156259921002
+   ],
+   "layer_51.safetensors": [
+    192433336,
+    1798165945025233403
+   ],
+   "lm_head_hwres_int4.safetensors": [
+    737891743,
+    1798151615212963114
+   ],
+   "non_layer.safetensors": [
+    2689677120,
+    1798173304533832569
+   ],
+   "tokenizer/chat_template.jinja": [
+    17034,
+    1797726143164045573
+   ],
+   "tokenizer/config.json": [
+    5179,
+    1797726143161045449
+   ],
+   "tokenizer/generation_config.json": [
+    178,
+    1797726143165045614
+   ],
+   "tokenizer/processor_config.json": [
+    1119,
+    1797726143165045614
+   ],
+   "tokenizer/tokenizer.json": [
+    28129897,
+    1797726153749480893
+   ],
+   "tokenizer/tokenizer_config.json": [
+    79967,
+    1797726143162045491
+   ],
+   "welq_config.json": [
+    20419,
+    1798180099693311018
+   ]
+  },
+  "kind": "snapshot",
+  "n_files": 62
+ },
+ "lm_head_int6_v127": {
+  "kind": "file",
+  "md5": "e9df76d2bb726a99d686ba71170701d7"
+ },
+ "lm_head_int6_v128": {
+  "kind": "file",
+  "md5": "e9df76d2bb726a99d686ba71170701d7"
+ },
+ "mtp_welq": {
+  "kind": "file",
+  "md5": "3daf20e4f3618781fcfceda39dbce2e9"
+ },
+ "muse_30b": {
+  "files_md5": "74868e35479882c1342ab7fd6fbbc6e5",
+  "kind": "tree",
+  "md5": {
+   "SHA256SUMS": "5590c2648e45c7a00b2092258a919314",
+   "layer_00.safetensors": "3009eddcb526b40b37b3ccdfa020e759",
+   "layer_01.safetensors": "790a2a97a5e3ddd59365788412b17b15",
+   "layer_02.safetensors": "5cd044edb89ad6b5895dcc6047b27ba5",
+   "layer_03.safetensors": "b3a5e637238898b9fa6c259fa8ef65b3",
+   "layer_04.safetensors": "a2a02d91b621f20029ce92ea8415a20f",
+   "layer_05.safetensors": "dfc4a57dbc118592d4ea1acc1b05d07a",
+   "layer_06.safetensors": "1b27d388494adbbf9b041f51caed1558",
+   "layer_07.safetensors": "cce1170211624666547a1a07dfe8b5c8",
+   "layer_08.safetensors": "717169139b5ba28089adb491f90203e4",
+   "layer_09.safetensors": "59b31a3725394a1985dce41ee463f06c",
+   "layer_10.safetensors": "c04ad0d5dde12561af87513a4018879b",
+   "layer_11.safetensors": "90f702f75780e4e4676b1adddee296ab",
+   "layer_12.safetensors": "d171611d4d1762b4bcbd591608b8525a",
+   "layer_13.safetensors": "69a5e6e487139761def8ebe219989407",
+   "layer_14.safetensors": "6db16c13114b08c91735ffcf94c361c6",
+   "layer_15.safetensors": "5e28ed408479d1e4857c0a180e4a7899",
+   "layer_16.safetensors": "f4966ed983e1aa287fd8e71cf2be755a",
+   "layer_17.safetensors": "ec7e231ae1d781e01d54148eb0d8303c",
+   "layer_18.safetensors": "f57aeff974e2f176df80e9c93bc8d901",
+   "layer_19.safetensors": "6b7ed438f465d56bab5653c652c639bb",
+   "layer_20.safetensors": "44923740c835bf65a8db6f4d6696c90a",
+   "layer_21.safetensors": "f44ee47ff6a2e66d953dc678998ddb67",
+   "layer_22.safetensors": "aaac225afaed780b5a5e915a26fba19b",
+   "layer_23.safetensors": "4311228095b1bd408c047e0ee08744c0",
+   "layer_24.safetensors": "93299ecabfff572e7d586ed05d1c17ab",
+   "layer_25.safetensors": "c6891f3600c262459c42cc89a819fe24",
+   "layer_26.safetensors": "cd9b1948be099d3f94717e3977ad9705",
+   "layer_27.safetensors": "8c29f8b6ab67bf82ea78672ad23332cd",
+   "layer_28.safetensors": "f8b06b61120d60e46e3ec93ccddcc157",
+   "layer_29.safetensors": "5e7e2f66209b11caa3490c001cfd8089",
+   "layer_30.safetensors": "6762280d660debf0b17659e93df81b3a",
+   "layer_31.safetensors": "b11a6b68289d7d2002b4b0b3a0b0ee36",
+   "layer_32.safetensors": "ff8e3608db7554fbd53902ffdf37b044",
+   "layer_33.safetensors": "1b432cbec9c27b9ed032b847d6790f80",
+   "layer_34.safetensors": "ccc4346a03e16a49223c15cb4df4f492",
+   "layer_35.safetensors": "f1f0fe4dd6f1439ff861f1cb2b76e64e",
+   "layer_36.safetensors": "3f78b4df240a64560165761c726b1a8c",
+   "layer_37.safetensors": "ee0d2db6e0ad180caec005b49dca115a",
+   "layer_38.safetensors": "e12a4bb8ee6ee3fad48f71eb2d5e7608",
+   "layer_39.safetensors": "cd77fffc96592c321571fed13263d1b5",
+   "layer_40.safetensors": "11b208db098eb4417b9d51c3137918cb",
+   "layer_41.safetensors": "31f8e54651b641dca9eaeffb44aed990",
+   "layer_42.safetensors": "8dcb34ebee0f848776226bda2688d947",
+   "layer_43.safetensors": "8da0ec80f62e1721621b3aa7718e29e5",
+   "layer_44.safetensors": "7ed79dd7a14bc3333481ee6345a706c9",
+   "layer_45.safetensors": "a266aba25bde2fad3d546053abe9c201",
+   "layer_46.safetensors": "07a64077ded31179c2a17533b83d0935",
+   "layer_47.safetensors": "958c2577eaf6ceea38c132cc6e211337",
+   "layer_48.safetensors": "d2dce27ae5f386d80a524e6988ba15dc",
+   "layer_49.safetensors": "2967be3e6b6dae82b9eb6ef3786b55fd",
+   "layer_50.safetensors": "5f2d8abc4af391b8ff27e204b1c6dfff",
+   "layer_51.safetensors": "24674e08fe6728f94d8d27cfd2ef750e",
+   "lm_head_int6.safetensors": "29ce99995e15fc6ba1d02a50ed90c15d",
+   "non_layer.safetensors": "4cbf347630800a5703224cd95acb5ed0",
+   "tokenizer/chat_template.jinja": "29cc676b7c84464d645535cde59083d1",
+   "tokenizer/config.json": "ceb1da7a8d81fb21c022e5bab48bc2eb",
+   "tokenizer/generation_config.json": "7d1197a911f4990715cd52d897163662",
+   "tokenizer/processor_config.json": "2b43e87d18e490de60227bae3bfc563a",
+   "tokenizer/tokenizer.json": "ae4bf15545a10374a97957596126e3b0",
+   "tokenizer/tokenizer_config.json": "0a3c6d4731784c834b994a99cc8580cd",
+   "welq_config.json": "058ce2ef75f56ac339c223dfa803bfcb"
+  },
+  "n_files": 62
+ },
+ "muse_assistant": {
+  "files_md5": "a45aa8660ac726705a1e39dacbe141b5",
+  "kind": "tree",
+  "md5": {
+   "muse_assistant_welq.safetensors": "cf64da3797e73cd8ed185b80fb997e71"
+  },
+  "n_files": 1
+ },
+ "v127": {
+  "files": {
+   "checkpoint_meta.json": [
+    2006,
+    1797583979669757219
+   ],
+   "embed_tokens.bin": [
+    1017118720,
+    1797419843789547157
+   ],
+   "engram_had128_nf4.bin": [
+    10560236544,
+    1797511352095708083
+   ],
+   "fixed_text.pt": [
+    8407228,
+    1797571384311659971
+   ],
+   "layer_00.pt": [
+    296814779,
+    1797571670579431117
+   ],
+   "layer_01.pt": [
+    338875716,
+    1797571984242344455
+   ],
+   "layer_02.pt": [
+    296814843,
+    1797572293078998415
+   ],
+   "layer_03.pt": [
+    293670847,
+    1797572593595260909
+   ],
+   "layer_04.pt": [
+    297011451,
+    1797572897487861963
+   ],
+   "layer_05.pt": [
+    296814843,
+    1797573203699550615
+   ],
+   "layer_06.pt": [
+    296814843,
+    1797573506674021990
+   ],
+   "layer_07.pt": [
+    293670911,
+    1797573806919332672
+   ],
+   "layer_08.pt": [
+    297011451,
+    1797574110908787247
+   ],
+   "layer_09.pt": [
+    296814779,
+    1797574418074369921
+   ],
+   "layer_10.pt": [
+    296814779,
+    1797574723818882902
+   ],
+   "layer_11.pt": [
+    293670911,
+    1797575024678981910
+   ],
+   "layer_12.pt": [
+    297011451,
+    1797575330563047398
+   ],
+   "layer_13.pt": [
+    296814843,
+    1797575636384936403
+   ],
+   "layer_14.pt": [
+    296814843,
+    1797575942859759313
+   ],
+   "layer_15.pt": [
+    293670911,
+    1797576241527179186
+   ],
+   "layer_16.pt": [
+    297011387,
+    1797576549750999397
+   ],
+   "layer_17.pt": [
+    296814779,
+    1797576854656560917
+   ],
+   "layer_18.pt": [
+    296814843,
+    1797577160145935338
+   ],
+   "layer_19.pt": [
+    293670847,
+    1797577458653109408
+   ],
+   "layer_20.pt": [
+    297011387,
+    1797577762889595596
+   ],
+   "layer_21.pt": [
+    296814779,
+    1797578070968285808
+   ],
+   "layer_22.pt": [
+    296814779,
+    1797578377969946701
+   ],
+   "layer_23.pt": [
+    293670911,
+    1797578681038442551
+   ],
+   "layer_24.pt": [
+    297011323,
+    1797578986939199625
+   ],
+   "layer_25.pt": [
+    296814843,
+    1797579293144019918
+   ],
+   "layer_26.pt": [
+    296814651,
+    1797579601470871984
+   ],
+   "layer_27.pt": [
+    293670847,
+    1797579903338399623
+   ],
+   "layer_28.pt": [
+    297011323,
+    1797580207098993259
+   ],
+   "layer_29.pt": [
+    296814651,
+    1797580512864666083
+   ],
+   "layer_30.pt": [
+    296814779,
+    1797580817635288612
+   ],
+   "layer_31.pt": [
+    293670783,
+    1797581117282337533
+   ],
+   "layer_32.pt": [
+    297011323,
+    1797581421099629592
+   ],
+   "layer_33.pt": [
+    296814779,
+    1797581726188077354
+   ],
+   "layer_34.pt": [
+    296814779,
+    1797582031321582405
+   ],
+   "layer_35.pt": [
+    293867327,
+    1797582331814911932
+   ],
+   "layer_36.pt": [
+    296814715,
+    1797582638729543171
+   ],
+   "layer_37.pt": [
+    296814715,
+    1797582942694008342
+   ],
+   "layer_38.pt": [
+    297011323,
+    1797583246069732542
+   ],
+   "layer_39.pt": [
+    293670847,
+    1797583547262637215
+   ],
+   "lm_head_int6.bin": [
+    381916160,
+    1797406651298033297
+   ],
+   "lm_head_meta.json": [
+    1242,
+    1797571384313637352
+   ],
+   "progress.json": [
+    111,
+    1797583979669813281
+   ]
+  },
+  "kind": "snapshot",
+  "n_files": 47
+ },
+ "v128": {
+  "files": {
+   "checkpoint_meta.json": [
+    2124,
+    1797601151649872264
+   ],
+   "embed_tokens.bin": [
+    1017118720,
+    1797419843789547157
+   ],
+   "engram_had128_nf4.bin": [
+    10560236544,
+    1797511352095708083
+   ],
+   "fixed_text.pt": [
+    8407228,
+    1797587793980096456
+   ],
+   "layer_00.pt": [
+    246480819,
+    1797588193927447054
+   ],
+   "layer_01.pt": [
+    288541756,
+    1797588514967790226
+   ],
+   "layer_02.pt": [
+    246480883,
+    1797588834041148612
+   ],
+   "layer_03.pt": [
+    243336887,
+    1797589137907435472
+   ],
+   "layer_04.pt": [
+    246677491,
+    1797589450009864061
+   ],
+   "layer_05.pt": [
+    246480883,
+    1797589764598061619
+   ],
+   "layer_06.pt": [
+    246480883,
+    1797590079062622854
+   ],
+   "layer_07.pt": [
+    243336951,
+    1797590383269965011
+   ],
+   "layer_08.pt": [
+    246677491,
+    1797590698365856498
+   ],
+   "layer_09.pt": [
+    246480819,
+    1797591014058832167
+   ],
+   "layer_10.pt": [
+    246480819,
+    1797591328685031424
+   ],
+   "layer_11.pt": [
+    243336887,
+    1797591633925851873
+   ],
+   "layer_12.pt": [
+    246677427,
+    1797591946301216487
+   ],
+   "layer_13.pt": [
+    246480883,
+    1797592257801693850
+   ],
+   "layer_14.pt": [
+    246480883,
+    1797592573310413128
+   ],
+   "layer_15.pt": [
+    243336951,
+    1797592875260627637
+   ],
+   "layer_16.pt": [
+    246677427,
+    1797593189859328820
+   ],
+   "layer_17.pt": [
+    246480819,
+    1797593504478505648
+   ],
+   "layer_18.pt": [
+    246480883,
+    1797593821101997884
+   ],
+   "layer_19.pt": [
+    243336887,
+    1797594127640215490
+   ],
+   "layer_20.pt": [
+    246677427,
+    1797594440496752848
+   ],
+   "layer_21.pt": [
+    246480819,
+    1797594752411289709
+   ],
+   "layer_22.pt": [
+    246480819,
+    1797595069340048739
+   ],
+   "layer_23.pt": [
+    243336887,
+    1797595374874979273
+   ],
+   "layer_24.pt": [
+    246677363,
+    1797595686546024860
+   ],
+   "layer_25.pt": [
+    246480883,
+    1797596001683402853
+   ],
+   "layer_26.pt": [
+    246480691,
+    1797596315425833466
+   ],
+   "layer_27.pt": [
+    243336887,
+    1797596621590019954
+   ],
+   "layer_28.pt": [
+    246677363,
+    1797596934621510992
+   ],
+   "layer_29.pt": [
+    246480691,
+    1797597247135998561
+   ],
+   "layer_30.pt": [
+    246480755,
+    1797597557309781011
+   ],
+   "layer_31.pt": [
+    243336823,
+    1797597863734633434
+   ],
+   "layer_32.pt": [
+    246677363,
+    1797598179432993837
+   ],
+   "layer_33.pt": [
+    246480819,
+    1797598493754382160
+   ],
+   "layer_34.pt": [
+    246480755,
+    1797598804983692163
+   ],
+   "layer_35.pt": [
+    243533367,
+    1797599109987778845
+   ],
+   "layer_36.pt": [
+    246480755,
+    1797599426256327439
+   ],
+   "layer_37.pt": [
+    246480691,
+    1797599740194792636
+   ],
+   "layer_38.pt": [
+    246677299,
+    1797600053912250464
+   ],
+   "layer_39.pt": [
+    243336887,
+    1797600364616589390
+   ],
+   "lm_head_int6.bin": [
+    381916160,
+    1797406651298033297
+   ],
+   "lm_head_meta.json": [
+    1242,
+    1797587899928650906
+   ],
+   "progress.json": [
+    109,
+    1797601151649923853
+   ]
+  },
+  "kind": "snapshot",
+  "n_files": 47
+ },
+ "v95": {
+  "kind": "file",
+  "md5": "d61571d4b6bd044944ffb57624b7d65d"
+ },
+ "vision_welq": {
+  "kind": "file",
+  "md5": "23db3f26649d4aed0485fa40c8f5e43e"
+ },
+ "welq_engram_v2": {
+  "kind": "file",
+  "md5": "31ad6df8b96fbd18d9c983183fd9fc79"
+ }
+}
