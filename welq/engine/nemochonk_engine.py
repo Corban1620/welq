@@ -184,7 +184,7 @@ class NemoChonkOffload:
         margin = int(margin_mb * 1024 * 1024)
         cache_budget = int(budget - base_reserved_bytes - margin)
         # cap expert cache to the safe measured working-set envelope (~9 GiB)
-        cache_cap_gib = float(os.environ.get('WELQ_OFFLOAD_CACHE_CAP_GIB', '9.0945'))
+        cache_cap_gib = float(os.environ.get('WELQ_OFFLOAD_CACHE_CAP_GIB', '8.5'))
         if cache_cap_gib > 0:
             cache_budget = min(cache_budget, int(cache_cap_gib * 1024 * 1024 * 1024))
         if cache_budget < 256 * 1024 * 1024:
@@ -308,6 +308,84 @@ class NemoChonkOffload:
                 out.append(miss_map[ae])
         return out, prep
 
+    def _fast_tables_init(self):
+        if hasattr(self, '_fast_owner'):
+            return
+        cache = self.cache
+        self._fast_owner = [cache.owner_slot[l].tolist() for l in range(self.n_layers)]
+        self._fast_slot_np = cache.owner_slot.copy()
+        self._fast_rates = [cache.rates_of_layer[l].tolist() for l in range(self.n_layers)]
+        self._fast_gu = np.zeros((self.n_layers, self.n_experts), dtype=np.int64)
+        self._fast_dn = np.zeros((self.n_layers, self.n_experts), dtype=np.int64)
+        self._fast_gu_bytes = np.asarray([int(g['gu_bytes']) for g in cache.rate_geoms], dtype=np.int64)
+        self._fast_slot_bytes = np.asarray([int(g['slot_bytes']) for g in cache.rate_geoms], dtype=np.int64)
+        self._fast_pool_base = np.asarray(cache.pool_base, dtype=np.int64)
+        for l in range(self.n_layers):
+            self._refresh_layer_offsets(l, init=True)
+
+    def _refresh_layer_offsets(self, L: int, init: bool = False):
+        cache = self.cache
+        owner_row = cache.owner_slot[L]
+        self._fast_owner[L] = owner_row.tolist()
+        rates_row = cache.rates_of_layer[L]
+        gu = self._fast_gu[L]; dn = self._fast_dn[L]
+        for r in range(self.cache.nrates):
+            idx = np.flatnonzero((rates_row == r) & (owner_row >= 0))
+            if idx.size:
+                base = self._fast_pool_base[r] + owner_row[idx].astype(np.int64) * self._fast_slot_bytes[r]
+                gu[idx] = base // 4
+                dn[idx] = (base + self._fast_gu_bytes[r]) // 4
+
+    def _fast_tables_sync(self):
+        cur = self.cache.owner_slot
+        diff = np.nonzero(cur != self._fast_slot_np)
+        if diff[0].size:
+            for l, e in zip(diff[0].tolist(), diff[1].tolist()):
+                slot = int(cur[l, e])
+                self._fast_owner[l][e] = slot
+                if slot >= 0:
+                    r = self._fast_rates[l][e]
+                    base = int(self._fast_pool_base[r]) + slot * int(self._fast_slot_bytes[r])
+                    self._fast_gu[l, e] = base // 4
+                    self._fast_dn[l, e] = (base + int(self._fast_gu_bytes[r])) // 4
+                else:
+                    self._fast_gu[l, e] = 0
+                    self._fast_dn[l, e] = 0
+            self._fast_slot_np = cur.copy()
+
+    def prepare_decode_layer_fast(self, L: int, ids_np: np.ndarray):
+        """Fast all-hit path using Python owner lists + precomputed offsets."""
+        if not hasattr(self, '_fast_owner'):
+            self._fast_tables_init()
+        cache = self.cache
+        moe_li = self.layer_to_moe[L]
+        ids_list = ids_np.tolist()
+        owner = self._fast_owner[moe_li]
+        slots = [owner[e] for e in ids_list]
+        if min(slots) >= 0:
+            rates_l = self._fast_rates[moe_li]
+            rates = [rates_l[e] for e in ids_list]
+            K = len(ids_list)
+            cache.stats['accesses'] += K; cache.stats['hits'] += K
+            rs = cache.rate_stats
+            for r in rates:
+                rs[r]['accesses'] += 1; rs[r]['hits'] += 1
+            if cache.adaptive and cache.decode_mode:
+                scores = cache.scores[moe_li]
+                for e in ids_list:
+                    scores[e] += 1.0
+                for r, sl in zip(rates, slots):
+                    cache.slot_score[r][sl] += 1.0
+            if cache.decode_mode:
+                cache.stats['hit_rate'] = cache.stats['hits'] / max(1, cache.stats['accesses'])
+            cache._parity ^= 1
+            gu_row = self._fast_gu[moe_li]; dn_row = self._fast_dn[moe_li]
+            return gu_row[ids_np], dn_row[ids_np], None
+        out, prep = self.prepare_decode_layer(L, ids_list)
+        self._fast_tables_sync()
+        arr = np.asarray(out, dtype=np.int64)
+        return arr[:, 0], arr[:, 1], prep
+
     def fetch_prefill_expert(self, L: int, eid: int) -> Tuple[int, int]:
         """Copy one expert's packed w1/w2 bytes to the staging buffers for prefill."""
         moe_li = self.layer_to_moe[L]
@@ -376,6 +454,15 @@ class NemoChonkOffload:
         self.source.close()
 
 
+class _NemoGraphBundle:
+    def __init__(self, eng, dense_graphs, moe_pre, final_graph):
+        self.eng = eng
+        self.dense_graphs = dense_graphs
+        self.moe_pre = moe_pre
+        self.final_graph = final_graph
+    def replay(self):
+        self.eng._run_graph_token(int(self.eng._pending_tok))
+
 class NemoChonkEngine:
     def __init__(self, ckpt_dir, max_ctx=32768, kv_dtype='bf16', verbose=False,
                  offload='none', vram_budget_gb=None, ram_budget_gb=None,
@@ -434,6 +521,8 @@ class NemoChonkEngine:
                 self.signs[n] = deterministic_signs(n, 42, self.dev).float().contiguous()
         # buffers
         self.partials = torch.empty(2_000_000, dtype=torch.float32, device=self.dev)
+        self._dense_counters = torch.zeros(256, dtype=torch.int32, device=self.dev)
+        self._gate_logits_buf = torch.empty(512, dtype=torch.float32, device=self.dev)
         self.xrot_buf = torch.empty(8 * 12288 + 256, dtype=torch.float32, device=self.dev)
         self.xp_buf = torch.empty(8 * (12288 // 2) + 16, dtype=torch.int32, device=self.dev)
         self.dequant_scratch = torch.empty(12288 * 3072 + 1024, dtype=torch.float16, device=self.dev)
@@ -448,6 +537,10 @@ class NemoChonkEngine:
         self._pending_tok = 0
         self.graph = None
         self.captured = False
+        self._graph_static_ready = False
+        self._graph_capture = False
+        self._graph_pool = None
+        self._graph_bundle = None
         self.logits = torch.zeros(VOCAB, dtype=torch.float32, device=self.dev)
         self.pos = 0
         self.prefill_chunk_size = int(prefill_chunk_size)
@@ -462,6 +555,16 @@ class NemoChonkEngine:
             raise FileNotFoundError(f'checkpoint incomplete; missing {len(missing)} layer files e.g. {missing[:3]}')
         layer_infos = [_load_layer_info(p) for p in layer_paths]
         self.scan = self._prescan(layer_infos)
+        # batched generic MoE kernels: 8/16 split-K keeps partial traffic small while
+        # still filling 60 blocks per launch (validated sweep: 15.8->14.5 ms/token).
+        for _co in self.scan['combos']:
+            _w1 = _co['w1']; _w2 = _co['w2']
+            _w1['sk1'] = 8
+            _w1['grid1'] = max(1, ((int(_w1['M']) // 256) * 8 + 7) // 8)
+            _w2['sk1'] = 16
+            _w2['grid1'] = max(1, ((int(_w2['M']) // 256) * 16 + 7) // 8)
+        self._max_grid1 = max(int(c['w1']['grid1']) for c in self.scan['combos'])
+        self._max_grid2 = max(int(c['w2']['grid1']) for c in self.scan['combos'])
         n_expert_bytes = int(self.scan['layout'].total_bytes)
         # reusable prefill batch buffers
         self._pb_max_rows = 64
@@ -695,7 +798,7 @@ class NemoChonkEngine:
                 su_scaled = (e['su'].float().reshape(-1).to(self.dev) * delta).contiguous()
                 sv = e['sv'].float().reshape(-1).to(self.dev).contiguous()
                 packed = e['packed'].to(self.dev).contiguous()
-                sk = 16 if M <= 1024 else 8
+                sk = 32 if M == 9216 else 16
                 de = dict(kind='welq', M=M, N=N, k=k, L=Lc, n_lut=nl, logn=logn,
                           blk=choose_blk(N), packed=packed, su=su_scaled, sv=sv,
                           dout=self.signs[M], din=self.signs[N], splitk=sk,
@@ -863,20 +966,21 @@ class NemoChonkEngine:
 
     def _wide_write(self, streams: torch.Tensor, update: torch.Tensor,
                     write_logit: torch.Tensor, retention_logit: torch.Tensor,
-                    max_forget: float) -> torch.Tensor:
+                    max_forget: float, out: Optional[torch.Tensor] = None) -> torch.Tensor:
         if (streams.dim() == 3 and streams.shape[0] == 1 and streams.shape[1] == 3
                 and streams.is_contiguous() and update.dim() == 2 and update.shape[0] == 1
                 and update.shape[1] == 3072 and streams.shape[2] == 3072
                 and streams.device.type == 'cuda'):
             N = 3072
-            if not hasattr(self, '_stream_bufs'):
-                self._mid_buf = torch.empty((1, 3, 3072), dtype=torch.float32, device=streams.device)
-                self._ffn_buf = torch.empty((1, 3072), dtype=torch.float32, device=streams.device)
-                self._stream_bufs = [torch.empty((1, 3, 3072), dtype=torch.float32, device=streams.device)
-                                     for _ in range(2)]
-                self._stream_toggle = 0
-            out = self._stream_bufs[self._stream_toggle]
-            self._stream_toggle ^= 1
+            if out is None:
+                if not hasattr(self, '_stream_bufs'):
+                    self._mid_buf = torch.empty((1, 3, 3072), dtype=torch.float32, device=streams.device)
+                    self._ffn_buf = torch.empty((1, 3072), dtype=torch.float32, device=streams.device)
+                    self._stream_bufs = [torch.empty((1, 3, 3072), dtype=torch.float32, device=streams.device)
+                                         for _ in range(2)]
+                    self._stream_toggle = 0
+                out = self._stream_bufs[self._stream_toggle]
+                self._stream_toggle ^= 1
             self.ext.wide_write(streams, update.contiguous(), write_logit.float().contiguous(),
                                 retention_logit.float().contiguous(), out, N, float(max_forget))
             return out
@@ -986,7 +1090,10 @@ class NemoChonkEngine:
                 if out is None:
                     out = torch.empty(M, dtype=torch.float32, device=self.dev)
                     e['_out1d'] = out
-                self.ext.int8_gemv(e['q'], e['scale'], x.contiguous(), out, M, N)
+                if N >= 768 and (N % 16) == 0:
+                    self.ext.int8_gemv_v2(e['q'], e['scale'], x.contiguous(), out, M, N)
+                else:
+                    self.ext.int8_gemv(e['q'], e['scale'], x.contiguous(), out, M, N)
                 return out
             W = decode_int8_packed(e['q'], e['scale'].float(), out_device=self.dev).float()
             return F.linear(x, W)
@@ -1016,9 +1123,9 @@ class NemoChonkEngine:
         sk = e['splitk']
         part = self.partials[:sk * M]
         extg = self.gemv[e['logn']]
-        extg.launch_dense_multi_tb(e['packed'], e['su'], xrot, e['sv'], e['dout'], part,
-                                   e['k'], 0, e['L'], e['logn'], e['lut'], M, N, 8, sk, 0)
-        extg.launch_dense_epilogue(part, e['su'], e['dout'], out, M, sk)
+        extg.launch_dense_fused(e['packed'], e['su'], xrot, e['sv'], e['dout'], out, part,
+                                e['lut'], self._dense_counters,
+                                e['k'], e['L'], e['logn'], M, N, 8, sk)
         return out
 
     def _dequant_welq_fp32(self, e: dict) -> torch.Tensor:
@@ -1189,6 +1296,8 @@ class NemoChonkEngine:
 
     def reset_state(self):
         self.pos = 0
+        if getattr(self, '_pos_buf', None) is not None:
+            self._pos_buf.zero_()
         for lay in self.layers:
             if lay['spec']['mixer_type'] == 'gdp':
                 lay['conv_state'].zero_()
@@ -1204,6 +1313,401 @@ class NemoChonkEngine:
     def _begin_token(self):
         if self.offload is not None:
             self.offload.begin_decode_token()
+
+    # ------------------------------------------------------- graph decode path
+    def _ensure_route_pack(self):
+        if hasattr(self, '_route_pack_gpu'):
+            return
+        dev = self.dev
+        self._route_pack_gpu = torch.zeros(15, dtype=torch.int64, device=dev)
+        self._route_ids_gpu = self._route_pack_gpu[:10]
+        self._route_wts_gpu = self._route_pack_gpu[10:15].view(torch.float32)
+        self._route_pack_pin = torch.zeros(15, dtype=torch.int64).pin_memory()
+        self._route_ids_pin = self._route_pack_pin[:10]
+        self._route_wts_pin = self._route_pack_pin[10:15].view(torch.float32)
+        self._route_evt = torch.cuda.Event()
+
+    def _init_graph_static(self):
+        if getattr(self, '_graph_static_ready', False):
+            return
+        dev = self.dev
+        self._g_emb = torch.empty(HIDDEN, dtype=torch.float32, device=dev)
+        self._emb_pin = torch.empty(HIDDEN, dtype=torch.float32).pin_memory()
+        self._g_streams = torch.zeros((1, 3, HIDDEN), dtype=torch.float32, device=dev)
+        self._xnorm_buf = torch.empty((1, HIDDEN), dtype=torch.float32, device=dev)
+        self._xnorm2_buf = torch.empty((1, HIDDEN), dtype=torch.float32, device=dev)
+        self._mid_buf = torch.empty((1, 3, HIDDEN), dtype=torch.float32, device=dev)
+        self._ffn_buf = torch.empty((1, HIDDEN), dtype=torch.float32, device=dev)
+        self._stream_bufs = [torch.empty((1, 3, HIDDEN), dtype=torch.float32, device=dev)
+                             for _ in range(2)]
+        self._stream_toggle = 0
+        self._relu_buf = torch.empty(16384, dtype=torch.float32, device=dev)
+        self._u0_buf = torch.empty(DO, dtype=torch.float32, device=dev)
+        self._xrot_w1 = torch.empty(4096, dtype=torch.float32, device=dev)
+        self._xrot_w1_ptr = int(self._xrot_w1.data_ptr())
+        self._pos_buf = torch.zeros(1, dtype=torch.int32, device=dev)
+        self._g_wk = torch.empty(128, dtype=torch.float32, device=dev)
+        self._g_kidx = torch.empty(128, dtype=torch.float32, device=dev)
+        self._g_qin = torch.empty(HIDDEN, dtype=torch.float32, device=dev)
+        self._g_qidx = torch.empty(512, dtype=torch.float32, device=dev)
+        self._g_widx = torch.empty(4, dtype=torch.float32, device=dev)
+        self._g_gate_logits = torch.empty(512, dtype=torch.float32, device=dev)
+        self._ensure_route_pack()
+        self._max_val = torch.empty((), dtype=torch.float32, device=dev)
+        self._argmax_buf = torch.empty((), dtype=torch.int64, device=dev)
+        for lay in self.layers:
+            for rel, e in lay['dense'].items():
+                if e['kind'] in ('welq', 'int8', 'int6'):
+                    e['_out1d'] = torch.empty(int(e['M']), dtype=torch.float32, device=dev)
+        self._graph_static_ready = True
+
+    def _graph_sparse_mixer(self, lay, xi, long_sparse: bool):
+        cfg = self.cfg; raw = lay['raw']
+        q = self._linear(lay, 'mixer.q_proj.weight', xi)
+        kk = self._linear(lay, 'mixer.k_proj.weight', xi)
+        v = self._linear(lay, 'mixer.v_proj.weight', xi)
+        torch.mv(raw['mixer.indexer_wk.weight'], xi, out=self._g_wk)
+        self.ext.layernorm_vec(self._g_wk, raw['mixer.indexer_k_norm.weight'],
+                               raw['mixer.indexer_k_norm.bias'], self._g_kidx, 128,
+                               float(cfg.dsa_norm_eps))
+        self.ext.kv_store_decode(kk.contiguous(), v.contiguous(), self._g_kidx,
+                                 lay['kc'], lay['vc'], lay['idxk'], self._pos_buf,
+                                 int(self.kv_mode))
+        if long_sparse:
+            self.ext.layernorm_vec(xi, raw['mixer.indexer_q_input_norm.weight'],
+                                   raw['mixer.indexer_q_input_norm.bias'], self._g_qin,
+                                   HIDDEN, float(cfg.dsa_norm_eps))
+            torch.mv(raw['mixer.indexer_wq_b.weight'], self._g_qin, out=self._g_qidx)
+            torch.mv(raw['mixer.indexer_weights_proj.weight'], xi, out=self._g_widx)
+            wscale = float((cfg.dsa_head_dim * cfg.dsa_n_heads) ** -0.5)
+            torch.mul(self._g_widx, wscale, out=self._g_widx)
+            max_blocks = (int(self.max_ctx) + 255) // 256
+            self.ext.dsa_scores_dyn(self._g_qidx, self._g_widx, lay['idxk'],
+                                    self.sa_scores, self._pos_buf, max_blocks)
+            self.ext.dsa_topk_mask_dyn(self.sa_scores, self.sa_keep, self._pos_buf,
+                                       int(cfg.dsa_topk))
+            keep = self.sa_keep
+        else:
+            keep = self._empty_u8
+        self.ext.sparse_mqa_attn_dyn(
+            q.contiguous(), lay['kc'], lay['vc'],
+            lay['ksc'] if lay['ksc'] is not None else self._empty_f32,
+            lay['vsc'] if lay['vsc'] is not None else self._empty_f32,
+            keep, self.attn_buf, self._pos_buf, int(self.kv_mode))
+        return self._linear(lay, 'mixer.o_proj.weight', self.attn_buf).unsqueeze(0)
+
+    def _graph_moe_pre(self, lay, long_sparse: bool = False):
+        cfg = self.cfg; spec = lay['spec']; raw = lay['raw']; eps = cfg.rms_norm_eps
+        self._last_xrot_key = None
+        streams_pre = self._g_streams
+        x_mix, pre_sc = self._wide_read_norm2(
+            streams_pre, raw['attention_connection.reader.read_logit'],
+            raw['attention_norm.weight'], raw['ffn.shortcut_moe_reader.read_logit'],
+            raw['ffn.shortcut_moe_pre_norm.weight'], eps)
+        xi = x_mix[0]; x_sc = pre_sc[0]
+        if spec['mixer_type'] == 'gdp':
+            q0 = self._linear(lay, 'mixer.q_proj.weight', xi)
+            k0 = self._linear(lay, 'mixer.k_proj.weight', xi)
+            v0 = self._linear(lay, 'mixer.v_proj.weight', xi)
+            z = self._linear(lay, 'mixer.o_gate_proj.weight', xi)
+            lb = cfg.gdp_decay_lower_bound if cfg.gdp_decay_lower_bound is not None else -1e30
+            self.ext.gdp_step_fused(q0, k0, v0, z, raw['mixer.decay_proj.weight'],
+                                    raw['mixer.beta_proj.weight'], xi,
+                                    lay['w_conv'], lay['conv_state'],
+                                    raw['mixer.A_log'], raw['mixer.dt_bias'],
+                                    raw['mixer.o_norm'], lay['recur_state'], self._u0_buf,
+                                    float(eps), float(lb), HIDDEN)
+            u_mix = self._linear(lay, 'mixer.o_proj.weight', self._u0_buf).unsqueeze(0)
+        else:
+            u_mix = self._graph_sparse_mixer(lay, xi, long_sparse)
+        streams_mid, x_ffn = self._wide_write_read_norm(
+            streams_pre, u_mix,
+            raw['attention_connection.writer.write_logit'],
+            raw['attention_connection.writer.retention_logit'],
+            raw['ffn_connection.reader.read_logit'], raw['ffn_norm.weight'],
+            cfg.wide_residual_max_forget, eps)
+        hsh = self._clamped_relu2(self._linear(lay, 'ffn.shared_w1.weight', x_ffn[0]),
+                                  cfg.squared_relu_tanh_clamp_scale)
+        self._linear(lay, 'ffn.shared_w2.weight', hsh)
+        self.ext.raw_gemv(x_sc.contiguous(), raw['ffn.gate.weight'],
+                          self._gate_logits_buf, 512, HIDDEN)
+        self.ext.router_topk10(self._gate_logits_buf, raw['ffn.router_biases'],
+                               self._route_ids_gpu, self._route_wts_gpu,
+                               float(cfg.moe_routed_scale))
+        z_in = self._linear(lay, 'ffn.routed_expert_down_proj.weight', x_sc)
+        self.ext.prewht_sign(z_in.contiguous(), self.signs[768],
+                             self._xrot_w1[:768], 1, 768, 256)
+
+    def _ensure_moe_fast_tables(self, lay):
+        tab = lay.get('_moe_fast_tab')
+        if tab is not None:
+            return tab
+        if not hasattr(self, '_moe_h'):
+            max_sk1 = max(int(c['w1']['sk1']) for c in self.scan['combos'])
+            max_sk2 = max(int(c['w2']['sk1']) for c in self.scan['combos'])
+            self._moe_max_sk1 = max_sk1; self._moe_max_sk2 = max_sk2
+            self._moe_h = torch.empty((10, 4096), dtype=torch.float32, device=self.dev)
+            self._moe_xrot2 = torch.empty((10, 4096), dtype=torch.float32, device=self.dev)
+            self._moe_y = torch.empty((10, 768), dtype=torch.float32, device=self.dev)
+            self._moe_part1 = torch.empty((10, max_sk1, 4096), dtype=torch.float32, device=self.dev)
+            self._moe_part2 = torch.empty((10, max_sk2, 768), dtype=torch.float32, device=self.dev)
+            self._moe_h_base = self._moe_h.data_ptr()
+            self._moe_x2_base = self._moe_xrot2.data_ptr()
+            self._moe_y_base = self._moe_y.data_ptr()
+            self._moe_p1_base = self._moe_part1.data_ptr()
+            self._moe_p2_base = self._moe_part2.data_ptr()
+            self._moe_p1_stride = max_sk1 * 4096 * 4
+            self._moe_p2_stride = max_sk2 * 768 * 4
+            self._moe_zr = torch.empty(768, dtype=torch.float32, device=self.dev)
+        if not hasattr(self, '_xrot_w1'):
+            self._xrot_w1 = torch.empty(4096, dtype=torch.float32, device=self.dev)
+            self._xrot_w1_ptr = int(self._xrot_w1.data_ptr())
+        exp = lay['exp']
+        moe_li = int(self.scan['layer_to_moe'][lay['L']])
+        rates = self.scan['rates_of_layer'][moe_li].astype(np.int64)
+        sk1_c = np.asarray([int(c['w1']['sk1']) for c in self.scan['combos']], dtype=np.int64)
+        sk2_c = np.asarray([int(c['w2']['sk1']) for c in self.scan['combos']], dtype=np.int64)
+        k1 = exp['k1'].astype(np.int64); L1 = exp['L1'].astype(np.int64); logn1 = exp['logn1'].astype(np.int64)
+        k2 = exp['k2'].astype(np.int64); L2 = exp['L2'].astype(np.int64); logn2 = exp['logn2'].astype(np.int64)
+        meta1 = k1 | (L1 << 4) | (logn1 << 8) | (sk1_c[rates] << 16)
+        meta2 = k2 | (L2 << 4) | (logn2 << 8) | (sk2_c[rates] << 16)
+        eids = np.arange(N_EXPERTS, dtype=np.int64)
+        su1 = np.int64(exp['su1'].data_ptr()) + eids * (4096 * 4)
+        sv1 = np.int64(exp['sv1'].data_ptr()) + eids * (768 * 4)
+        su2 = np.int64(exp['su2'].data_ptr()) + eids * (768 * 4)
+        sv2 = np.int64(exp['sv2'].data_ptr()) + eids * (4096 * 4)
+        ranks = np.arange(10, dtype=np.int64)
+        xrot_ptr = int(self._xrot_w1_ptr)
+        dout1 = np.int64(self.signs[4096].data_ptr())
+        dout2 = np.int64(self.signs[768].data_ptr())
+        rows_tpl = np.zeros((N_EXPERTS, 16), dtype=np.int64)
+        rows_tpl[:, 1] = sv1; rows_tpl[:, 2] = xrot_ptr; rows_tpl[:, 4] = su1
+        rows_tpl[:, 5] = dout1; rows_tpl[:, 7] = meta1
+        rows_tpl[:, 9] = sv2; rows_tpl[:, 12] = su2
+        rows_tpl[:, 13] = dout2; rows_tpl[:, 15] = meta2
+        tab = dict(
+            rows_tpl=rows_tpl, meta1=meta1, meta2=meta2, su1=su1, su2=su2,
+            sv1=sv1, sv2=sv2, dout1=dout1, dout2=dout2, xrot=xrot_ptr,
+            rank_p1=self._moe_p1_base + ranks * self._moe_p1_stride,
+            rank_h=self._moe_h_base + ranks * (4096 * 4),
+            rank_x2=self._moe_x2_base + ranks * (4096 * 4),
+            rank_p2=self._moe_p2_base + ranks * self._moe_p2_stride,
+            rank_y=self._moe_y_base + ranks * (768 * 4),
+            norm_w=lay['raw']['ffn.routed_expert_norm.weight'].reshape(-1).contiguous(),
+        )
+        if '_moe_desc_t' not in lay:
+            dt = torch.zeros((16, 16), dtype=torch.int64).pin_memory()
+            lay['_moe_desc_t'] = dt; lay['_moe_desc_np'] = dt.numpy()
+        if '_moe_desc_dev' not in lay:
+            lay['_moe_desc_dev'] = torch.zeros((16, 16), dtype=torch.int64, device=self.dev)
+        tab['desc_np'] = lay['_moe_desc_np']
+        tab['desc_cpu'] = lay['_moe_desc_t']
+        tab['desc_dev'] = lay['_moe_desc_dev']
+        tab['base_cache_ptr'] = np.int64(self.offload.cache_words.data_ptr()) if self._offload_active else np.int64(0)
+        lay['_moe_fast_tab'] = tab
+        return tab
+
+    def _graph_moe_post_fast(self, lay, ids_np, wts_np):
+        cfg = self.cfg; eps = cfg.rms_norm_eps
+        tab = self._ensure_moe_fast_tables(lay)
+        if self._offload_active:
+            gu_w, dn_w, _prep = self.offload.prepare_decode_layer_fast(lay['L'], ids_np)
+            pv1 = tab['base_cache_ptr'] + gu_w * 4
+            pv2 = tab['base_cache_ptr'] + dn_w * 4
+        else:
+            exp = lay['exp']; raise RuntimeError('non-offload graph post not supported')
+        eids = np.asarray(ids_np, dtype=np.int64)
+        n = int(len(eids))
+        arr = tab['desc_np']
+        arr[:n] = tab['rows_tpl'][eids]
+        arr[:n, 0] = pv1
+        arr[:n, 3] = tab['rank_p1'][:n]
+        arr[:n, 6] = tab['rank_h'][:n]
+        arr[:n, 8] = pv2
+        arr[:n, 10] = tab['rank_x2'][:n]
+        arr[:n, 11] = tab['rank_p2'][:n]
+        arr[:n, 14] = tab['rank_y'][:n]
+        desc_cpu = tab['desc_cpu']
+        desc_dev = tab['desc_dev']
+        desc_dev.copy_(desc_cpu, non_blocking=True)
+        clamp = float(cfg.squared_relu_tanh_clamp_scale)
+        t7 = self.tabs_direct[128]; t10 = self.tabs_direct[1024]
+        gridn = int(getattr(self, '_moe_gridn_override', 0) or 0) or max(1, 64 // max(1, n))
+        self.ext.nemo_lds64_row_batched_all(desc_dev, 0, n, 4096, 768, gridn, t7, t10)
+        self.ext.nemo_lds64_w1_epi_batched_all(desc_dev, n, 4096, clamp)
+        self.ext.prewht_batched_w2(desc_dev, n, self.signs[4096], 4096, 2048)
+        self.ext.nemo_lds64_row_batched_all(desc_dev, 8, n, 768, 4096, gridn, t7, t10)
+        self.ext.nemo_lds64_w2_epi_batched_all(desc_dev, n, 768)
+        self.ext.moe_reduce_rmsnorm_batched(desc_dev, n, 768, tab['norm_w'],
+                                            self._moe_zr, float(eps), wts_np.tolist())
+        u_routed = self._linear(lay, 'ffn.routed_expert_up_proj.weight', self._moe_zr)
+        u_shared = lay['dense']['ffn.shared_w2.weight']['_out1d']
+        raw = lay['raw']
+        self.ext.wide_write2(
+            self._mid_buf, u_routed, u_shared,
+            raw['ffn_connection.writer.write_logit'].float().contiguous(),
+            raw['ffn_connection.writer.retention_logit'].float().contiguous(),
+            self._g_streams, HIDDEN, float(cfg.wide_residual_max_forget))
+
+    def _graph_moe_post(self, lay):
+        cfg = self.cfg; raw = lay['raw']; eps = cfg.rms_norm_eps
+        self._route_pack_pin.copy_(self._route_pack_gpu, non_blocking=True)
+        self._route_evt.record()
+        self._route_evt.synchronize()
+        ids_np = self._route_ids_pin.numpy()
+        wts_np = self._route_wts_pin.numpy()
+        ids = [int(x) for x in ids_np.tolist()]
+        if self._offload_active and len(set(ids)) == len(ids):
+            self._graph_moe_post_fast(lay, ids_np, wts_np)
+            return
+        wts = [float(x) for x in wts_np.tolist()]
+        packed_offsets = None
+        if self._offload_active:
+            packed_offsets, _prep = self.offload.prepare_decode_layer(lay['L'], ids)
+        if len(set(ids)) == len(ids):
+            exp_list = [(eid, float(wts[i]), i) for i, eid in enumerate(ids)]
+        else:
+            pairs = sorted(zip(ids, wts, range(len(ids))), key=lambda z: z[0])
+            seen = {}
+            for eid, wt, slot in pairs:
+                seen.setdefault(eid, []).append((wt, slot))
+            exp_list = [(eid, sum(w for w, _ in seen[eid]), seen[eid][0][1])
+                        for eid in sorted(seen)]
+        if not hasattr(self, '_moe_h'):
+            max_sk1 = max(int(c['w1']['sk1']) for c in self.scan['combos'])
+            max_sk2 = max(int(c['w2']['sk1']) for c in self.scan['combos'])
+            self._moe_max_sk1 = max_sk1; self._moe_max_sk2 = max_sk2
+            self._moe_h = torch.empty((10, 4096), dtype=torch.float32, device=self.dev)
+            self._moe_xrot2 = torch.empty((10, 4096), dtype=torch.float32, device=self.dev)
+            self._moe_y = torch.empty((10, 768), dtype=torch.float32, device=self.dev)
+            self._moe_part1 = torch.empty((10, max_sk1, 4096), dtype=torch.float32, device=self.dev)
+            self._moe_part2 = torch.empty((10, max_sk2, 768), dtype=torch.float32, device=self.dev)
+            self._moe_h_base = self._moe_h.data_ptr()
+            self._moe_x2_base = self._moe_xrot2.data_ptr()
+            self._moe_y_base = self._moe_y.data_ptr()
+            self._moe_p1_base = self._moe_part1.data_ptr()
+            self._moe_p2_base = self._moe_part2.data_ptr()
+            self._moe_p1_stride = max_sk1 * 4096 * 4
+            self._moe_p2_stride = max_sk2 * 768 * 4
+            self._moe_zr = torch.empty(768, dtype=torch.float32, device=self.dev)
+        xrot_w1_ptr = self._xrot_w1_ptr
+        moe_li = self.scan['layer_to_moe'][lay['L']]
+        st_cache = lay.get('_moe_st')
+        if st_cache is None:
+            st_cache = [None] * 512; lay['_moe_st'] = st_cache
+        base_cache_ptr = int(self.offload.cache_words.data_ptr()) if self._offload_active else 0
+        items = []
+        for eid, wt_val, slot0 in exp_list:
+            stt = st_cache[eid]
+            if stt is None:
+                m1 = self._expert_meta(lay, 'w1', eid)
+                m2 = self._expert_meta(lay, 'w2', eid)
+                r = int(self.scan['rates_of_layer'][moe_li, eid])
+                combo = self.scan['combos'][r]
+                w1m = combo['w1']; w2m = combo['w2']
+                stt = (r, int(m1['k']), int(m1['L']), int(m1['M']), int(m1['N']),
+                       int(w1m['sk1']), int(w1m['grid1']),
+                       int(m1['su'].data_ptr()), int(m1['sv'].data_ptr()),
+                       int(m1['dout'].data_ptr()), m1['tab'],
+                       int(m2['k']), int(m2['L']), int(m2['M']), int(m2['N']),
+                       int(w2m['sk1']), int(w2m['grid1']),
+                       int(m2['su'].data_ptr()), int(m2['sv'].data_ptr()),
+                       int(m2['dout'].data_ptr()), m2['tab'],
+                       int(m2['din'].data_ptr()), int(m2['blk']),
+                       int(m1['logn']), int(m2['logn']))
+                st_cache[eid] = stt
+            if self._offload_active:
+                goff, doff = packed_offsets[slot0]
+                pv1_ptr = base_cache_ptr + int(goff) * 4
+                pv2_ptr = base_cache_ptr + int(doff) * 4
+            else:
+                pv1 = self._expert_packed_view_prefill(lay, 'w1', eid)
+                pv2 = self._expert_packed_view_prefill(lay, 'w2', eid)
+                pv1_ptr = int(pv1.data_ptr()); pv2_ptr = int(pv2.data_ptr())
+            items.append((eid, float(wt_val), slot0, stt, pv1_ptr, pv2_ptr))
+        ordered = items
+        n_exp = len(ordered)
+        h_base = self._moe_h_base; x2_base = self._moe_x2_base; y_base = self._moe_y_base
+        p1_base = self._moe_p1_base; p2_base = self._moe_p2_base
+        p1_stride = self._moe_p1_stride; p2_stride = self._moe_p2_stride
+        if '_moe_desc_t' not in lay:
+            dt = torch.zeros((16, 16), dtype=torch.int64).pin_memory()
+            lay['_moe_desc_t'] = dt; lay['_moe_desc_np'] = dt.numpy()
+            lay['_moe_desc_dev'] = torch.zeros((16, 16), dtype=torch.int64, device=self.dev)
+        arr = lay['_moe_desc_np']
+        for slot, it in enumerate(ordered):
+            stt = it[3]; rank = it[2]
+            row = arr[slot]
+            row[0] = it[4]; row[1] = stt[8]; row[2] = xrot_w1_ptr
+            row[3] = p1_base + rank * p1_stride; row[4] = stt[7]; row[5] = stt[9]
+            row[6] = h_base + rank * 16384
+            row[8] = it[5]; row[9] = stt[18]; row[10] = x2_base + rank * 16384
+            row[11] = p2_base + rank * p2_stride; row[12] = stt[17]; row[13] = stt[19]
+            row[14] = y_base + rank * 3072
+            row[7] = int(stt[1]) | (int(stt[2]) << 4) | (int(stt[23]) << 8) | (int(stt[5]) << 16)
+            row[15] = int(stt[11]) | (int(stt[12]) << 4) | (int(stt[24]) << 8) | (int(stt[15]) << 16)
+        lay['_moe_desc_dev'].copy_(lay['_moe_desc_t'], non_blocking=True)
+        desc_gpu = lay['_moe_desc_dev']
+        clamp = float(cfg.squared_relu_tanh_clamp_scale)
+        t7 = self.tabs_direct[128]; t10 = self.tabs_direct[1024]
+        gridn = int(getattr(self, '_moe_gridn_override', 0) or 0) or max(1, 64 // max(1, n_exp))
+        self.ext.nemo_lds64_row_batched_all(desc_gpu, 0, n_exp, 4096, 768,
+                                            gridn, t7, t10)
+        self.ext.nemo_lds64_w1_epi_batched_all(desc_gpu, n_exp, 4096, clamp)
+        st0 = ordered[0][3]
+        self.ext.prewht_batched_w2(desc_gpu, n_exp, self.signs[4096], st0[14], st0[22])
+        self.ext.nemo_lds64_row_batched_all(desc_gpu, 8, n_exp, 768, 4096,
+                                            gridn, t7, t10)
+        self.ext.nemo_lds64_w2_epi_batched_all(desc_gpu, n_exp, 768)
+        norm_w = lay.get('_moe_norm_w_flat')
+        if norm_w is None:
+            norm_w = raw['ffn.routed_expert_norm.weight'].reshape(-1).contiguous()
+            lay['_moe_norm_w_flat'] = norm_w
+        self.ext.moe_reduce_rmsnorm_batched(desc_gpu, n_exp, 768, norm_w,
+                                            self._moe_zr, float(eps),
+                                            [it[1] for it in ordered])
+        u_routed = self._linear(lay, 'ffn.routed_expert_up_proj.weight', self._moe_zr)
+        u_shared = lay['dense']['ffn.shared_w2.weight']['_out1d']
+        self.ext.wide_write2(
+            self._mid_buf, u_routed, u_shared,
+            raw['ffn_connection.writer.write_logit'].float().contiguous(),
+            raw['ffn_connection.writer.retention_logit'].float().contiguous(),
+            self._g_streams, HIDDEN, float(cfg.wide_residual_max_forget))
+
+    def _run_graph_token(self, token_id: int):
+        if self.pos >= self.max_ctx:
+            raise RuntimeError(f'context length {self.pos} >= max_ctx {self.max_ctx}')
+        self._begin_token()
+        tok = int(token_id)
+        self._emb_pin.copy_(self.embed_cpu[tok])
+        self._g_emb.copy_(self._emb_pin, non_blocking=True)
+        pos_here = int(self.pos)
+        self._pos_buf.fill_(pos_here)
+        b = self._graph_bundle
+        i = 0
+        long_dsa = (pos_here + 1) > int(self.cfg.dsa_topk)
+        while i < len(self.layers):
+            if i in b.dense_graphs:
+                end, g = b.dense_graphs[i]
+                g.replay()
+                i = end
+                continue
+            lay = self.layers[i]
+            mp = b.moe_pre[i]
+            if long_dsa and mp['long'] is not None:
+                mp['long'].replay()
+            else:
+                mp['short'].replay()
+            self._graph_moe_post(lay)
+            i += 1
+        b.final_graph.replay()
+        self.pos += 1
+
+    def _run_dense_segment(self, a: int, b: int, include_embed: bool):
+        if include_embed:
+            self.ext.broadcast3(self._g_emb, self._g_streams, HIDDEN)
+        for L in range(a, b):
+            self._layer_step(self.layers[L], self._g_streams, 0)
 
     # ------------------------------------------------------------ layer forward
     def _layer_step(self, lay, streams: torch.Tensor, pos: int) -> torch.Tensor:
@@ -1230,15 +1734,16 @@ class NemoChonkEngine:
             k0 = self._linear(lay, 'mixer.k_proj.weight', xi)
             v0 = self._linear(lay, 'mixer.v_proj.weight', xi)
             z = self._linear(lay, 'mixer.o_gate_proj.weight', xi)
-            a = self._linear(lay, 'mixer.decay_proj.weight', xi)
-            b = self._linear(lay, 'mixer.beta_proj.weight', xi)
             if not hasattr(self, '_u0_buf'):
                 self._u0_buf = torch.empty(DO, dtype=torch.float32, device=self.dev)
             u0 = self._u0_buf
             lb = cfg.gdp_decay_lower_bound if cfg.gdp_decay_lower_bound is not None else -1e30
-            self.ext.gdp_step(q0, k0, v0, z, a, b, lay['w_conv'], lay['conv_state'],
-                              raw['mixer.A_log'], raw['mixer.dt_bias'], raw['mixer.o_norm'],
-                              lay['recur_state'], u0, float(eps), float(lb))
+            self.ext.gdp_step_fused(q0, k0, v0, z, raw['mixer.decay_proj.weight'],
+                                    raw['mixer.beta_proj.weight'], xi,
+                                    lay['w_conv'], lay['conv_state'],
+                                    raw['mixer.A_log'], raw['mixer.dt_bias'],
+                                    raw['mixer.o_norm'], lay['recur_state'], u0,
+                                    float(eps), float(lb), HIDDEN)
             u_mix = self._linear(lay, 'mixer.o_proj.weight', u0).unsqueeze(0)
         else:
             xi = x_mix[0]
@@ -1273,7 +1778,8 @@ class NemoChonkEngine:
                 streams_pre, u_mix,
                 raw['attention_connection.writer.write_logit'],
                 raw['attention_connection.writer.retention_logit'],
-                cfg.wide_residual_max_forget)
+                cfg.wide_residual_max_forget,
+                out=self._g_streams if self._graph_capture else None)
             return streams_mid
         streams_mid, x_ffn = self._wide_write_read_norm(
             streams_pre, u_mix,
@@ -1290,26 +1796,22 @@ class NemoChonkEngine:
             streams_mid, u_ffn,
             raw['ffn_connection.writer.write_logit'],
             raw['ffn_connection.writer.retention_logit'],
-            cfg.wide_residual_max_forget)
+            cfg.wide_residual_max_forget,
+            out=self._g_streams if self._graph_capture else None)
 
     def _moe_step(self, lay, streams_pre: torch.Tensor, x_ffn: torch.Tensor, x_sc=None) -> torch.Tensor:
         cfg = self.cfg; raw = lay['raw']; eps = cfg.rms_norm_eps
         if x_sc is None:
             x_sc = self._wide_read_norm(streams_pre, raw['ffn.shortcut_moe_reader.read_logit'],
                                         raw['ffn.shortcut_moe_pre_norm.weight'], eps)[0]
-        router_logits = F.linear(x_sc, raw['ffn.gate.weight'])
+        self._ensure_route_pack()
         z_in = self._linear(lay, 'ffn.routed_expert_down_proj.weight', x_sc)  # [768]
-        if not hasattr(self, '_route_ids_pin'):
-            self._route_ids_pin = torch.empty(10, dtype=torch.int64).pin_memory()
-            self._route_wts_pin = torch.empty(10, dtype=torch.float32).pin_memory()
-            self._route_evt = torch.cuda.Event()
-            self._route_ids_gpu = torch.empty(10, dtype=torch.int64, device=self.dev)
-            self._route_wts_gpu = torch.empty(10, dtype=torch.float32, device=self.dev)
-        self.ext.router_topk10(router_logits, raw['ffn.router_biases'],
+        self.ext.raw_gemv(x_sc.contiguous(), raw['ffn.gate.weight'],
+                          self._gate_logits_buf, 512, HIDDEN)
+        self.ext.router_topk10(self._gate_logits_buf, raw['ffn.router_biases'],
                                self._route_ids_gpu, self._route_wts_gpu,
                                float(cfg.moe_routed_scale))
-        self._route_ids_pin.copy_(self._route_ids_gpu, non_blocking=True)
-        self._route_wts_pin.copy_(self._route_wts_gpu, non_blocking=True)
+        self._route_pack_pin.copy_(self._route_pack_gpu, non_blocking=True)
         self._route_evt.record()
         self._route_evt.synchronize()
         ids = [int(x) for x in self._route_ids_pin.tolist()]
@@ -1372,7 +1874,8 @@ class NemoChonkEngine:
                        int(w2m['sk1']), int(w2m['grid1']),
                        int(m2['su'].data_ptr()), int(m2['sv'].data_ptr()),
                        int(m2['dout'].data_ptr()), m2['tab'],
-                       int(m2['din'].data_ptr()), int(m2['blk']))
+                       int(m2['din'].data_ptr()), int(m2['blk']),
+                       int(m1['logn']), int(m2['logn']))
                 st_cache[eid] = stt
             if self._offload_active:
                 goff, doff = packed_offsets[slot0]
@@ -1383,13 +1886,7 @@ class NemoChonkEngine:
                 pv2 = self._expert_packed_view_prefill(lay, 'w2', eid)
                 pv1_ptr = int(pv1.data_ptr()); pv2_ptr = int(pv2.data_ptr())
             items.append((eid, float(wt_val), slot0, stt, pv1_ptr, pv2_ptr))
-        rate_groups = {}
-        for it in items:
-            rate_groups.setdefault(it[3][0], []).append(it)
-        ordered = []; groups = []
-        for rate in sorted(rate_groups):
-            zoff = len(ordered); grp = rate_groups[rate]
-            ordered.extend(grp); groups.append((zoff, len(grp), rate))
+        ordered = items
         n_exp = len(ordered)
         h_base = self._moe_h_base; x2_base = self._moe_x2_base; y_base = self._moe_y_base
         p1_base = self._moe_p1_base; p2_base = self._moe_p2_base
@@ -1397,6 +1894,7 @@ class NemoChonkEngine:
         if '_moe_desc_t' not in lay:
             dt = torch.zeros((16, 16), dtype=torch.int64).pin_memory()
             lay['_moe_desc_t'] = dt; lay['_moe_desc_np'] = dt.numpy()
+            lay['_moe_desc_dev'] = torch.zeros((16, 16), dtype=torch.int64, device=self.dev)
         arr = lay['_moe_desc_np']
         for slot, it in enumerate(ordered):
             stt = it[3]; rank = it[2]
@@ -1407,20 +1905,21 @@ class NemoChonkEngine:
             row[8] = it[5]; row[9] = stt[18]; row[10] = x2_base + rank * 16384
             row[11] = p2_base + rank * p2_stride; row[12] = stt[17]; row[13] = stt[19]
             row[14] = y_base + rank * 3072
-        desc_gpu = lay['_moe_desc_t']
+            row[7] = int(stt[1]) | (int(stt[2]) << 4) | (int(stt[23]) << 8) | (int(stt[5]) << 16)
+            row[15] = int(stt[11]) | (int(stt[12]) << 4) | (int(stt[24]) << 8) | (int(stt[15]) << 16)
+        lay['_moe_desc_dev'].copy_(lay['_moe_desc_t'], non_blocking=True)
+        desc_gpu = lay['_moe_desc_dev']
         clamp = float(cfg.squared_relu_tanh_clamp_scale)
-        for zoff, ng, rate in groups:
-            st0 = ordered[zoff][3]
-            self.ext.nemo_lds64_row_batched(desc_gpu, zoff, 0, ng, st0[1], st0[2],
-                                            st0[3], st0[4], st0[5], st0[6], st0[10])
-            self.ext.nemo_lds64_w1_epi_batched(desc_gpu, zoff, ng, st0[3], st0[5], clamp)
+        t7 = self.tabs_direct[128]; t10 = self.tabs_direct[1024]
+        gridn = int(getattr(self, '_moe_gridn_override', 0) or 0) or max(1, 64 // max(1, n_exp))
+        self.ext.nemo_lds64_row_batched_all(desc_gpu, 0, n_exp, 4096, 768,
+                                            gridn, t7, t10)
+        self.ext.nemo_lds64_w1_epi_batched_all(desc_gpu, n_exp, 4096, clamp)
         st0 = ordered[0][3]
         self.ext.prewht_batched_w2(desc_gpu, n_exp, self.signs[4096], st0[14], st0[22])
-        for zoff, ng, rate in groups:
-            st0 = ordered[zoff][3]
-            self.ext.nemo_lds64_row_batched(desc_gpu, zoff, 8, ng, st0[11], st0[12],
-                                            st0[13], st0[14], st0[15], st0[16], st0[20])
-            self.ext.nemo_lds64_w2_epi_batched(desc_gpu, zoff, ng, st0[13], st0[15])
+        self.ext.nemo_lds64_row_batched_all(desc_gpu, 8, n_exp, 768, 4096,
+                                            gridn, t7, t10)
+        self.ext.nemo_lds64_w2_epi_batched_all(desc_gpu, n_exp, 768)
         norm_w = lay.get('_moe_norm_w_flat')
         if norm_w is None:
             norm_w = raw['ffn.routed_expert_norm.weight'].reshape(-1).contiguous()
@@ -1488,7 +1987,8 @@ class NemoChonkEngine:
                                     padding=0, groups=DTOT)
                 conv_out = F.silu(conv_out).transpose(1, 2)[0]  # [T,DTOT]
                 pad = 3
-                lay['conv_state'] = x_full[0, :, -pad:].contiguous()
+                # in-place copy preserves the static buffer pointer captured by decode graphs
+                lay['conv_state'].copy_(x_full[0, :, -pad:].contiguous())
                 qt, kt, vt = torch.split(conv_out, [DQ, DK, DV], dim=-1)
                 qt = qt.contiguous(); kt = kt.contiguous(); vt = vt.contiguous()
                 u0 = torch.empty((T, DO), dtype=torch.float32, device=dev)
@@ -1726,7 +2226,9 @@ class NemoChonkEngine:
         self._tok_buf.fill_(int(token_id))
 
     @torch.no_grad()
-    def step(self, token_id, use_graph=False):
+    def step(self, token_id, use_graph=None):
+        if use_graph is None:
+            use_graph = bool(self.captured)
         if use_graph and self.graph is not None:
             self.pre_step(int(token_id))
             self.graph.replay()
@@ -1738,13 +2240,83 @@ class NemoChonkEngine:
         self._forward_token(int(self._pending_tok), compute_logits=True)
 
     def capture_graph(self):
-        """Graph capture is optional; the first correctness implementation uses an eager replay."""
-        class _EagerGraph:
-            def __init__(self, eng):
-                self.eng = eng
-            def replay(self):
-                self.eng._forward_ops(compute_logits=True)
-        self.graph = _EagerGraph(self)
+        """Capture static dense segments, MoE pre-trunks and final norm+lm_head."""
+        if self.captured and self._graph_bundle is not None:
+            return self.graph
+        if self.kv_mode not in (0, 3):
+            class _EagerGraph:
+                def __init__(self, eng):
+                    self.eng = eng
+                def replay(self):
+                    self.eng._forward_ops(compute_logits=True)
+            self.graph = _EagerGraph(self)
+            self.captured = True
+            self.reset_state()
+            return self.graph
+        self._init_graph_static()
+        if self._graph_pool is None:
+            self._graph_pool = torch.cuda.graph_pool_handle()
+        s = torch.cuda.Stream()
+        s.wait_stream(torch.cuda.current_stream())
+
+        def _cap(fn):
+            with torch.cuda.stream(s):
+                torch.cuda.current_blas_handle()
+                fn()
+                fn()
+            torch.cuda.current_stream().wait_stream(s)
+            torch.cuda.synchronize()
+            g = torch.cuda.CUDAGraph()
+            with torch.cuda.graph(g, pool=self._graph_pool, stream=s):
+                fn()
+            torch.cuda.synchronize()
+            return g
+
+        # maximal consecutive non-MoE layer segments (empty/full dense small layers)
+        segs = []
+        i = 0
+        while i < len(self.layers):
+            if self.layers[i]['spec']['ffn_type'] == 'moe':
+                i += 1; continue
+            a = i
+            while i < len(self.layers) and self.layers[i]['spec']['ffn_type'] != 'moe':
+                i += 1
+            segs.append((a, i))
+        dense_graphs = {}
+        self._graph_capture = True
+        try:
+            for (a, b) in segs:
+                self._pos_buf.zero_()
+                fn = lambda a=a, b=b: self._run_dense_segment(a, b, a == 0)
+                g = _cap(fn)
+                dense_graphs[a] = (b, g)
+        finally:
+            self._graph_capture = False
+        moe_pre = {}
+        for L in self.scan['moe_Ls']:
+            lay = self.layers[L]
+            self._pos_buf.zero_()
+            fn = lambda lay=lay: self._graph_moe_pre(lay, False)
+            gs = _cap(fn)
+            gl = None
+            if (lay['spec']['mixer_type'] == 'sparse_mqa'
+                    and int(self.max_ctx) > int(self.cfg.dsa_topk)):
+                self._pos_buf.fill_(int(self.cfg.dsa_topk))
+                fnl = lambda lay=lay: self._graph_moe_pre(lay, True)
+                gl = _cap(fnl)
+            moe_pre[L] = {'short': gs, 'long': gl}
+        self._pos_buf.zero_()
+
+        def final_fn():
+            hidden = self._wide_read_norm(self._g_streams, self.readout_logit,
+                                          self.final_norm, self.cfg.rms_norm_eps)
+            self.ext.int6_gemv(self.lm_payload, self.lm_scales,
+                               hidden[0].contiguous(), self.logits, VOCAB, HIDDEN)
+            torch.max(self.logits, 0, out=(self._max_val, self._argmax_buf))
+        final_graph = _cap(final_fn)
+        bundle = _NemoGraphBundle(self, dense_graphs, moe_pre, final_graph)
+        self._graph_bundle = bundle
+        self.graph = bundle
         self.captured = True
         self.reset_state()
         return self.graph

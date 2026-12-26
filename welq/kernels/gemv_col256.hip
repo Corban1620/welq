@@ -2281,6 +2281,94 @@ __global__ void __launch_bounds__(128) dense_epilogue_kernel(const float* __rest
   if(row<M) y[row]=v*wq_rsqrt128()*dout[row];
 }
 
+
+// exp156: fused split-K reduction + Had128 epilogue (last split block) for dense decode.
+// Matches dense_col256_kernel<8,8,10,W,SPLITK,0> + dense_epilogue_kernel bit-for-bit.
+template<int W, int SPLITK>
+__global__ void __launch_bounds__(W*32) dense_col256_fused_kernel(
+        const uint32_t* __restrict__ packed,
+        const float* __restrict__ su, const float* __restrict__ xrot,
+        const float* __restrict__ svec, const float* __restrict__ dout,
+        float* __restrict__ y, float* __restrict__ partials,
+        int M, int N, const uint16_t* __restrict__ lut_mag,
+        int* __restrict__ counters){
+  constexpr int K=8, L=8;
+  constexpr uint32_t WMASK=(1u<<(L+K))-1u;
+  __shared__ float s_acc[W][32][8];
+  __shared__ int s_last;
+  int tid=threadIdx.x, warp=tid>>5, lane=tid&31;
+  int tr=blockIdx.x, seg=blockIdx.y;
+  int ncg=N>>3;
+  const uint32_t* prow=packed+(size_t)tr*ncg*32*K;
+  float acc[8]={0,0,0,0,0,0,0,0};
+  for(int cg=seg*W+warp; cg<ncg; cg+=W*SPLITK){
+    const uint32_t* p=prow+((size_t)cg*32+lane)*K;
+    uint4 v0=*reinterpret_cast<const uint4*>(p);
+    uint4 v1=*reinterpret_cast<const uint4*>(p+4);
+    uint32_t w[8]={v0.x,v0.y,v0.z,v0.w,v1.x,v1.y,v1.z,v1.w};
+    uint32_t pw[8];
+    if(lane>0){
+      uint4 q0=*reinterpret_cast<const uint4*>(p-K);
+      uint4 q1=*reinterpret_cast<const uint4*>(p-K+4);
+      pw[0]=q0.x; pw[1]=q0.y; pw[2]=q0.z; pw[3]=q0.w;
+      pw[4]=q1.x; pw[5]=q1.y; pw[6]=q1.z; pw[7]=q1.w;
+    } else {
+      #pragma unroll
+      for(int j=0;j<8;j++) pw[j]=0;
+    }
+    #pragma unroll
+    for(int c=0;c<8;c++){
+      uint64_t bits64=((uint64_t)w[c]<<L)|((uint64_t)pw[c]>>(32-L));
+      float xe=xrot[cg*8+c]*svec[cg*8+c];
+      #pragma unroll
+      for(int sl=0;sl<4;sl++){
+        uint32_t Wd=(uint32_t)((bits64>>(sl*K))&WMASK);
+        float e0,e1; emit_pair<10>(Wd,lut_mag,e0,e1);
+        acc[sl*2+0]+=e0*xe;
+        acc[sl*2+1]+=e1*xe;
+      }
+    }
+  }
+  #pragma unroll
+  for(int i=0;i<8;i++) s_acc[warp][lane][i]=acc[i];
+  __syncthreads();
+  int row = tr*256 + tid;
+  int rlane = tid>>3, ri = tid&7;
+  float pv=0.f;
+  #pragma unroll
+  for(int ww=0;ww<W;ww++) pv+=s_acc[ww][rlane][ri];
+  partials[(size_t)seg*M + row] = pv;
+  __threadfence();
+  __syncthreads();
+  if(tid==0){
+    int old=atomicAdd(&counters[tr],1);
+    s_last = (old == SPLITK-1) ? 1 : 0;
+  }
+  __syncthreads();
+  if(s_last){
+    float v=0.f;
+    #pragma unroll 4
+    for(int sp=0;sp<SPLITK;sp++) v+=partials[(size_t)sp*M+row];
+    v*=su[row];
+    #pragma unroll
+    for(int st=0;st<5;st++){
+      int m=1<<st; float oth=__shfl_xor(v,m);
+      v=((tid&m)?(oth-v):(v+oth));
+    }
+    s_acc[warp][lane][0]=v; // reuse shared (W*32 >= 8*32 = 256 slots)
+    __syncthreads();
+    float oth=s_acc[warp^1][lane][0]; float u=v;
+    v=((warp&1)?(oth-u):(u+oth));
+    __syncthreads();
+    s_acc[warp][lane][0]=v;
+    __syncthreads();
+    float oth2=s_acc[warp^2][lane][0];
+    v=((warp&2)?(oth2-v):(v+oth2));
+    y[row]=v*wq_rsqrt128()*dout[row];
+    if(tid==0) counters[tr]=0;
+  }
+}
+
 // ---------------- MoE fused pipeline: shared Had2048, 8xGateUp, SiLU*up + Had512, 8xDown weighted sum ----------------
 template<int B>
 __global__ void __launch_bounds__(256) fwht_pre_batched_kernel(const float* __restrict__ x,
@@ -3340,6 +3428,22 @@ void launch_dense_epilogue(torch::Tensor partials, torch::Tensor su, torch::Tens
   hipStream_t stream=at::cuda::getCurrentCUDAStream().stream();
   dense_epilogue_kernel<<<(M+127)/128,128,0,stream>>>(partials.data_ptr<float>(),su.data_ptr<float>(),
       dout.data_ptr<float>(),y.data_ptr<float>(),M,(int)splitk);
+}
+void launch_dense_fused(torch::Tensor packed, torch::Tensor su, torch::Tensor xrot,
+        torch::Tensor svec, torch::Tensor dout, torch::Tensor y, torch::Tensor partials,
+        torch::Tensor lut_mag, torch::Tensor counters, int64_t k_, int64_t L_, int64_t logn,
+        int64_t M_, int64_t N_, int64_t W_, int64_t splitk_){
+  int M=(int)M_, N=(int)N_, W=(int)W_, sk=(int)splitk_;
+  hipStream_t stream=at::cuda::getCurrentCUDAStream().stream();
+  dim3 grid(M/256,(unsigned)sk);
+  const uint32_t* pk=(const uint32_t*)packed.data_ptr();
+  const uint16_t* lut=(const uint16_t*)lut_mag.data_ptr();
+  int* ctr=(int*)counters.data_ptr();
+  if(!(k_==8 && L_==8 && logn==10)) TORCH_CHECK(false,"dense fused supports k=8,L=8,logn=10");
+  #define DF(WW,SS) if(W_==WW && sk==SS){ dense_col256_fused_kernel<WW,SS><<<grid,WW*32,0,stream>>>(pk,su.data_ptr<float>(),xrot.data_ptr<float>(),svec.data_ptr<float>(),dout.data_ptr<float>(),y.data_ptr<float>(),partials.data_ptr<float>(),M,N,lut,ctr); return; }
+  DF(8,8) DF(8,16) DF(8,32) DF(8,64)
+  #undef DF
+  TORCH_CHECK(false,"dense fused unsupported W/splitk");
 }
 
 void launch_moe_layer_tb(torch::Tensor gu_packed, torch::Tensor gu_su, torch::Tensor gu_sv,
@@ -5823,6 +5927,7 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m){
   m.def("launch_dense_lds64_epi_dual",&launch_dense_lds64_epi_dual,"exp142 dual LDS64 epilogue");
   m.def("launch_moe_layer_tb",&launch_moe_layer_tb,"exp124 fused MoE with TB/frac");
   m.def("launch_dense_epilogue",&launch_dense_epilogue,"dense Col256 epilogue");
+  m.def("launch_dense_fused",&launch_dense_fused,"dense Col256 fused epilogue");
   m.def("launch_moe_layer",&launch_moe_layer,"fused Top-8 MoE Col256 layer");
   m.def("dequant_col256_bf16",&launch_dequant_col256_bf16,"exp129 exact Col256 dequant to U^T BF16 (int/frac)",
         py::arg("packed"),py::arg("outT"),py::arg("M"),py::arg("N"),py::arg("k"),py::arg("L"),
