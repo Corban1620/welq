@@ -53,6 +53,12 @@ class HostArena(LayerLayout):
         self.raw[og:og + ug.size] = ug
         self.raw[od:od + ud.size] = ud
 
+    def write_layer_blob(self, L: int, blob_np):
+        b = np.ascontiguousarray(blob_np).view(np.uint8).reshape(-1)
+        off = self.layer_off_gu[L]
+        assert off + b.size <= self.total_bytes
+        self.raw[off:off + b.size] = b
+
     def dump_to_file(self, path: str | Path, progress=None):
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -114,6 +120,19 @@ class DiskPackWriter:
                 if w <= 0:
                     raise IOError('short pwrite building .experts pack')
                 pos += w
+
+    def write_layer_blob(self, L: int, blob_np):
+        arr = np.ascontiguousarray(blob_np).view(np.uint8).reshape(-1)
+        if arr.size == 0:
+            return
+        off = self.layout.layer_off_gu[L]
+        mv = memoryview(arr).cast('B')
+        pos = 0
+        while pos < arr.size:
+            w = os.pwrite(self.fd, mv[pos:pos + 64 * 1024 * 1024], off + pos)
+            if w <= 0:
+                raise IOError('short pwrite building .experts pack')
+            pos += w
 
     def close(self, remove_partial=False):
         if self.fd is not None:

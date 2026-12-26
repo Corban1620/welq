@@ -3793,7 +3793,7 @@ void launch_prefill_prewht(torch::Tensor x, torch::Tensor din, torch::Tensor sv,
     if(om==1) { prefill_prewht_kernel<BLK_,TH_,1><<<grid,TH_,0,st>>>(xp,dp,sp,op,N); } \
     else if(om==2) { prefill_prewht_kernel<BLK_,TH_,2><<<grid,TH_,0,st>>>(xp,dp,sp,op,N); } \
     else { prefill_prewht_kernel<BLK_,TH_,0><<<grid,TH_,0,st>>>(xp,dp,sp,op,N); } return; }
-  PW(512,128) PW(2048,256)
+  PW(256,128) PW(512,128) PW(2048,256)
   #undef PW
   TORCH_CHECK(false,"unsupported prefill blk");
 }
@@ -5930,6 +5930,371 @@ void launch_dequant_prefill(torch::Tensor packed, torch::Tensor su, torch::Tenso
   }
   TORCH_CHECK(false,"unsupported dequant_prefill config");
 }
+
+// ---------------- exp156 layer-major prefill dequant-to-FP16 (W^T) ----------------
+template<int K,int L,int LOGN,int LAYOUT,bool PAIR>
+DEV_INLINE void prefill_dq_tile(const uint32_t* __restrict__ packed_e,
+        const float* __restrict__ su, const float* __restrict__ sv,
+        const float* __restrict__ dout, uint16_t* __restrict__ outT,
+        uint16_t* __restrict__ outT_lo,
+        int M, int N, int tr, int cg, int lane, const uint16_t* __restrict__ mag) {
+  constexpr int BP = 4 * K;
+  constexpr uint32_t WMASK = (1u << (L + K)) - 1u;
+  int ncg = N >> 3;
+  uint32_t w[K];
+  if constexpr(LAYOUT == 0) {
+    const uint32_t* p = packed_e + ((size_t)tr * ncg + cg) * 32 * K + (size_t)lane * K;
+    load_lane_words<K>(p, w);
+  } else {
+    const uint32_t* p = packed_e + ((size_t)tr * ncg + cg) * K * 32 + lane;
+    #pragma unroll
+    for(int j = 0; j < K; j++) w[j] = p[j * 32];
+  }
+  uint32_t pw[K];
+  #pragma unroll
+  for(int j = 0; j < K; j++) {
+    uint32_t r = wq_ds_prev(w[j], lane);
+    pw[j] = (lane == 0) ? 0u : r;
+  }
+  int row0 = tr * 256 + lane * 8;
+  float suv[8], dov[8];
+  #pragma unroll
+  for(int i = 0; i < 8; i++) { suv[i] = su[row0 + i]; dov[i] = dout[row0 + i]; }
+  int col0 = cg * 8;
+  #pragma unroll
+  for(int c = 0; c < 8; c++) {
+    uint32_t segv = extract_col_seg<K>(w, c);
+    uint32_t prev = extract_col_seg<K>(pw, c);
+    uint64_t bits64 = ((uint64_t)segv << L) | ((uint64_t)prev >> (BP - L));
+    float b[8];
+    #pragma unroll
+    for(int sl = 0; sl < 4; sl++) {
+      uint32_t Wd = (uint32_t)((bits64 >> (sl * K)) & (uint64_t)WMASK);
+      uint32_t wb = emit_pair_raw<LOGN>(Wd, mag);
+      __half2 hv = *reinterpret_cast<const __half2*>(&wb);
+      float2 f = __half22float2(hv);
+      b[sl * 2 + 0] = f.x * suv[sl * 2 + 0];
+      b[sl * 2 + 1] = f.y * suv[sl * 2 + 1];
+    }
+    #pragma unroll
+    for(int i = 0; i < 8; i += 2) { float u = b[i], v = b[i + 1]; b[i] = u + v; b[i + 1] = u - v; }
+    #pragma unroll
+    for(int i = 0; i < 8; i += 4) {
+      float u = b[i], v = b[i + 2]; b[i] = u + v; b[i + 2] = u - v;
+      float u2 = b[i + 1], v2 = b[i + 3]; b[i + 1] = u2 + v2; b[i + 3] = u2 - v2;
+    }
+    { float u = b[0], v = b[4]; b[0] = u + v; b[4] = u - v;
+      float u2 = b[1], v2 = b[5]; b[1] = u2 + v2; b[5] = u2 - v2;
+      float u3 = b[2], v3 = b[6]; b[2] = u3 + v3; b[6] = u3 - v3;
+      float u4 = b[3], v4 = b[7]; b[3] = u4 + v4; b[7] = u4 - v4; }
+    #pragma unroll
+    for(int st = 0; st < 4; st++) {
+      int xm = 1 << st;
+      #pragma unroll
+      for(int i = 0; i < 8; i++) {
+        float oth = __shfl_xor(b[i], xm);
+        float u = b[i];
+        b[i] = ((lane >> st) & 1) ? (oth - u) : (u + oth);
+      }
+    }
+    float svc = sv[col0 + c] * wq_rsqrt128();
+    uint32_t hp[4], lp[4];
+    #pragma unroll
+    for(int pp = 0; pp < 4; pp++) {
+      float v0 = b[pp * 2] * dov[pp * 2] * svc;
+      float v1 = b[pp * 2 + 1] * dov[pp * 2 + 1] * svc;
+      __half h0 = __float2half_rn(v0), h1 = __float2half_rn(v1);
+      uint16_t b0 = *reinterpret_cast<uint16_t*>(&h0);
+      uint16_t b1 = *reinterpret_cast<uint16_t*>(&h1);
+      hp[pp] = (uint32_t)b0 | ((uint32_t)b1 << 16);
+      if constexpr(PAIR) {
+        __half l0 = __float2half_rn(v0 - __half2float(h0));
+        __half l1 = __float2half_rn(v1 - __half2float(h1));
+        uint16_t c0 = *reinterpret_cast<uint16_t*>(&l0);
+        uint16_t c1 = *reinterpret_cast<uint16_t*>(&l1);
+        lp[pp] = (uint32_t)c0 | ((uint32_t)c1 << 16);
+      }
+    }
+    *reinterpret_cast<uint4*>(outT + (size_t)(col0 + c) * M + row0) =
+        make_uint4(hp[0], hp[1], hp[2], hp[3]);
+    if constexpr(PAIR) {
+      *reinterpret_cast<uint4*>(outT_lo + (size_t)(col0 + c) * M + row0) =
+          make_uint4(lp[0], lp[1], lp[2], lp[3]);
+    }
+  }
+}
+template<int K,int L,int LOGN,bool PAIR>
+__global__ void __launch_bounds__(256) prefill_dq_dense_kernel(
+        const uint32_t* __restrict__ packed, const float* __restrict__ su,
+        const float* __restrict__ sv, const float* __restrict__ dout,
+        uint16_t* __restrict__ outT, uint16_t* __restrict__ outT_lo,
+        int M, int N, const uint16_t* __restrict__ mag) {
+  int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
+  int tr = blockIdx.x, ncg = N >> 3, cg = blockIdx.y * 8 + warp;
+  if(cg >= ncg) return;
+  prefill_dq_tile<K, L, LOGN, 0, PAIR>(packed, su, sv, dout, outT, outT_lo, M, N, tr, cg, lane, mag);
+}
+template<int LAYOUT,bool PAIR>
+__global__ void __launch_bounds__(256) prefill_dq_expert_kernel(
+        const uint32_t* __restrict__ packed_base, const int64_t* __restrict__ word_offs,
+        const float* __restrict__ su_all, const float* __restrict__ sv_all,
+        const int64_t* __restrict__ eids, const int* __restrict__ cls,
+        const float* __restrict__ dout, uint16_t* __restrict__ outT,
+        uint16_t* __restrict__ outT_lo,
+        int M, int N, const uint16_t* __restrict__ mag7,
+        const uint16_t* __restrict__ mag10) {
+  int bz = blockIdx.z;
+  int e = (int)eids[bz];
+  int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
+  int tr = blockIdx.x, ncg = N >> 3, cg = blockIdx.y * 8 + warp;
+  if(cg >= ncg) return;
+  const uint32_t* packed_e = packed_base + (size_t)word_offs[bz];
+  const float* su = su_all + (size_t)e * M;
+  const float* sv = sv_all + (size_t)e * N;
+  uint16_t* out = outT + (size_t)bz * N * M;
+  uint16_t* out_lo = PAIR ? (outT_lo + (size_t)bz * N * M) : nullptr;
+  int cl = cls[e];
+  if(cl == 0) prefill_dq_tile<4, 10, 7, LAYOUT, PAIR>(packed_e, su, sv, dout, out, out_lo, M, N, tr, cg, lane, mag7);
+  else if(cl == 1) prefill_dq_tile<5, 9, 10, LAYOUT, PAIR>(packed_e, su, sv, dout, out, out_lo, M, N, tr, cg, lane, mag10);
+  else if(cl == 2) prefill_dq_tile<6, 8, 10, LAYOUT, PAIR>(packed_e, su, sv, dout, out, out_lo, M, N, tr, cg, lane, mag10);
+  else prefill_dq_tile<8, 8, 10, LAYOUT, PAIR>(packed_e, su, sv, dout, out, out_lo, M, N, tr, cg, lane, mag10);
+}
+template<int K,int L,int LOGN>
+DEV_INLINE void prefill_dq_raw_tile(const uint32_t* __restrict__ packed_e,
+        uint16_t* __restrict__ outT, int M, int N, int tr, int cg, int lane,
+        const uint16_t* __restrict__ mag) {
+  constexpr int BP = 4 * K;
+  constexpr uint32_t WMASK = (1u << (L + K)) - 1u;
+  int ncg = N >> 3;
+  const uint32_t* p = packed_e + ((size_t)tr * ncg + cg) * K * 32 + lane;
+  uint32_t w[K], pw[K];
+  #pragma unroll
+  for(int j = 0; j < K; j++) w[j] = p[j * 32];
+  #pragma unroll
+  for(int j = 0; j < K; j++) {
+    uint32_t r = wq_ds_prev(w[j], lane);
+    pw[j] = (lane == 0) ? 0u : r;
+  }
+  int row0 = tr * 256 + lane * 8;
+  int col0 = cg * 8;
+  #pragma unroll
+  for(int c = 0; c < 8; c++) {
+    uint32_t segv = extract_col_seg<K>(w, c);
+    uint32_t prev = extract_col_seg<K>(pw, c);
+    uint64_t bits64 = ((uint64_t)segv << L) | ((uint64_t)prev >> (BP - L));
+    uint32_t hw[4];
+    #pragma unroll
+    for(int sl = 0; sl < 4; sl++) {
+      uint32_t Wd = (uint32_t)((bits64 >> (sl * K)) & (uint64_t)WMASK);
+      hw[sl] = emit_pair_raw<LOGN>(Wd, mag);
+    }
+    *reinterpret_cast<uint4*>(outT + (size_t)(col0 + c) * M + row0) =
+        make_uint4(hw[0], hw[1], hw[2], hw[3]);
+  }
+}
+template<int LAYOUT>
+__global__ void __launch_bounds__(256) prefill_dq_raw_expert_kernel(
+        const uint32_t* __restrict__ packed_base, const int64_t* __restrict__ word_offs,
+        const int64_t* __restrict__ eids, const int* __restrict__ cls,
+        uint16_t* __restrict__ outT, int M, int N,
+        const uint16_t* __restrict__ mag7, const uint16_t* __restrict__ mag10) {
+  int bz = blockIdx.z;
+  int e = (int)eids[bz];
+  int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
+  int tr = blockIdx.x, ncg = N >> 3, cg = blockIdx.y * 8 + warp;
+  if(cg >= ncg) return;
+  const uint32_t* packed_e = packed_base + (size_t)word_offs[bz];
+  uint16_t* out = outT + (size_t)bz * N * M;
+  int cl = cls[e];
+  if(cl == 0) prefill_dq_raw_tile<4, 10, 7>(packed_e, out, M, N, tr, cg, lane, mag7);
+  else if(cl == 1) prefill_dq_raw_tile<5, 9, 10>(packed_e, out, M, N, tr, cg, lane, mag10);
+  else if(cl == 2) prefill_dq_raw_tile<6, 8, 10>(packed_e, out, M, N, tr, cg, lane, mag10);
+  else prefill_dq_raw_tile<8, 8, 10>(packed_e, out, M, N, tr, cg, lane, mag10);
+}
+void launch_prefill_dequant_experts_raw(torch::Tensor packed_base, torch::Tensor word_offs,
+        torch::Tensor eids, torch::Tensor cls, torch::Tensor outT,
+        torch::Tensor mag7, torch::Tensor mag10, int64_t M_, int64_t N_, int64_t B_) {
+  int M = (int)M_, N = (int)N_, B = (int)B_;
+  dim3 grid(M / 256, ((N / 8) + 7) / 8, B);
+  prefill_dq_raw_expert_kernel<1><<<grid, 256, 0, at::cuda::getCurrentCUDAStream().stream()>>>(
+      (const uint32_t*)packed_base.data_ptr(), word_offs.data_ptr<int64_t>(),
+      eids.data_ptr<int64_t>(), cls.data_ptr<int>(), (uint16_t*)outT.data_ptr(),
+      M, N, (const uint16_t*)mag7.data_ptr(), (const uint16_t*)mag10.data_ptr());
+}
+void launch_prefill_dequant_dense_impl(torch::Tensor packed, torch::Tensor su, torch::Tensor sv,
+        torch::Tensor dout, torch::Tensor outT, torch::Tensor outT_lo, int64_t k_, int64_t L_,
+        int64_t logn, int64_t M_, int64_t N_, torch::Tensor mag, bool pair) {
+  int M = (int)M_, N = (int)N_;
+  hipStream_t st = at::cuda::getCurrentCUDAStream().stream();
+  dim3 grid(M / 256, ((N / 8) + 7) / 8);
+  const uint16_t* mp = (const uint16_t*)mag.data_ptr();
+  const uint32_t* pk = (const uint32_t*)packed.data_ptr();
+  uint16_t* oh = (uint16_t*)outT.data_ptr();
+  uint16_t* ol = pair ? (uint16_t*)outT_lo.data_ptr() : nullptr;
+  #define PDM(KK, LL, LG) if(k_ == KK && L_ == LL && logn == LG) { \
+    if(pair) { prefill_dq_dense_kernel<KK, LL, LG, true><<<grid, 256, 0, st>>>(pk, su.data_ptr<float>(), \
+      sv.data_ptr<float>(), dout.data_ptr<float>(), oh, ol, M, N, mp); } \
+    else { prefill_dq_dense_kernel<KK, LL, LG, false><<<grid, 256, 0, st>>>(pk, su.data_ptr<float>(), \
+      sv.data_ptr<float>(), dout.data_ptr<float>(), oh, oh, M, N, mp); } return; }
+  PDM(8, 8, 10) PDM(4, 10, 7) PDM(5, 9, 10) PDM(6, 8, 10)
+  #undef PDM
+  TORCH_CHECK(false, "unsupported prefill dequant dense config");
+}
+void launch_prefill_dequant_dense(torch::Tensor packed, torch::Tensor su, torch::Tensor sv,
+        torch::Tensor dout, torch::Tensor outT, int64_t k_, int64_t L_, int64_t logn,
+        int64_t M_, int64_t N_, torch::Tensor mag) {
+  launch_prefill_dequant_dense_impl(packed, su, sv, dout, outT, outT, k_, L_, logn, M_, N_, mag, false);
+}
+void launch_prefill_dequant_dense_pair(torch::Tensor packed, torch::Tensor su, torch::Tensor sv,
+        torch::Tensor dout, torch::Tensor outT, torch::Tensor outT_lo, int64_t k_, int64_t L_,
+        int64_t logn, int64_t M_, int64_t N_, torch::Tensor mag) {
+  launch_prefill_dequant_dense_impl(packed, su, sv, dout, outT, outT_lo, k_, L_, logn, M_, N_, mag, true);
+}
+void launch_prefill_dequant_experts(torch::Tensor packed_base, torch::Tensor word_offs,
+        torch::Tensor su_all, torch::Tensor sv_all, torch::Tensor eids, torch::Tensor cls,
+        torch::Tensor dout, torch::Tensor outT, torch::Tensor outT_lo, torch::Tensor mag7,
+        torch::Tensor mag10, int64_t M_, int64_t N_, int64_t B_, bool pair) {
+  int M = (int)M_, N = (int)N_, B = (int)B_;
+  hipStream_t st = at::cuda::getCurrentCUDAStream().stream();
+  dim3 grid(M / 256, ((N / 8) + 7) / 8, B);
+  if(pair) { prefill_dq_expert_kernel<1, true><<<grid, 256, 0, st>>>(
+      (const uint32_t*)packed_base.data_ptr(), word_offs.data_ptr<int64_t>(),
+      su_all.data_ptr<float>(), sv_all.data_ptr<float>(), eids.data_ptr<int64_t>(),
+      cls.data_ptr<int>(), dout.data_ptr<float>(), (uint16_t*)outT.data_ptr(),
+      (uint16_t*)outT_lo.data_ptr(), M, N, (const uint16_t*)mag7.data_ptr(),
+      (const uint16_t*)mag10.data_ptr()); }
+  else { prefill_dq_expert_kernel<1, false><<<grid, 256, 0, st>>>(
+      (const uint32_t*)packed_base.data_ptr(), word_offs.data_ptr<int64_t>(),
+      su_all.data_ptr<float>(), sv_all.data_ptr<float>(), eids.data_ptr<int64_t>(),
+      cls.data_ptr<int>(), dout.data_ptr<float>(), (uint16_t*)outT.data_ptr(),
+      (uint16_t*)outT.data_ptr(), M, N, (const uint16_t*)mag7.data_ptr(),
+      (const uint16_t*)mag10.data_ptr()); }
+}
+template<int BLK, int TH>
+__global__ void __launch_bounds__(TH) prefill_prewht_f16_pair_kernel(
+        const float* __restrict__ x, const float* __restrict__ din,
+        uint16_t* __restrict__ out_hi, uint16_t* __restrict__ out_lo, int N) {
+  __shared__ float s[BLK];
+  int row = blockIdx.x, base = blockIdx.y * BLK;
+  int tid = threadIdx.x;
+  const float* xr = x + (size_t)row * N + base;
+  const float* dr = din + base;
+  for(int i = tid; i < BLK; i += TH) s[i] = xr[i] * dr[i];
+  __syncthreads();
+  for(int step = 1; step < BLK; step <<= 1) {
+    for(int i = tid; i < BLK; i += TH) {
+      if((i & step) == 0) {
+        int j2 = i | step;
+        float a = s[i], b2 = s[j2];
+        s[i] = a + b2; s[j2] = a - b2;
+      }
+    }
+    __syncthreads();
+  }
+  float sc = rsqrtf((float)BLK);
+  size_t o = (size_t)row * N + base;
+  for(int i = tid; i < BLK; i += TH) {
+    float v = s[i] * sc;
+    __half h = __float2half_rn(v);
+    uint16_t hb = *reinterpret_cast<uint16_t*>(&h);
+    __half hl = __float2half_rn(v - __half2float(h));
+    out_hi[o + i] = hb;
+    out_lo[o + i] = *reinterpret_cast<uint16_t*>(&hl);
+  }
+}
+void launch_prefill_prewht_f16_pair(torch::Tensor x, torch::Tensor din,
+        torch::Tensor out_hi, torch::Tensor out_lo, int64_t blk_) {
+  int T = (int)x.size(0), N = (int)x.size(1), blk = (int)blk_;
+  hipStream_t st = at::cuda::getCurrentCUDAStream().stream();
+  dim3 grid(T, N / blk);
+  if(blk == 512) prefill_prewht_f16_pair_kernel<512, 128><<<grid, 128, 0, st>>>(
+      x.data_ptr<float>(), din.data_ptr<float>(), (uint16_t*)out_hi.data_ptr(),
+      (uint16_t*)out_lo.data_ptr(), N);
+  else if(blk == 2048) prefill_prewht_f16_pair_kernel<2048, 256><<<grid, 256, 0, st>>>(
+      x.data_ptr<float>(), din.data_ptr<float>(), (uint16_t*)out_hi.data_ptr(),
+      (uint16_t*)out_lo.data_ptr(), N);
+  else if(blk == 256) prefill_prewht_f16_pair_kernel<256, 128><<<grid, 128, 0, st>>>(
+      x.data_ptr<float>(), din.data_ptr<float>(), (uint16_t*)out_hi.data_ptr(),
+      (uint16_t*)out_lo.data_ptr(), N);
+  else TORCH_CHECK(false, "prefill_prewht_f16_pair unsupported blk");
+}
+void launch_prefill_gemm_f16_f32_sb2(torch::Tensor Whi, torch::Tensor Xhi, torch::Tensor Xlo,
+        torch::Tensor D, int64_t M_, int64_t N_, int64_t R_, int64_t B_) {
+  static rocblas_handle handle = nullptr;
+  if(!handle) { rocblas_create_handle(&handle); rocblas_set_pointer_mode(handle, rocblas_pointer_mode_host); }
+  hipStream_t st = at::cuda::getCurrentCUDAStream().stream();
+  rocblas_set_stream(handle, st);
+  int M = (int)M_, N = (int)N_, R = (int)R_, B = (int)B_;
+  float alpha = 1.0f, beta0 = 0.0f, beta1 = 1.0f;
+  rocblas_stride sa = (rocblas_stride)M * N;
+  rocblas_stride sb = (rocblas_stride)R * N;
+  rocblas_stride sc = (rocblas_stride)R * M;
+  auto run = [&](const void* a, float* beta) {
+    rocblas_status stat = rocblas_gemm_strided_batched_ex(handle,
+      rocblas_operation_none, rocblas_operation_none,
+      (rocblas_int)M, (rocblas_int)R, (rocblas_int)N, &alpha,
+      Whi.data_ptr(), rocblas_datatype_f16_r, (rocblas_int)M, sa,
+      a, rocblas_datatype_f16_r, (rocblas_int)N, sb,
+      beta, D.data_ptr(), rocblas_datatype_f32_r, (rocblas_int)M, sc,
+      D.data_ptr(), rocblas_datatype_f32_r, (rocblas_int)M, sc,
+      (rocblas_int)B, rocblas_datatype_f32_r, rocblas_gemm_algo_standard, 0, 0);
+    TORCH_CHECK(stat == rocblas_status_success, "prefill sb2 failed ", (int)stat);
+  };
+  run(Xhi.data_ptr(), &beta0);
+  run(Xlo.data_ptr(), &beta1);
+}
+void launch_prefill_gemm_f16_f32_sb3(torch::Tensor Whi, torch::Tensor Wlo,
+        torch::Tensor Xhi, torch::Tensor Xlo, torch::Tensor D,
+        int64_t M_, int64_t N_, int64_t R_, int64_t B_) {
+  static rocblas_handle handle = nullptr;
+  if(!handle) { rocblas_create_handle(&handle); rocblas_set_pointer_mode(handle, rocblas_pointer_mode_host); }
+  hipStream_t st = at::cuda::getCurrentCUDAStream().stream();
+  rocblas_set_stream(handle, st);
+  int M = (int)M_, N = (int)N_, R = (int)R_, B = (int)B_;
+  float alpha = 1.0f, beta0 = 0.0f, beta1 = 1.0f;
+  rocblas_stride sa = (rocblas_stride)M * N;
+  rocblas_stride sb = (rocblas_stride)R * N;
+  rocblas_stride sc = (rocblas_stride)R * M;
+  auto run = [&](const void* w, const void* a, float* beta) {
+    rocblas_status stat = rocblas_gemm_strided_batched_ex(handle,
+      rocblas_operation_none, rocblas_operation_none,
+      (rocblas_int)M, (rocblas_int)R, (rocblas_int)N, &alpha,
+      w, rocblas_datatype_f16_r, (rocblas_int)M, sa,
+      a, rocblas_datatype_f16_r, (rocblas_int)N, sb,
+      beta, D.data_ptr(), rocblas_datatype_f32_r, (rocblas_int)M, sc,
+      D.data_ptr(), rocblas_datatype_f32_r, (rocblas_int)M, sc,
+      (rocblas_int)B, rocblas_datatype_f32_r, rocblas_gemm_algo_standard, 0, 0);
+    TORCH_CHECK(stat == rocblas_status_success, "prefill sb3 failed ", (int)stat);
+  };
+  run(Whi.data_ptr(), Xhi.data_ptr(), &beta0);
+  run(Whi.data_ptr(), Xlo.data_ptr(), &beta1);
+  run(Wlo.data_ptr(), Xhi.data_ptr(), &beta1);
+}
+void launch_prefill_gemm_f16_f32_sb(torch::Tensor Wt, torch::Tensor X, torch::Tensor D,
+        int64_t M_, int64_t N_, int64_t R_, int64_t B_) {
+  static rocblas_handle handle = nullptr;
+  if(!handle) {
+    rocblas_status st0 = rocblas_create_handle(&handle);
+    TORCH_CHECK(st0 == rocblas_status_success, "rocblas_create_handle failed ", (int)st0);
+    rocblas_set_pointer_mode(handle, rocblas_pointer_mode_host);
+  }
+  hipStream_t st = at::cuda::getCurrentCUDAStream().stream();
+  rocblas_set_stream(handle, st);
+  int M = (int)M_, N = (int)N_, R = (int)R_, B = (int)B_;
+  float alpha = 1.0f, beta = 0.0f;
+  rocblas_stride sa = (rocblas_stride)M * N;
+  rocblas_stride sb = (rocblas_stride)R * N;
+  rocblas_stride sc = (rocblas_stride)R * M;
+  rocblas_status stat = rocblas_gemm_strided_batched_ex(handle,
+      rocblas_operation_none, rocblas_operation_none,
+      (rocblas_int)M, (rocblas_int)R, (rocblas_int)N, &alpha,
+      Wt.data_ptr(), rocblas_datatype_f16_r, (rocblas_int)M, sa,
+      X.data_ptr(), rocblas_datatype_f16_r, (rocblas_int)N, sb,
+      &beta, D.data_ptr(), rocblas_datatype_f32_r, (rocblas_int)M, sc,
+      D.data_ptr(), rocblas_datatype_f32_r, (rocblas_int)M, sc,
+      (rocblas_int)B, rocblas_datatype_f32_r, rocblas_gemm_algo_standard, 0, 0);
+  TORCH_CHECK(stat == rocblas_status_success, "rocblas_gemm_strided_batched_ex f16 sb failed ", (int)stat);
+}
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m){
   m.def("launch_dense_multi",&launch_dense_multi,"multi-BPW Col256-Par dense GEMV");
   m.def("launch_dense_lds64",&launch_dense_lds64,"exp138b LDS64 direct-pair dense GEMV MR=1");
@@ -5965,6 +6330,14 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m){
         py::arg("M"),py::arg("N"),py::arg("k"),py::arg("L"),py::arg("logn"),py::arg("lut_mag"),
         py::arg("tb_mode"),py::arg("k_alt")=0);
   m.def("prefill_prewht",&launch_prefill_prewht,"exp126 batched block pre-WHT");
+  m.def("prefill_prewht_f16_pair",&launch_prefill_prewht_f16_pair,"prefill block prewht to fp16 hi/lo pair");
+  m.def("prefill_dequant_dense",&launch_prefill_dequant_dense,"prefill fused Col256 dequant to FP16 W^T (single dense)");
+  m.def("prefill_dequant_dense_pair",&launch_prefill_dequant_dense_pair,"prefill fused Col256 dequant to FP16 hi/lo pair W^T");
+  m.def("prefill_dequant_experts",&launch_prefill_dequant_experts,"prefill batched expert Col256 dequant to FP16 hi/lo W^T",py::arg("packed_base"),py::arg("word_offs"),py::arg("su_all"),py::arg("sv_all"),py::arg("eids"),py::arg("cls"),py::arg("dout"),py::arg("outT"),py::arg("outT_lo"),py::arg("mag7"),py::arg("mag10"),py::arg("M"),py::arg("N"),py::arg("B"),py::arg("pair"));
+  m.def("prefill_dequant_experts_raw",&launch_prefill_dequant_experts_raw,"prefill batched expert raw codebook FP16 W^T");
+  m.def("prefill_gemm_f16_f32_sb",&launch_prefill_gemm_f16_f32_sb,"prefill strided-batched f16 GEMM with f32 out");
+  m.def("prefill_gemm_f16_f32_sb2",&launch_prefill_gemm_f16_f32_sb2,"prefill 2-term strided-batched f16 GEMM f32 out");
+  m.def("prefill_gemm_f16_f32_sb3",&launch_prefill_gemm_f16_f32_sb3,"prefill 3-term strided-batched f16 GEMM f32 out");
   m.def("prefill_epi_h128",&launch_prefill_epi_h128,"exp126 batched H128 epilogue");
   m.def("prefill_prewht_fp16_scaled",&launch_prefill_prewht_fp16_scaled,"exp126 scaled fp16 prewht");
   m.def("prefill_gather_scale_fp16_scaled",&launch_prefill_gather_scale_fp16_scaled,"exp126 scaled fp16 gather");

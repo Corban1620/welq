@@ -112,6 +112,11 @@ class _FallbackArena(LayerLayout):
         self.buffer[og:og + ug.numel()].copy_(ug)
         self.buffer[od:od + ud.numel()].copy_(ud)
 
+    def write_layer_blob(self, L, blob_np):
+        b = torch.from_numpy(np.ascontiguousarray(blob_np).view(np.uint8).reshape(-1).copy())
+        off = self.layer_off_gu[L]
+        self.buffer[off:off + b.numel()].copy_(b)
+
     def free(self):
         self.buffer = None
 
@@ -743,13 +748,16 @@ class NemoChonkEngine:
             combo_of_layer.append(combo_of_e)
             ow1 = np.zeros(N_EXPERTS, dtype=np.int64)
             ow2 = np.zeros(N_EXPERTS, dtype=np.int64)
-            cur1 = 0; cur2 = 0
+            cur = 0
             for eid in range(N_EXPERTS):
-                ow1[eid] = cur1; cur1 += grp_bytes[('w1', gmap['w1'][eid])]
-                ow2[eid] = cur2; cur2 += grp_bytes[('w2', gmap['w2'][eid])]
+                # exp156 interleaved per-expert pair (w1 bytes then w2 bytes) for single-pass prefill H2D
+                ow1[eid] = cur; cur += grp_bytes[('w1', gmap['w1'][eid])]
+                ow2[eid] = cur; cur += grp_bytes[('w2', gmap['w2'][eid])]
             off_w1.append(ow1); off_w2.append(ow2)
-            spans.append((cur1, cur2))
+            spans.append((cur, 0))
         layout = LayerLayout(spans)
+        # both directions address the same interleaved layer blob base; off_w2 already includes gu bytes
+        layout.layer_off_dn = list(layout.layer_off_gu)
         # cache engine helper metadata on combos (sk/grid per MR for direct lds64)
         for ci, c in enumerate(combos):
             for d in ('w1', 'w2'):
@@ -781,12 +789,22 @@ class NemoChonkEngine:
             self.dev, dtype=torch.float32).contiguous()
         del fin
         lm = st_load(str(ck / 'lm_head.safetensors'), device='cpu')
-        self.lm_payload = lm['lm_head.payload'].to(self.dev, dtype=torch.uint8).contiguous()
-        self.lm_scales = lm['lm_head.scales'].to(self.dev, dtype=torch.float16).contiguous()
-        assert self.lm_payload.dtype == torch.uint8
-        assert self.lm_payload.shape == (VOCAB, HIDDEN * 6 // 8), self.lm_payload.shape
-        assert self.lm_scales.shape == (VOCAB,)
-        del lm
+        pay_cpu = lm['lm_head.payload'].to('cpu', dtype=torch.uint8).contiguous()
+        sc_cpu = lm['lm_head.scales'].to('cpu', dtype=torch.float16).contiguous()
+        assert pay_cpu.shape == (VOCAB, HIDDEN * 6 // 8), pay_cpu.shape
+        assert sc_cpu.shape == (VOCAB,)
+        self._head_alias = bool(getattr(self._offload_cfg, 'prefill_head_alias', False))
+        self._lm_payload_host = None
+        self._lm_scales_host = None
+        if self._head_alias:
+            self._lm_payload_host = pay_cpu.pin_memory()
+            self._lm_scales_host = sc_cpu.pin_memory()
+            self.lm_payload = None
+            self.lm_scales = None
+        else:
+            self.lm_payload = pay_cpu.to(self.dev).contiguous()
+            self.lm_scales = sc_cpu.to(self.dev).contiguous()
+        del lm, pay_cpu, sc_cpu
 
     def _load_layer(self, L: int, path: Path, info: dict):
         raw, dense_entries, expert_groups, _info = read_layer_file(path)
@@ -919,38 +937,41 @@ class NemoChonkEngine:
                     exp['gpu'][d][rate_s] = gpu_pk
                 else:
                     exp[f'_pk_{d}_{rate_s}'] = pk_perm
+        def _cls_arr(karr, Larr, nlarr):
+            c = np.zeros(N_EXPERTS, dtype=np.int32)
+            for eid in range(N_EXPERTS):
+                kk = int(karr[eid]); LL = int(Larr[eid]); nn = int(nlarr[eid])
+                if kk == 4 and LL == 10 and nn == 128: c[eid] = 0
+                elif kk == 5 and LL == 9: c[eid] = 1
+                elif kk == 6 and LL == 8: c[eid] = 2
+                else: c[eid] = 3
+            return torch.from_numpy(np.ascontiguousarray(c)).to(self.dev).contiguous()
+        exp['cls1'] = _cls_arr(exp['k1'], exp['L1'], exp['nl1'])
+        exp['cls2'] = _cls_arr(exp['k2'], exp['L2'], exp['nl2'])
         if active:
             if self.offload_mode == 'disk' and self._store is None:
                 for k in [k for k in list(exp.keys()) if k.startswith('_pk_')]:
                     del exp[k]
                 return exp
-            # assemble layer blobs in eid order and write to arena/disk writer
-            nbytes_dir = {}
-            for d, (M, N, gkey, offkey) in (('w1', (4096, 768, 'rate1', 'w1')),
-                                            ('w2', (768, 4096, 'rate2', 'w2'))):
+            # assemble one interleaved per-expert layer blob [w1||w2] and write flat
+            total = int(self.scan['layout'].layer_spans[mi][0])
+            blob = np.empty(total, dtype=np.uint8)
+            for d in ('w1', 'w2'):
                 groups = expert_groups[d]
-                grp_b = {}
+                offs = self.scan['off_w1' if d == 'w1' else 'off_w2'][mi]
                 for rate_s, grp in groups.items():
                     E = len(grp['expert_ids'])
                     pk_perm = exp[f'_pk_{d}_{rate_s}']
-                    grp_b[rate_s] = (pk_perm.view(torch.uint8).reshape(E, -1).numpy(),
-                                     list(grp['expert_ids']))
-                total = int(sum(g[0].shape[1] * g[0].shape[0] for g in grp_b.values()))
-                blob = np.empty(total, dtype=np.uint8)
-                for rate_s, (arr, ids) in grp_b.items():
-                    # offsets were precomputed in scan
-                    offs = self.scan['off_w1' if d == 'w1' else 'off_w2'][mi]
-                    for j, eid in enumerate(ids):
+                    arr = pk_perm.view(torch.uint8).reshape(E, -1).numpy()
+                    for j, eid in enumerate(grp['expert_ids']):
                         o = int(offs[eid])
                         blob[o:o + arr.shape[1]] = arr[j]
-                exp[f'_blob_{d}'] = blob
-                nbytes_dir[d] = total
             if self._store is not None:
-                self._store.write_layer(mi, exp['_blob_w1'], exp['_blob_w2'])
+                self._store.write_layer_blob(mi, blob)
             elif self._arena is not None:
-                self._arena.write_packed(mi, exp['_blob_w1'], exp['_blob_w2'])
-            # drop temporary permuted tensors and blobs
-            for k in [k for k in list(exp.keys()) if k.startswith('_pk_') or k.startswith('_blob_')]:
+                self._arena.write_layer_blob(mi, blob)
+            # drop temporary permuted tensors
+            for k in [k for k in list(exp.keys()) if k.startswith('_pk_')]:
                 del exp[k]
         return exp
 
@@ -2176,10 +2197,33 @@ class NemoChonkEngine:
         u_shared = self._linear(lay, 'ffn.shared_w2.weight', hsh, prewht=shared_pw)
         return (u_routed + u_shared).unsqueeze(0)
 
+    def _release_lm_gpu(self):
+        if getattr(self, '_head_alias', False) and getattr(self, 'lm_payload', None) is not None:
+            self.lm_payload = None
+            self.lm_scales = None
+            try:
+                torch.cuda.empty_cache()
+            except Exception:
+                pass
+
+    def _ensure_lm_gpu(self):
+        if getattr(self, 'lm_payload', None) is None:
+            hp = getattr(self, '_lm_payload_host', None)
+            hs = getattr(self, '_lm_scales_host', None)
+            if hp is None or hs is None:
+                raise RuntimeError('lm_head tensors unavailable')
+            pay = torch.empty(hp.shape, dtype=hp.dtype, device=self.dev)
+            pay.copy_(hp, non_blocking=True)
+            scl = torch.empty(hs.shape, dtype=hs.dtype, device=self.dev)
+            scl.copy_(hs, non_blocking=True)
+            self.lm_payload = pay
+            self.lm_scales = scl
+
     def _forward_token(self, token_id: int, compute_logits: bool = True):
         if self.pos >= self.max_ctx:
             raise RuntimeError(f'context length {self.pos} >= max_ctx {self.max_ctx}')
         self._graph_argmax_valid = False
+        self._ensure_lm_gpu()
         self._begin_token()
         emb = self.embed_cpu[int(token_id)].to(self.dev, dtype=torch.float32)  # [H]
         streams = emb.view(1, 1, HIDDEN).expand(1, 3, HIDDEN).contiguous()  # [T=1,3,H]
@@ -2199,9 +2243,639 @@ class NemoChonkEngine:
     def _forward_ops(self, compute_logits: bool = True):
         self._forward_token(int(self._pending_tok), compute_logits=compute_logits)
 
+    # ------------------------------------------------- exp156 fast prefill path
+    def _pf_ensure_scratch(self):
+        if getattr(self, '_pf_ready', False):
+            return
+        dev = self.dev
+        self._pf_slab_n = max(12288 * 3072, 16 * 4096 * 768)
+        need = 2 * self._pf_slab_n + 1024
+        if self.dequant_scratch.numel() < need or self.dequant_scratch.dtype != torch.float16:
+            self.dequant_scratch = torch.empty(need, dtype=torch.float16, device=dev)
+        self._pf_wslab = self.dequant_scratch
+        self._pf_wslab_hi = self._pf_wslab[:self._pf_slab_n]
+        self._pf_wslab_lo = self._pf_wslab[self._pf_slab_n:2 * self._pf_slab_n]
+        max_pair = 0
+        for c in self.scan['combos']:
+            max_pair = max(max_pair, int(c['gu_bytes']) + int(c['dn_bytes']))
+        self._pf_pair_stride = ((max_pair + 4095) // 4096) * 4096
+        self._pf_bmax = 16
+        self._pf_ring_slot_bytes = self._pf_bmax * self._pf_pair_stride
+        self._pf_ring = torch.empty((2, self._pf_ring_slot_bytes), dtype=torch.uint8, device=dev)
+        self._pf_ring_words = self._pf_ring.view(torch.uint32)
+        self._pf_copy_done = [torch.cuda.Event() for _ in range(2)]
+        self._pf_comp_done = [torch.cuda.Event() for _ in range(2)]
+        self._pf_slot_used = [False, False]
+        self._pf_rows = 0
+        self._pf_D1 = None
+        self._pf_Hhi = None
+        self._pf_Hlo = None
+        self._pf_Xhi = None
+        self._pf_Xlo = None
+        self._pf_D2 = None
+        self._pf_meta_pin = torch.empty((8192, 3, 16), dtype=torch.int64).pin_memory()
+        self._pf_meta_np = self._pf_meta_pin.numpy()
+        self._pf_meta_dev = torch.empty((3, 16), dtype=torch.int64, device=dev)
+        self._pf_meta_slot = 0
+        self._pf_empty_f32 = torch.empty(0, dtype=torch.float32, device=dev)
+        self._pf_ready = True
+
+    def _pf_release(self):
+        if not getattr(self, '_pf_ready', False):
+            return
+        self._pf_D1 = None; self._pf_D2 = None
+        self._pf_Hhi = None; self._pf_Hlo = None
+        self._pf_Xhi = None; self._pf_Xlo = None
+        self._pf_ring = None; self._pf_ring_words = None
+        self._pf_topk_buf = None
+        self._pf_yassigned = None; self._pf_inv_order = None; self._pf_reduce_order = None
+        self._pf_wslab = None; self._pf_wslab_hi = None; self._pf_wslab_lo = None
+        self.dequant_scratch = None
+        self._pf_meta_pin = None; self._pf_meta_np = None; self._pf_meta_dev = None
+        self._pf_rows = 0
+        self._pf_ready = False
+        try:
+            torch.cuda.empty_cache()
+        except Exception:
+            pass
+        self.dequant_scratch = torch.empty(12288 * 3072 + 1024, dtype=torch.float16, device=self.dev)
+
+    def _pf_ensure_rows(self, nrows: int):
+        if nrows <= self._pf_rows:
+            return
+        cap = max(int(nrows), 4096 if self._pf_rows == 0 else self._pf_rows * 2)
+        dev = self.dev
+        self._pf_D1 = torch.empty((cap, 4096), dtype=torch.float32, device=dev)
+        self._pf_Hhi = torch.empty((cap, 4096), dtype=torch.float16, device=dev)
+        self._pf_Hlo = torch.empty((cap, 4096), dtype=torch.float16, device=dev)
+        self._pf_Xhi = torch.empty((cap, 768), dtype=torch.float16, device=dev)
+        self._pf_Xlo = torch.empty((cap, 768), dtype=torch.float16, device=dev)
+        self._pf_D2 = torch.empty((cap, 768), dtype=torch.float32, device=dev)
+        self._pf_rows = cap
+
+    def _pf_prewht(self, x: torch.Tensor, din: torch.Tensor, blk: int) -> torch.Tensor:
+        T, N = int(x.shape[0]), int(x.shape[1])
+        out = torch.empty((T, N), dtype=torch.float16, device=self.dev)
+        self.gemv[10].prefill_prewht(x.contiguous(), din, self._pf_empty_f32, out, int(blk), 2)
+        return out
+
+    def _pf_dequant_dense(self, e: dict):
+        M, N = int(e['M']), int(e['N'])
+        need = M * N
+        outT = self._pf_wslab_hi[:need].view(N, M)
+        logn = int(e['logn'])
+        mag = self.luts_u16[128 if logn == 7 else 1024]
+        self.gemv[10].prefill_dequant_dense(
+            e['packed'], e['su'], e['sv'], e['dout'], outT,
+            int(e['k']), int(e['L']), logn, M, N, mag)
+        return outT
+
+    def _pf_prewht_pair(self, x: torch.Tensor, din: torch.Tensor, blk: int):
+        T, N = int(x.shape[0]), int(x.shape[1])
+        hi = torch.empty((T, N), dtype=torch.float16, device=self.dev)
+        lo = torch.empty((T, N), dtype=torch.float16, device=self.dev)
+        self.gemv[10].prefill_prewht_f16_pair(x.contiguous(), din, hi, lo, int(blk))
+        return hi, lo
+
+    def _pf_split_pair(self, x: torch.Tensor):
+        xc = x.contiguous()
+        hi = torch.empty(xc.shape, dtype=torch.float16, device=self.dev)
+        lo = torch.empty(xc.shape, dtype=torch.float16, device=self.dev)
+        self.ext.prefill_split_f16_pair(xc, hi, lo)
+        return hi, lo
+
+    def _pf_dequant_dense_pair(self, e: dict):
+        M, N = int(e['M']), int(e['N'])
+        need = M * N
+        hi = self._pf_wslab_hi[:need].view(N, M)
+        lo = self._pf_wslab_lo[:need].view(N, M)
+        logn = int(e['logn'])
+        mag = self.luts_u16[128 if logn == 7 else 1024]
+        self.gemv[10].prefill_dequant_dense_pair(
+            e['packed'], e['su'], e['sv'], e['dout'], hi, lo,
+            int(e['k']), int(e['L']), logn, M, N, mag)
+        return hi, lo
+
+    def _pf_linear(self, lay: dict, rel: str, x: torch.Tensor,
+                   xrot=None) -> torch.Tensor:
+        e = lay['dense'].get(rel)
+        if e is None:
+            return F.linear(x, lay['raw'][rel])
+        T = int(x.shape[0]); M, N = int(e['M']), int(e['N'])
+        kind = e['kind']
+        pmode = int(getattr(self, '_pf_pair_mode', 2))
+        out = torch.empty((T, M), dtype=torch.float32, device=self.dev)
+        if kind == 'welq':
+            if xrot is None:
+                use_p = pmode in (1, 2, 5)
+                xrot = (self._pf_prewht_pair(x, e['din'], int(e['blk'])) if use_p
+                        else self._pf_prewht(x, e['din'], int(e['blk'])))
+            if pmode in (2, 5):
+                xhi, xlo = xrot
+                Whi, Wlo = self._pf_dequant_dense_pair(e)
+                self.gemv[10].prefill_gemm_f16_f32_sb3(Whi, Wlo, xhi, xlo, out, M, N, T, 1)
+            elif pmode == 1:
+                xhi, xlo = xrot
+                Wt = self._pf_dequant_dense(e)
+                self.gemv[10].prefill_gemm_f16_f32_sb2(Wt, xhi, xlo, out, M, N, T, 1)
+            else:
+                Wt = self._pf_dequant_dense(e)
+                self.gemv[10].prefill_gemm_f16_f32_sb(Wt, xrot, out, M, N, T, 1)
+            return out
+        if kind in ('int8', 'int6'):
+            Wt = self._pf_wslab_hi[:M * N].view(N, M)
+            if kind == 'int8':
+                self.ext.prefill_dequant_int8_T_f16(e['q'], e['scale'], Wt, M, N)
+            else:
+                self.ext.prefill_dequant_int6_T_f16(e['payload'], e['scale'], Wt, M, N)
+            if pmode in (1, 2):
+                xhi, xlo = self._pf_split_pair(x)
+                self.gemv[10].prefill_gemm_f16_f32_sb2(Wt, xhi, xlo, out, M, N, T, 1)
+            else:
+                xh = x.to(torch.float16).contiguous()
+                self.gemv[10].prefill_gemm_f16_f32_sb(Wt, xh, out, M, N, T, 1)
+            return out
+        raise ValueError(kind)
+
+    def _pf_rmsnorm(self, x: torch.Tensor, w: torch.Tensor, eps: float) -> torch.Tensor:
+        T, N = int(x.shape[0]), int(x.shape[1])
+        out = torch.empty_like(x)
+        self.ext.prefill_rmsnorm_batch(x.contiguous(), w.reshape(-1).contiguous(), out,
+                                       T, N, float(eps))
+        return out
+
+    def _pf_wide_read(self, streams: torch.Tensor, logit: torch.Tensor) -> torch.Tensor:
+        T = int(streams.shape[0])
+        out = torch.empty((T, HIDDEN), dtype=torch.float32, device=self.dev)
+        self.ext.prefill_wide_read_batch(streams, logit.reshape(-1).contiguous(), out, T, HIDDEN)
+        return out
+
+    def _pf_wide_write_inplace(self, streams: torch.Tensor, update: torch.Tensor,
+                               wlogit: torch.Tensor, rlogit: torch.Tensor, max_forget: float):
+        T = int(streams.shape[0])
+        self.ext.prefill_wide_write_batch(
+            streams, update.contiguous(), wlogit.reshape(-1).contiguous(),
+            rlogit.reshape(-1).contiguous(), T, HIDDEN, float(max_forget))
+
+    def _pf_clamp_inplace(self, x: torch.Tensor, clamp_scale: float):
+        self.ext.prefill_clamp_relu2_batch(x.contiguous(), float(clamp_scale))
+
+    def _pf_gdp_mixer(self, lay: dict, x_mix: torch.Tensor, T: int) -> torch.Tensor:
+        cfg = self.cfg; raw = lay['raw']; eps = cfg.rms_norm_eps; dev = self.dev
+        rels = ('mixer.q_proj.weight', 'mixer.k_proj.weight',
+                'mixer.v_proj.weight', 'mixer.o_gate_proj.weight')
+        need_w = any(lay['dense'].get(r) is not None and lay['dense'][r]['kind'] == 'welq'
+                     for r in rels)
+        if need_w:
+            pm = int(getattr(self, '_pf_pair_mode', 2))
+            xrot = (self._pf_prewht_pair(x_mix, self.signs[3072], choose_blk(3072))
+                    if pm in (1, 2, 5)
+                    else self._pf_prewht(x_mix, self.signs[3072], choose_blk(3072)))
+        else:
+            xrot = None
+        def lin(rel):
+            e = lay['dense'].get(rel)
+            xr = xrot if (e is not None and e['kind'] == 'welq') else None
+            return self._pf_linear(lay, rel, x_mix, xrot=xr)
+        q = lin('mixer.q_proj.weight')
+        k = lin('mixer.k_proj.weight')
+        v = lin('mixer.v_proj.weight')
+        z = lin('mixer.o_gate_proj.weight')
+        if xrot is not None:
+            del xrot
+        a = self._pf_linear(lay, 'mixer.decay_proj.weight', x_mix)
+        b = self._pf_linear(lay, 'mixer.beta_proj.weight', x_mix)
+        if T >= 3:
+            wc = lay['w_conv']; cs = lay['conv_state']
+            qo = torch.empty_like(q); ko = torch.empty_like(k); vo = torch.empty_like(v)
+            self.ext.prefill_gdp_conv_silu_out(q, wc, cs, qo, 0, DQ, T)
+            self.ext.prefill_gdp_conv_silu_out(k, wc, cs, ko, DQ, DK, T)
+            self.ext.prefill_gdp_conv_silu_out(v, wc, cs, vo, DQ + DK, DV, T)
+            cs[0:DQ].copy_(q[T - 3:T].transpose(0, 1))
+            cs[DQ:DQ + DK].copy_(k[T - 3:T].transpose(0, 1))
+            cs[DQ + DK:DTOT].copy_(v[T - 3:T].transpose(0, 1))
+            q, k, v = qo, ko, vo
+        else:
+            self.ext.prefill_gdp_conv_silu_inplace(q, lay['w_conv'], lay['conv_state'], 0, DQ, T)
+            self.ext.prefill_gdp_conv_silu_inplace(k, lay['w_conv'], lay['conv_state'], DQ, DK, T)
+            self.ext.prefill_gdp_conv_silu_inplace(v, lay['w_conv'], lay['conv_state'], DQ + DK, DV, T)
+        self.ext.prefill_gdp_prep_qk_inplace(q, k, T)
+        lb = cfg.gdp_decay_lower_bound if cfg.gdp_decay_lower_bound is not None else -1e30
+        self.ext.prefill_gdp_decay_inplace(a, raw['mixer.A_log'], raw['mixer.dt_bias'], T, float(lb))
+        self.ext.prefill_gdp_beta_silu_inplace(b, z, T)
+        u0 = torch.empty((T, DO), dtype=torch.float32, device=dev)
+        self.ext.prefill_gdp_scan_fast(q, k, v, a, b, z, lay['recur_state'], u0, T)
+        self.ext.prefill_gdp_out_norm_inplace(u0, raw['mixer.o_norm'], T, float(eps))
+        del q, k, v, a, b, z
+        u_mix = self._pf_linear(lay, 'mixer.o_proj.weight', u0)
+        del u0
+        return u_mix
+
+    def _pf_sparse_mixer(self, lay: dict, x_mix: torch.Tensor, T: int) -> torch.Tensor:
+        cfg = self.cfg; raw = lay['raw']; dev = self.dev
+        q = self._pf_linear(lay, 'mixer.q_proj.weight', x_mix)
+        kk = self._pf_linear(lay, 'mixer.k_proj.weight', x_mix)
+        vv = self._pf_linear(lay, 'mixer.v_proj.weight', x_mix)
+        wk = F.linear(x_mix, raw['mixer.indexer_wk.weight'])
+        k_idx = F.layer_norm(wk, (128,), raw['mixer.indexer_k_norm.weight'],
+                             raw['mixer.indexer_k_norm.bias'], cfg.dsa_norm_eps)
+        self._kv_store_chunk(lay, kk, vv, k_idx, 0)
+        kv_len = T
+        if kv_len > cfg.dsa_topk and self.kv_mode == 0 and T <= 8192:
+            topk_k = int(cfg.dsa_topk)
+            q_in = F.layer_norm(x_mix, (HIDDEN,), raw['mixer.indexer_q_input_norm.weight'],
+                                raw['mixer.indexer_q_input_norm.bias'], cfg.dsa_norm_eps)
+            q_idx_all = F.linear(q_in, raw['mixer.indexer_wq_b.weight']).reshape(T, 512).contiguous()
+            w_idx_all = (F.linear(x_mix, raw['mixer.indexer_weights_proj.weight'])
+                         * ((cfg.dsa_head_dim * cfg.dsa_n_heads) ** -0.5)).contiguous()
+            k_idx_all = lay['idxk'][:kv_len].contiguous()
+            tb = getattr(self, '_pf_topk_buf', None)
+            if tb is None or tb.shape[0] < T:
+                tb = torch.empty((T, topk_k), dtype=torch.int32, device=dev)
+                self._pf_topk_buf = tb
+            topk_buf = tb[:T]
+            self.ext.prefill_dsa_topk(q_idx_all, w_idx_all, k_idx_all, topk_buf, T, topk_k)
+            attn_t = torch.empty((T, 4096), dtype=torch.float32, device=dev)
+            self.ext.prefill_dsa_attn_bf16(q.contiguous(), lay['kc'], lay['vc'],
+                                           topk_buf, attn_t, T, topk_k)
+            del q, kk, vv, wk, k_idx, q_in, q_idx_all, w_idx_all, k_idx_all
+            return self._pf_linear(lay, 'mixer.o_proj.weight', attn_t)
+        K, V = self._kv_read_all(lay, kv_len)
+        qh = q.view(T, 16, 256).permute(1, 0, 2).contiguous()
+        attn = torch.empty((16, T, 256), dtype=torch.float32, device=dev)
+        if kv_len <= cfg.dsa_topk:
+            QS = 256
+            kpos = torch.arange(kv_len, device=dev)[None, :]
+            for a0 in range(0, T, QS):
+                a1 = min(T, a0 + QS)
+                qh_s = qh[:, a0:a1, :]
+                scores = torch.matmul(qh_s, K.t()) * (256 ** -0.5)
+                qpos = torch.arange(a0, a1, device=dev)[:, None]
+                allowed = (kpos <= qpos).unsqueeze(0)
+                scores = scores.masked_fill(~allowed, float('-inf'))
+                probs = torch.softmax(scores, dim=-1)
+                attn[:, a0:a1, :] = torch.matmul(probs, V)
+                del scores, probs
+        else:
+            q_in = F.layer_norm(x_mix, (HIDDEN,), raw['mixer.indexer_q_input_norm.weight'],
+                                raw['mixer.indexer_q_input_norm.bias'], cfg.dsa_norm_eps)
+            q_idx_all = F.linear(q_in, raw['mixer.indexer_wq_b.weight']).view(T, 4, 128)
+            w_idx_all = (F.linear(x_mix, raw['mixer.indexer_weights_proj.weight'])
+                         * ((cfg.dsa_head_dim * cfg.dsa_n_heads) ** -0.5))
+            k_idx_all = lay['idxk'][:kv_len]
+            QS = 32
+            kk_top = min(cfg.dsa_topk, kv_len)
+            kpos = torch.arange(kv_len, device=dev)
+            for a0 in range(0, T, QS):
+                a1 = min(T, a0 + QS)
+                qs = a1 - a0
+                qs_idx = q_idx_all[a0:a1]
+                dots = torch.einsum('qhd,kd->qhk', qs_idx, k_idx_all)
+                s_idx = (F.relu(dots) * w_idx_all[a0:a1].unsqueeze(-1)).sum(dim=1)
+                qpos_sub = torch.arange(a0, a1, device=dev)
+                causal = kpos.unsqueeze(0) <= qpos_sub.unsqueeze(1)
+                s_idx = s_idx.masked_fill(~causal, float('-inf'))
+                topk = torch.topk(s_idx, k=kk_top, dim=-1).indices
+                valid = torch.gather(causal, 1, topk)
+                flat = topk.reshape(-1)
+                Ksel = K.index_select(0, flat).view(qs, kk_top, 256)
+                Vsel = V.index_select(0, flat).view(qs, kk_top, 256)
+                qsub = qh[:, a0:a1, :].permute(1, 0, 2)
+                sc = torch.einsum('qhd,qkd->qhk', qsub, Ksel) * (256 ** -0.5)
+                sc = sc.masked_fill(~valid.unsqueeze(1), float('-inf'))
+                pr = torch.softmax(sc, dim=-1)
+                osub = torch.einsum('qhk,qkd->qhd', pr, Vsel)
+                attn[:, a0:a1, :] = osub.permute(1, 0, 2)
+                del dots, s_idx, topk, valid, flat, Ksel, Vsel, qsub, sc, pr, osub
+        attn_t = attn.permute(1, 0, 2).reshape(T, 4096).contiguous()
+        del q, kk, vv, K, V, qh, attn, wk, k_idx
+        return self._pf_linear(lay, 'mixer.o_proj.weight', attn_t)
+
+    def _pf_dense_ffn(self, lay: dict, x_ffn: torch.Tensor, T: int) -> torch.Tensor:
+        dev = self.dev
+        out = torch.empty((T, HIDDEN), dtype=torch.float32, device=dev)
+        ch = min(T, 1024)
+        clamp = float(self.cfg.squared_relu_tanh_clamp_scale)
+        for c0 in range(0, T, ch):
+            c1 = min(T, c0 + ch)
+            xc = x_ffn[c0:c1].contiguous()
+            h = self._pf_linear(lay, 'ffn.w1.weight', xc)
+            self._pf_clamp_inplace(h, clamp)
+            y = self._pf_linear(lay, 'ffn.w2.weight', h.contiguous())
+            out[c0:c1].copy_(y)
+            del h, y, xc
+        return out
+
+    def _pf_launch_cold_copy(self, batch: list, slot: int, moe_li: int):
+        cs = self.offload.copy_stream
+        if self._pf_slot_used[slot]:
+            cs.wait_event(self._pf_comp_done[slot])
+        slot_base = slot * self._pf_ring_slot_bytes
+        combos = self.scan['combos']
+        for j, it in enumerate(batch):
+            eid = int(it[0]); r = int(it[2])
+            g = combos[r]
+            nb = int(g['gu_bytes']) + int(g['dn_bytes'])
+            src = self.offload._src_off(moe_li, eid, 'w1')
+            self.offload.source.copy_range_to_gpu(
+                self._pf_ring, slot_base + j * self._pf_pair_stride, src, nb, cs.cuda_stream)
+            st = getattr(self, '_pf_stats', None)
+            if st is not None:
+                st['h2d_bytes'] += nb
+        self._pf_copy_done[slot].record(cs)
+        self._pf_slot_used[slot] = True
+
+    def _pf_moe(self, lay: dict, x_ffn: torch.Tensor, x_sc: torch.Tensor, T: int) -> torch.Tensor:
+        cfg = self.cfg; raw = lay['raw']; dev = self.dev; eps = cfg.rms_norm_eps
+        clamp = float(cfg.squared_relu_tanh_clamp_scale)
+        hsh = self._pf_linear(lay, 'ffn.shared_w1.weight', x_ffn)
+        self._pf_clamp_inplace(hsh, clamp)
+        u_ffn = self._pf_linear(lay, 'ffn.shared_w2.weight', hsh.contiguous())
+        del hsh
+        gate_logits = F.linear(x_sc, raw['ffn.gate.weight'])
+        router_scores = torch.sigmoid(gate_logits)
+        sel = router_scores + raw['ffn.router_biases']
+        topk_idx = torch.topk(sel, k=int(cfg.moe_num_experts_per_tok), dim=-1).indices
+        topk_w = torch.gather(router_scores, dim=-1, index=topk_idx)
+        topk_w = (topk_w / topk_w.sum(dim=-1, keepdim=True).clamp_min(1e-20)) * float(cfg.moe_routed_scale)
+        z_in = self._pf_linear(lay, 'ffn.routed_expert_down_proj.weight', x_sc)
+        del gate_logits, router_scores, sel
+        flat_eid = topk_idx.reshape(-1)
+        order = torch.argsort(flat_eid, stable=False)
+        A = int(T) * int(cfg.moe_num_experts_per_tok)
+        inv = self._pf_inv_order[:A]
+        inv[order] = torch.arange(A, dtype=torch.int32, device=dev)
+        order_e = torch.argsort(topk_idx, dim=-1, stable=True)
+        pos_order = self._pf_reduce_order[:A].view(T, int(cfg.moe_num_experts_per_tok))
+        pos_order.copy_(inv.view(T, int(cfg.moe_num_experts_per_tok)).gather(1, order_e))
+        sorted_tok = (order // int(cfg.moe_num_experts_per_tok)).to(torch.int32).contiguous()
+        sorted_w = topk_w.reshape(-1)[order].to(torch.float32).contiguous()
+        counts = torch.zeros(N_EXPERTS, dtype=torch.int32, device=dev)
+        counts.scatter_add_(0, flat_eid, torch.ones_like(flat_eid, dtype=torch.int32))
+        offsets = torch.zeros(N_EXPERTS + 1, dtype=torch.int32, device=dev)
+        offsets[1:] = torch.cumsum(counts, 0, dtype=torch.int32)
+        counts_np = counts.cpu().numpy()
+        del flat_eid, order, topk_idx, topk_w
+        moe_li = self.scan['layer_to_moe'][lay['L']]
+        rates = self.scan['rates_of_layer'][moe_li]
+        combos = self.scan['combos']
+        cache = self.offload.cache
+        owner = cache.owner_slot[moe_li]
+        res_items = []; cold_items = []
+        for eid in np.flatnonzero(counts_np > 0).tolist():
+            cnt = int(counts_np[eid]); r = int(rates[eid])
+            if owner[eid] >= 0:
+                sl = int(owner[eid])
+                w1o = int(cache.gu_word_offset(r, sl))
+                w2o = int(cache.dn_word_offset(r, sl))
+                res_items.append((eid, cnt, r, w1o, w2o))
+            else:
+                cold_items.append((eid, cnt, r))
+        def make_batches(items):
+            out = []
+            if not items:
+                return out
+            items = sorted(items, key=lambda it: -it[1])
+            i = 0
+            while i < len(items):
+                mc = int(items[i][1])
+                bmax = min(self._pf_bmax, max(1, 4096 // max(1, mc)))
+                batch = items[i:i + bmax]
+                out.append((batch, mc))
+                i += bmax
+            return out
+        res_batches = make_batches(res_items)
+        cold_batches = make_batches(cold_items)
+        st = getattr(self, '_pf_stats', None)
+        if st is not None:
+            st['active'] += len(res_items) + len(cold_items)
+            st['resident'] += len(res_items)
+            st['cold'] += len(cold_items)
+            st['batches_res'] += len(res_batches)
+            st['batches_cold'] += len(cold_batches)
+        max_rows = 0
+        for batch, mc in res_batches + cold_batches:
+            max_rows = max(max_rows, len(batch) * mc)
+        self._pf_ensure_rows(max_rows)
+        y_assigned = self._pf_yassigned[:A]
+        exp = lay['exp']
+        gemv = self.gemv[10]
+        ext = self.ext
+        mag7 = self.luts_u16[128]; mag10 = self.luts_u16[1024]
+        def run_batch(batch, mc, packed_base, ring_slot=None):
+            B = len(batch)
+            slot = self._pf_meta_slot
+            if slot >= self._pf_meta_pin.shape[0]:
+                torch.cuda.current_stream().synchronize()
+                slot = 0
+            self._pf_meta_slot = slot + 1
+            mv = self._pf_meta_np[slot]
+            if ring_slot is None:
+                for j in range(B):
+                    mv[0, j] = int(batch[j][0]); mv[1, j] = int(batch[j][3]); mv[2, j] = int(batch[j][4])
+            else:
+                base_b = ring_slot * self._pf_ring_slot_bytes
+                for j in range(B):
+                    eid = int(batch[j][0]); gu = int(combos[int(batch[j][2])]['gu_bytes'])
+                    w1w = (base_b + j * self._pf_pair_stride) // 4
+                    mv[0, j] = eid; mv[1, j] = w1w; mv[2, j] = w1w + gu // 4
+            self._pf_meta_dev.copy_(self._pf_meta_pin[slot], non_blocking=True)
+            eids_t = self._pf_meta_dev[0]; w1_t = self._pf_meta_dev[1]; w2_t = self._pf_meta_dev[2]
+            rows = B * mc
+            X = self._pf_Xhi[:rows]
+            H = self._pf_Hhi[:rows]
+            D1 = self._pf_D1[:rows]; D2 = self._pf_D2[:rows]
+            pmode = int(getattr(self, '_pf_expert_mode', 2))
+            if pmode >= 1:
+                Xlo = self._pf_Xlo[:rows]; Hlo = self._pf_Hlo[:rows]
+                ext.prefill_moe_gather_prewht_f16_pair(
+                    z_in, sorted_tok, counts, offsets, eids_t, self.signs[768], X, Xlo,
+                    mc, 768, B, 256)
+                n1 = B * 768 * 4096
+                W1hi = self._pf_wslab_hi[:n1].view(B, 768, 4096)
+                if pmode == 2:
+                    W1lo = self._pf_wslab_lo[:n1].view(B, 768, 4096)
+                    gemv.prefill_dequant_experts(
+                        packed_base, w1_t, exp['su1'], exp['sv1'], eids_t, exp['cls1'],
+                        self.signs[4096], W1hi, W1lo, mag7, mag10, 4096, 768, B, True)
+                    gemv.prefill_gemm_f16_f32_sb3(W1hi, W1lo, X, Xlo, D1, 4096, 768, mc, B)
+                else:
+                    gemv.prefill_dequant_experts(
+                        packed_base, w1_t, exp['su1'], exp['sv1'], eids_t, exp['cls1'],
+                        self.signs[4096], W1hi, W1hi, mag7, mag10, 4096, 768, B, False)
+                    gemv.prefill_gemm_f16_f32_sb2(W1hi, X, Xlo, D1, 4096, 768, mc, B)
+                ext.prefill_act_prewht_f16_pair(
+                    D1, self.signs[4096], H, Hlo, rows, 4096, 2048, clamp)
+                n2 = B * 4096 * 768
+                W2hi = self._pf_wslab_hi[:n2].view(B, 4096, 768)
+                if pmode == 2:
+                    W2lo = self._pf_wslab_lo[:n2].view(B, 4096, 768)
+                    gemv.prefill_dequant_experts(
+                        packed_base, w2_t, exp['su2'], exp['sv2'], eids_t, exp['cls2'],
+                        self.signs[768], W2hi, W2lo, mag7, mag10, 768, 4096, B, True)
+                    gemv.prefill_gemm_f16_f32_sb3(W2hi, W2lo, H, Hlo, D2, 768, 4096, mc, B)
+                else:
+                    gemv.prefill_dequant_experts(
+                        packed_base, w2_t, exp['su2'], exp['sv2'], eids_t, exp['cls2'],
+                        self.signs[768], W2hi, W2hi, mag7, mag10, 768, 4096, B, False)
+                    gemv.prefill_gemm_f16_f32_sb2(W2hi, H, Hlo, D2, 768, 4096, mc, B)
+            else:
+                # legacy-faithful FP16 expert arithmetic: raw exact codebook weights,
+                # half-rounded xp=HadCols(x*din)*sv, FP32 H128/su/dout epilogues.
+                ext.prefill_moe_gather_prewht_sv_f16(
+                    z_in, sorted_tok, counts, offsets, eids_t, self.signs[768],
+                    exp['sv1'], X, mc, 768, B)
+                n1 = B * 768 * 4096
+                W1 = self._pf_wslab_hi[:n1].view(B, 768, 4096)
+                gemv.prefill_dequant_experts_raw(
+                    packed_base, w1_t, eids_t, exp['cls1'], W1, mag7, mag10, 4096, 768, B)
+                gemv.prefill_gemm_f16_f32_sb(W1, X, D1, 4096, 768, mc, B)
+                ext.prefill_moe_epi1_h128_clamp(
+                    D1, exp['su1'], self.signs[4096], eids_t, rows, mc, clamp)
+                ext.prefill_moe_act_prewht_sv_had2048(
+                    D1, self.signs[4096], exp['sv2'], eids_t, H, rows, mc, 4096)
+                n2 = B * 4096 * 768
+                W2 = self._pf_wslab_hi[:n2].view(B, 4096, 768)
+                gemv.prefill_dequant_experts_raw(
+                    packed_base, w2_t, eids_t, exp['cls2'], W2, mag7, mag10, 768, 4096, B)
+                gemv.prefill_gemm_f16_f32_sb(W2, H, D2, 768, 4096, mc, B)
+                ext.prefill_moe_epi2_h128(
+                    D2, exp['su2'], self.signs[768], eids_t, rows, mc)
+            ext.prefill_moe_scatter_store(
+                D2, sorted_w, counts, offsets, eids_t, y_assigned, mc, 768, B)
+        if cold_batches:
+            self._pf_slot_used = [False, False]
+            self._pf_launch_cold_copy(cold_batches[0][0], 0, moe_li)
+            if len(cold_batches) > 1:
+                self._pf_launch_cold_copy(cold_batches[1][0], 1, moe_li)
+        cache_base = self.offload.cache_words
+        for batch, mc in res_batches:
+            run_batch(batch, mc, cache_base, None)
+        if cold_batches:
+            comp = torch.cuda.current_stream()
+            for ci, (batch, mc) in enumerate(cold_batches):
+                slot = ci & 1
+                comp.wait_event(self._pf_copy_done[slot])
+                run_batch(batch, mc, self._pf_ring_words, slot)
+                self._pf_comp_done[slot].record(comp)
+                if ci + 2 < len(cold_batches):
+                    self._pf_launch_cold_copy(cold_batches[ci + 2][0], slot, moe_li)
+        z_out = torch.empty((T, 768), dtype=torch.float32, device=dev)
+        self.ext.prefill_moe_reduce10(y_assigned, self._pf_reduce_order[:A], z_out, T, 768,
+                                      int(cfg.moe_num_experts_per_tok))
+        zr = self._pf_rmsnorm(z_out, raw['ffn.routed_expert_norm.weight'], eps)
+        u_routed = self._pf_linear(lay, 'ffn.routed_expert_up_proj.weight', zr)
+        del zr, z_out, z_in, sorted_tok, sorted_w, counts, offsets
+        u_ffn.add_(u_routed)
+        del u_routed
+        return u_ffn
+
+    @torch.no_grad()
+    def _prefill_layer_major_fast(self, ids):
+        ids = [int(x) for x in ids]
+        if len(ids) == 0:
+            raise ValueError('empty prefill')
+        if len(ids) > self.max_ctx:
+            raise ValueError(f'prefill length {len(ids)} > max_ctx {self.max_ctx}')
+        t0 = time.time()
+        cfg = self.cfg; eps = cfg.rms_norm_eps; dev = self.dev; T = len(ids)
+        pair_layers = None
+        mode = os.environ.get('WELQ_PREFILL_PAIR_MODE', 'auto').lower()
+        if mode == 'pair':
+            self._pf_pair_mode = 2; self._pf_expert_mode = 2
+        elif mode == 'apair':
+            self._pf_pair_mode = 1; self._pf_expert_mode = 2
+        elif mode == 'welqpair':
+            self._pf_pair_mode = 5; self._pf_expert_mode = 0
+        elif mode == 'single':
+            self._pf_pair_mode = 0; self._pf_expert_mode = 0
+        else:
+            if T > int(cfg.dsa_topk):
+                self._pf_pair_mode = 2; self._pf_expert_mode = 2
+            else:
+                # 2K: pair WELQ dense GEMMs on alternating layers; single-FP16
+                # int dense and legacy-faithful FP16 expert path
+                self._pf_pair_mode = 5; self._pf_expert_mode = 0
+                pair_layers = set(range(0, self.n_layers, 2))
+        if getattr(self, '_head_alias', False):
+            self._release_lm_gpu()
+        self.reset_state()
+        self.begin_prefill_state()
+        self.offload_begin_prefill = True
+        self._pf_ensure_scratch()
+        self._pf_meta_slot = 0
+        ktop = int(cfg.moe_num_experts_per_tok)
+        self._pf_yassigned = torch.empty((T * ktop, 768), dtype=torch.float32, device=dev)
+        self._pf_inv_order = torch.empty((T * ktop,), dtype=torch.int32, device=dev)
+        self._pf_reduce_order = torch.empty((T * ktop,), dtype=torch.int32, device=dev)
+        self._pf_stats = dict(active=0, resident=0, cold=0, batches_res=0,
+                              batches_cold=0, h2d_bytes=0)
+        streams = torch.empty((T, 3, HIDDEN), dtype=torch.float32, device=dev)
+        idx = torch.tensor(ids, dtype=torch.long)
+        for c0 in range(0, T, 2048):
+            c1 = min(T, c0 + 2048)
+            e = self.embed_cpu.index_select(0, idx[c0:c1]).to(dev, dtype=torch.float32)
+            streams[c0:c1] = e.unsqueeze(1).expand(c1 - c0, 3, HIDDEN)
+            del e
+        del idx
+        for lay in self.layers:
+            if pair_layers is not None:
+                self._pf_pair_mode = 5 if int(lay['L']) in pair_layers else 0
+            spec = lay['spec']; raw = lay['raw']
+            x_mix = self._pf_rmsnorm(
+                self._pf_wide_read(streams, raw['attention_connection.reader.read_logit']),
+                raw['attention_norm.weight'], eps)
+            x_sc = None
+            if spec['ffn_type'] == 'moe':
+                x_sc = self._pf_rmsnorm(
+                    self._pf_wide_read(streams, raw['ffn.shortcut_moe_reader.read_logit']),
+                    raw['ffn.shortcut_moe_pre_norm.weight'], eps)
+            if spec['mixer_type'] == 'gdp':
+                u_mix = self._pf_gdp_mixer(lay, x_mix, T)
+            else:
+                u_mix = self._pf_sparse_mixer(lay, x_mix, T)
+            del x_mix
+            self._pf_wide_write_inplace(
+                streams, u_mix, raw['attention_connection.writer.write_logit'],
+                raw['attention_connection.writer.retention_logit'],
+                cfg.wide_residual_max_forget)
+            del u_mix
+            if spec['ffn_type'] == 'none':
+                continue
+            x_ffn = self._pf_rmsnorm(
+                self._pf_wide_read(streams, raw['ffn_connection.reader.read_logit']),
+                raw['ffn_norm.weight'], eps)
+            if spec['ffn_type'] == 'dense':
+                u_ffn = self._pf_dense_ffn(lay, x_ffn, T)
+                del x_ffn
+            else:
+                u_ffn = self._pf_moe(lay, x_ffn, x_sc, T)
+                del x_ffn, x_sc
+            self._pf_wide_write_inplace(
+                streams, u_ffn, raw['ffn_connection.writer.write_logit'],
+                raw['ffn_connection.writer.retention_logit'],
+                cfg.wide_residual_max_forget)
+            del u_ffn
+        hidden = self._pf_rmsnorm(
+            self._pf_wide_read(streams[-1:].contiguous(), self.readout_logit),
+            self.final_norm, eps)
+        del streams
+        self._pf_release()
+        self._ensure_lm_gpu()
+        out = torch.empty(VOCAB, dtype=torch.float32, device=dev)
+        self.ext.int6_gemv(self.lm_payload, self.lm_scales, hidden[0].contiguous(),
+                           out, VOCAB, HIDDEN)
+        self.logits.copy_(out)
+        self.offload_begin_prefill = False
+        self.pos = T
+        self.last_prefill_s = time.time() - t0
+        return self.logits.clone(), None
+
     # ------------------------------------------------------------- prefill path
     def _prefill_chunk_torch(self, token_ids: List[int], pos0: int, compute_logits: bool,
                              return_all_logits: bool = False):
+        if compute_logits:
+            self._ensure_lm_gpu()
         cfg = self.cfg; eps = cfg.rms_norm_eps
         T = len(token_ids)
         dev = self.dev
@@ -2440,7 +3114,18 @@ class NemoChonkEngine:
         self.pos = int(pos0) + P
 
     def prefill_layer_major(self, ids, capture_taps=False):
-        """Chunked layer-major FP32 prefill updating KV/GDP caches; returns (last_logits, None)."""
+        """Layer-major prefill updating KV/GDP caches; returns (last_logits, None)."""
+        ids = [int(x) for x in ids]
+        if len(ids) == 0:
+            raise ValueError('empty prefill')
+        if len(ids) > self.max_ctx:
+            raise ValueError(f'prefill length {len(ids)} > max_ctx {self.max_ctx}')
+        if self._offload_active and self.offload is not None and self.kv_mode in (0, 3):
+            return self._prefill_layer_major_fast(ids)
+        return self.prefill_layer_major_legacy(ids)
+
+    def prefill_layer_major_legacy(self, ids, capture_taps=False):
+        """Exact chunked FP32 prefill reference path; returns (last_logits, None)."""
         ids = [int(x) for x in ids]
         if len(ids) == 0:
             raise ValueError('empty prefill')
@@ -2484,6 +3169,7 @@ class NemoChonkEngine:
 
     def capture_graph(self):
         """Capture static dense segments, MoE pre-trunks and final norm+lm_head."""
+        self._ensure_lm_gpu()
         if self.captured and self._graph_bundle is not None:
             return self.graph
         if self.kv_mode not in (0, 3):
@@ -2673,6 +3359,7 @@ class NemoChonkEngine:
             NemoChonkKVCache,
         )
         dev = torch.device(device) if device else self.dev
+        self._ensure_lm_gpu()
         cfg = self.cfg
         ids_t = torch.tensor(ids, dtype=torch.long, device=dev).unsqueeze(0)
         emb = self.embed_cpu[torch.tensor(ids, dtype=torch.long)].to(dev, dtype=torch.float32).unsqueeze(0)
