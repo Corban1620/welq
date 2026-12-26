@@ -179,7 +179,8 @@ class NemoChonkOffload:
             budget = int(props.total_memory * 0.85)
         self.budget_bytes = int(budget)
         self.base_reserved_bytes = int(base_reserved_bytes)
-        margin = 2 * 1024 * 1024 * 1024
+        margin_mb = float(os.environ.get('WELQ_OFFLOAD_MARGIN_MB', '2048'))
+        margin = int(margin_mb * 1024 * 1024)
         cache_budget = int(budget - base_reserved_bytes - margin)
         if cache_budget < 256 * 1024 * 1024:
             margin = 192 * 1024 * 1024

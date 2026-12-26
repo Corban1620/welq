@@ -1,0 +1,1 @@
+{"assert_python_calls_zero": false, "avx2_miss_pool_wired": false, "contiguous_host_blobs": false, "cpp_40layer_runner_implemented": false, "kind": "step1_gate154", "note": "Pure C++/HIP 40-layer runner not implemented in exp154; only margin/cache sizing improved (step1_cache154).", "prefill_chunk_4k8k": false, "python_calls_per_layer": 40, "zero_sync_all_hit_path": false}
