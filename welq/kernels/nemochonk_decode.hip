@@ -970,6 +970,191 @@ void launch_nemo_lds64_mr(torch::Tensor packed, torch::Tensor su, torch::Tensor 
   TORCH_CHECK(false, "nemo_lds64_mr unsupported k/L/MR");
 }
 
+
+// exp155 decode fusion kernels (zero-spill): rmsnorm, clamped_relu2, wide_read/write,
+// and fused LDS64 epi + ReLU^2 (w1) / epi + router-weighted accumulate (w2).
+__global__ void __launch_bounds__(256) rmsnorm_vec_kernel(
+    const float* __restrict__ x, const float* __restrict__ w, float* __restrict__ out,
+    int N, float eps) {
+  __shared__ float red[256];
+  int tid = threadIdx.x;
+  float ss = 0.0f;
+  for (int i = tid; i < N; i += 256) { float v = x[i]; ss += v * v; }
+  red[tid] = ss; __syncthreads();
+  for (int s = 128; s > 0; s >>= 1) {
+    if (tid < s) red[tid] += red[tid + s];
+    __syncthreads();
+  }
+  float inv = rsqrtf(red[0] / (float)N + eps);
+  for (int i = tid; i < N; i += 256) out[i] = x[i] * inv * w[i];
+}
+
+__global__ void __launch_bounds__(256) clamped_relu2_kernel(
+    const float* __restrict__ x, float* __restrict__ out, int N, float clamp_scale) {
+  int i = blockIdx.x * 256 + threadIdx.x;
+  if (i >= N) return;
+  float c = clamp_scale * tanhf(x[i] / clamp_scale);
+  c = c > 0.0f ? c : 0.0f;
+  out[i] = c * c;
+}
+
+__global__ void __launch_bounds__(256) wide_read_kernel(
+    const float* __restrict__ streams, const float* __restrict__ logit,
+    float* __restrict__ out, int N) {
+  float a0 = sigmoid_f(logit[0]), a1 = sigmoid_f(logit[1]), a2 = sigmoid_f(logit[2]);
+  for (int i = blockIdx.x * 256 + threadIdx.x; i < N; i += gridDim.x * 256) {
+    out[i] = a0 * streams[i] + a1 * streams[N + i] + a2 * streams[2 * N + i];
+  }
+}
+
+__global__ void __launch_bounds__(256) wide_write_kernel(
+    const float* __restrict__ streams, const float* __restrict__ update,
+    const float* __restrict__ wlogit, const float* __restrict__ rlogit,
+    float* __restrict__ out, int N, float max_forget) {
+  float w0 = 2.0f * sigmoid_f(wlogit[0]), w1 = 2.0f * sigmoid_f(wlogit[1]),
+        w2 = 2.0f * sigmoid_f(wlogit[2]);
+  float g0 = 1.0f - max_forget * sigmoid_f(-rlogit[0]);
+  float g1 = 1.0f - max_forget * sigmoid_f(-rlogit[1]);
+  float g2 = 1.0f - max_forget * sigmoid_f(-rlogit[2]);
+  for (int i = blockIdx.x * 256 + threadIdx.x; i < N; i += gridDim.x * 256) {
+    float u = update[i];
+    out[i] = g0 * streams[i] + w0 * u;
+    out[N + i] = g1 * streams[N + i] + w1 * u;
+    out[2 * N + i] = g2 * streams[2 * N + i] + w2 * u;
+  }
+}
+
+__global__ void __launch_bounds__(128) nemo_lds64_epi_relu2_kernel(
+    const float* __restrict__ part, const float* __restrict__ su,
+    const float* __restrict__ dout, float* __restrict__ y, int M, int sk,
+    float clamp_scale) {
+  __shared__ float s[4][32];
+  int row0 = blockIdx.x * 128, tid = threadIdx.x, warp = tid >> 5, lane = tid & 31, row = row0 + tid;
+  int t = blockIdx.y;
+  float v = 0.f;
+  if (row < M) {
+    const float* pt = part + (size_t)t * sk * M;
+    #pragma unroll 4
+    for (int sp = 0; sp < sk; sp++) v += pt[(size_t)sp * M + row];
+    v *= su[row];
+  }
+  #pragma unroll
+  for (int st = 0; st < 5; st++) {
+    int m = 1 << st; float oth = __shfl_xor(v, m);
+    v = ((tid & m) ? (oth - v) : (v + oth));
+  }
+  s[warp][lane] = v; __syncthreads();
+  float oth = s[warp ^ 1][lane]; float u = v; v = ((warp & 1) ? (oth - u) : (u + oth)); __syncthreads();
+  s[warp][lane] = v; __syncthreads();
+  float oth2 = s[warp ^ 2][lane]; v = ((warp & 2) ? (oth2 - v) : (v + oth2));
+  if (row < M) {
+    float z = v * 0.08838834764831845f * dout[row];
+    float c = clamp_scale * tanhf(z / clamp_scale);
+    c = c > 0.0f ? c : 0.0f;
+    y[(size_t)t * M + row] = c * c;
+  }
+}
+
+__global__ void __launch_bounds__(128) nemo_lds64_epi_acc_kernel(
+    const float* __restrict__ part, const float* __restrict__ su,
+    const float* __restrict__ dout, float* __restrict__ zacc, int M, int sk,
+    float alpha, int add_flag) {
+  __shared__ float s[4][32];
+  int row0 = blockIdx.x * 128, tid = threadIdx.x, warp = tid >> 5, lane = tid & 31, row = row0 + tid;
+  int t = blockIdx.y;
+  float v = 0.f;
+  if (row < M) {
+    const float* pt = part + (size_t)t * sk * M;
+    #pragma unroll 4
+    for (int sp = 0; sp < sk; sp++) v += pt[(size_t)sp * M + row];
+    v *= su[row];
+  }
+  #pragma unroll
+  for (int st = 0; st < 5; st++) {
+    int m = 1 << st; float oth = __shfl_xor(v, m);
+    v = ((tid & m) ? (oth - v) : (v + oth));
+  }
+  s[warp][lane] = v; __syncthreads();
+  float oth = s[warp ^ 1][lane]; float u = v; v = ((warp & 1) ? (oth - u) : (u + oth)); __syncthreads();
+  s[warp][lane] = v; __syncthreads();
+  float oth2 = s[warp ^ 2][lane]; v = ((warp & 2) ? (oth2 - v) : (v + oth2));
+  if (row < M) {
+    float y = v * 0.08838834764831845f * dout[row];
+    float* dst = zacc + (size_t)t * M + row;
+    *dst = add_flag ? (*dst + alpha * y) : (alpha * y);
+  }
+}
+
+void launch_rmsnorm_vec(torch::Tensor x, torch::Tensor w, torch::Tensor out, int64_t N, double eps) {
+  hipStream_t st = cur_stream();
+  rmsnorm_vec_kernel<<<1, 256, 0, st>>>(x.data_ptr<float>(), w.data_ptr<float>(),
+      out.data_ptr<float>(), (int)N, (float)eps);
+}
+void launch_clamped_relu2(torch::Tensor x, torch::Tensor out, int64_t N, double clamp_scale) {
+  hipStream_t st = cur_stream();
+  clamped_relu2_kernel<<<((int)N + 255) / 256, 256, 0, st>>>(x.data_ptr<float>(),
+      out.data_ptr<float>(), (int)N, (float)clamp_scale);
+}
+void launch_wide_read(torch::Tensor streams, torch::Tensor logit, torch::Tensor out, int64_t N) {
+  hipStream_t st = cur_stream();
+  int grid = ((int)N + 255) / 256; if (grid > 32) grid = 32;
+  wide_read_kernel<<<grid, 256, 0, st>>>(streams.data_ptr<float>(), logit.data_ptr<float>(),
+      out.data_ptr<float>(), (int)N);
+}
+void launch_wide_write(torch::Tensor streams, torch::Tensor update, torch::Tensor wlogit,
+    torch::Tensor rlogit, torch::Tensor out, int64_t N, double max_forget) {
+  hipStream_t st = cur_stream();
+  int grid = ((int)N + 255) / 256; if (grid > 32) grid = 32;
+  wide_write_kernel<<<grid, 256, 0, st>>>(streams.data_ptr<float>(), update.data_ptr<float>(),
+      wlogit.data_ptr<float>(), rlogit.data_ptr<float>(), out.data_ptr<float>(),
+      (int)N, (float)max_forget);
+}
+
+template<int K, int L>
+void nemo_lds64_w1_act_t(torch::Tensor packed, torch::Tensor su, torch::Tensor xrot,
+    torch::Tensor svec, torch::Tensor dout, torch::Tensor y, torch::Tensor part,
+    torch::Tensor tab, int M, int N, int sk, int gridn, float clamp_scale) {
+  int total = (M / 256) * sk; hipStream_t st = cur_stream();
+  nemo_lds64_row_kernel<K, L><<<gridn, 256, 0, st>>>(
+      (const uint32_t*)packed.data_ptr(), xrot.data_ptr<float>(), svec.data_ptr<float>(),
+      part.data_ptr<float>(), M, N, sk, total, (const uint32_t*)tab.data_ptr());
+  dim3 eg((M + 127) / 128, 1);
+  nemo_lds64_epi_relu2_kernel<<<eg, 128, 0, st>>>(part.data_ptr<float>(), su.data_ptr<float>(),
+      dout.data_ptr<float>(), y.data_ptr<float>(), M, sk, clamp_scale);
+}
+void launch_nemo_lds64_w1_act(torch::Tensor packed, torch::Tensor su, torch::Tensor xrot,
+    torch::Tensor svec, torch::Tensor dout, torch::Tensor y, torch::Tensor part,
+    torch::Tensor tab, int64_t k_, int64_t L_, int64_t M_, int64_t N_, int64_t sk_,
+    int64_t gridn, double clamp_scale) {
+  int M=(int)M_, N=(int)N_, sk=(int)sk_;
+  #define NW1(KK,LL) if(k_==KK && L_==LL) return nemo_lds64_w1_act_t<KK,LL>(packed,su,xrot,svec,dout,y,part,tab,M,N,sk,(int)gridn,(float)clamp_scale);
+  NW1(4,10) NW1(5,9) NW1(6,8)
+  #undef NW1
+  TORCH_CHECK(false, "nemo_lds64_w1_act unsupported k/L");
+}
+template<int K, int L>
+void nemo_lds64_w2_acc_t(torch::Tensor packed, torch::Tensor su, torch::Tensor xrot,
+    torch::Tensor svec, torch::Tensor dout, torch::Tensor zacc, torch::Tensor part,
+    torch::Tensor tab, int M, int N, int sk, int gridn, float alpha, int add_flag) {
+  int total = (M / 256) * sk; hipStream_t st = cur_stream();
+  nemo_lds64_row_kernel<K, L><<<gridn, 256, 0, st>>>(
+      (const uint32_t*)packed.data_ptr(), xrot.data_ptr<float>(), svec.data_ptr<float>(),
+      part.data_ptr<float>(), M, N, sk, total, (const uint32_t*)tab.data_ptr());
+  dim3 eg((M + 127) / 128, 1);
+  nemo_lds64_epi_acc_kernel<<<eg, 128, 0, st>>>(part.data_ptr<float>(), su.data_ptr<float>(),
+      dout.data_ptr<float>(), zacc.data_ptr<float>(), M, sk, alpha, add_flag);
+}
+void launch_nemo_lds64_w2_acc(torch::Tensor packed, torch::Tensor su, torch::Tensor xrot,
+    torch::Tensor svec, torch::Tensor dout, torch::Tensor zacc, torch::Tensor part,
+    torch::Tensor tab, int64_t k_, int64_t L_, int64_t M_, int64_t N_, int64_t sk_,
+    int64_t gridn, double alpha, int64_t add_flag) {
+  int M=(int)M_, N=(int)N_, sk=(int)sk_;
+  #define NW2(KK,LL) if(k_==KK && L_==LL) return nemo_lds64_w2_acc_t<KK,LL>(packed,su,xrot,svec,dout,zacc,part,tab,M,N,sk,(int)gridn,(float)alpha,(int)add_flag);
+  NW2(4,10) NW2(5,9) NW2(6,8)
+  #undef NW2
+  TORCH_CHECK(false, "nemo_lds64_w2_acc unsupported k/L");
+}
+
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   m.def("prewht_sign", &launch_prewht_sign);
   m.def("gdp_step", &launch_gdp_step);
@@ -982,4 +1167,10 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   m.def("nemo_lds64", &launch_nemo_lds64);
   m.def("nemo_lds64_mr", &launch_nemo_lds64_mr);
   m.def("nemo_lds64_mr_batch", &launch_nemo_lds64_mr_batch);
+  m.def("rmsnorm_vec", &launch_rmsnorm_vec);
+  m.def("clamped_relu2", &launch_clamped_relu2);
+  m.def("wide_read", &launch_wide_read);
+  m.def("wide_write", &launch_wide_write);
+  m.def("nemo_lds64_w1_act", &launch_nemo_lds64_w1_act);
+  m.def("nemo_lds64_w2_acc", &launch_nemo_lds64_w2_acc);
 }

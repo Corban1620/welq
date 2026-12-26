@@ -810,21 +810,48 @@ class NemoChonkEngine:
 
     # ------------------------------------------------------------------ utils
     def _wide_read(self, streams: torch.Tensor, read_logit: torch.Tensor) -> torch.Tensor:
+        if (streams.dim() == 3 and streams.shape[0] == 1 and streams.shape[1] == 3
+                and streams.is_contiguous() and streams.device.type == 'cuda'):
+            N = int(streams.shape[2])
+            out = torch.empty((1, N), dtype=torch.float32, device=streams.device)
+            self.ext.wide_read(streams, read_logit.float().contiguous(), out, N)
+            return out
         alpha = torch.sigmoid(read_logit.float())
         return (streams * alpha.view(1, -1, 1)).sum(dim=1)
 
     def _wide_write(self, streams: torch.Tensor, update: torch.Tensor,
                     write_logit: torch.Tensor, retention_logit: torch.Tensor,
                     max_forget: float) -> torch.Tensor:
+        if (streams.dim() == 3 and streams.shape[0] == 1 and streams.shape[1] == 3
+                and streams.is_contiguous() and update.dim() == 2 and update.shape[0] == 1
+                and update.shape[1] == streams.shape[2] and streams.device.type == 'cuda'):
+            N = int(streams.shape[2])
+            out = torch.empty_like(streams)
+            self.ext.wide_write(streams, update.contiguous(), write_logit.float().contiguous(),
+                                retention_logit.float().contiguous(), out, N, float(max_forget))
+            return out
         w = 2.0 * torch.sigmoid(write_logit.float())
         gamma = 1.0 - max_forget * torch.sigmoid(-retention_logit.float())
         return gamma.view(1, -1, 1) * streams + w.view(1, -1, 1) * update.unsqueeze(1)
 
     def _rms_norm(self, x: torch.Tensor, weight: torch.Tensor, eps: float) -> torch.Tensor:
+        if x.device.type == 'cuda' and (x.dim() == 1 or (x.dim() == 2 and x.shape[0] == 1)):
+            N = int(x.numel())
+            xc = x.reshape(-1).contiguous()
+            wc = weight.reshape(-1).contiguous()
+            out = torch.empty((N,), dtype=torch.float32, device=x.device)
+            self.ext.rmsnorm_vec(xc, wc, out, N, float(eps))
+            return out.view_as(x)
         var = x.float().pow(2).mean(dim=-1, keepdim=True)
         return x.float() * torch.rsqrt(var + eps) * weight.float()
 
     def _clamped_relu2(self, x: torch.Tensor, clamp_scale: float = 16.0) -> torch.Tensor:
+        if x.device.type == 'cuda' and x.dim() == 1:
+            N = int(x.numel())
+            xc = x.contiguous()
+            out = torch.empty_like(xc)
+            self.ext.clamped_relu2(xc, out, N, float(clamp_scale))
+            return out
         c = clamp_scale * torch.tanh(x.float() / clamp_scale)
         return F.relu(c).pow(2)
 
@@ -1165,11 +1192,21 @@ class NemoChonkEngine:
         # reference iterates unique experts in sorted order
         pairs = sorted(zip(ids, wts, range(len(ids))), key=lambda z: z[0])
         # In rare duplicate-id case accumulate weights per eid
-        z_acc = torch.zeros(cfg.moe_expert_latent_dim, dtype=torch.float32, device=self.dev)
+        if not hasattr(self, '_z_acc'):
+            self._z_acc = torch.empty(768, dtype=torch.float32, device=self.dev)
+        z_acc = self._z_acc
         # group by eid preserving sorted order
         seen = {}
         for eid, wt, slot in pairs:
             seen.setdefault(eid, []).append((wt, slot))
+        # exp155: prewht(z_in) ONCE per MoE layer (all w1 experts share N=768 signs/blk)
+        if not hasattr(self, '_xrot_w1'):
+            self._xrot_w1 = torch.empty(4096, dtype=torch.float32, device=self.dev)
+        xrot_w1 = self._xrot_w1[:768]
+        self.ext.prewht_sign(z_in.contiguous(), self.signs[768], xrot_w1, 1, 768, 256)
+        if not hasattr(self, '_dec_h'):
+            self._dec_h = torch.empty(4096, dtype=torch.float32, device=self.dev)
+        first_eid = True
         for eid in sorted(seen):
             wt_sum = sum(w for w, _ in seen[eid])
             slot0 = seen[eid][0][1]
@@ -1177,10 +1214,27 @@ class NemoChonkEngine:
                 if self._offload_active else None
             pv2 = self._expert_packed_view_decode(lay, 'w2', eid, packed_offsets[slot0]) \
                 if self._offload_active else None
-            h1 = self._expert_gemv(lay, 'w1', eid, z_in.view(1, -1), packed_view=pv1)[0]
-            h = self._clamped_relu2(h1, cfg.squared_relu_tanh_clamp_scale)
-            y = self._expert_gemv(lay, 'w2', eid, h.view(1, -1), packed_view=pv2)[0]
-            z_acc.add_(y, alpha=wt_sum)
+            if pv1 is None: pv1 = self._expert_packed_view_prefill(lay, 'w1', eid)
+            if pv2 is None: pv2 = self._expert_packed_view_prefill(lay, 'w2', eid)
+            meta1 = self._expert_meta(lay, 'w1', eid)
+            meta2 = self._expert_meta(lay, 'w2', eid)
+            r1 = int(self.scan['rates_of_layer'][self.scan['layer_to_moe'][lay['L']], eid])
+            combo = self.scan['combos'][r1]
+            wm1 = combo['w1']; wm2 = combo['w2']
+            M1, N1 = int(meta1['M']), int(meta1['N']); sk1 = int(wm1['sk1']); grid1 = int(wm1['grid1'])
+            M2, N2 = int(meta2['M']), int(meta2['N']); sk2 = int(wm2['sk1']); grid2 = int(wm2['grid1'])
+            h = self._dec_h[:M1]
+            self.ext.nemo_lds64_w1_act(pv1, meta1['su'], xrot_w1, meta1['sv'], meta1['dout'],
+                                       h, self.partials[:sk1 * M1], meta1['tab'],
+                                       meta1['k'], meta1['L'], M1, N1, sk1, grid1,
+                                       float(cfg.squared_relu_tanh_clamp_scale))
+            # prewht for w2 (same din/blk all experts) then fused weighted epilogue-accumulate
+            self.ext.prewht_sign(h.contiguous(), meta2['din'], self.xrot_buf[:N2], 1, N2, int(meta2['blk']))
+            self.ext.nemo_lds64_w2_acc(pv2, meta2['su'], self.xrot_buf[:N2], meta2['sv'], meta2['dout'],
+                                       z_acc, self.partials[:sk2 * M2], meta2['tab'],
+                                       meta2['k'], meta2['L'], M2, N2, sk2, grid2, float(wt_sum),
+                                       0 if first_eid else 1)
+            first_eid = False
         zr = self._rms_norm(z_acc, raw['ffn.routed_expert_norm.weight'], eps)
         u_routed = self._linear(lay, 'ffn.routed_expert_up_proj.weight', zr)
         hsh = self._clamped_relu2(self._linear(lay, 'ffn.shared_w1.weight', x_ffn),
