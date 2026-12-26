@@ -20,6 +20,7 @@ import json
 import math
 import os
 import resource
+import struct
 import time
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -179,9 +180,13 @@ class NemoChonkOffload:
             budget = int(props.total_memory * 0.85)
         self.budget_bytes = int(budget)
         self.base_reserved_bytes = int(base_reserved_bytes)
-        margin_mb = float(os.environ.get('WELQ_OFFLOAD_MARGIN_MB', '2048'))
+        margin_mb = float(os.environ.get('WELQ_OFFLOAD_MARGIN_MB', '512'))
         margin = int(margin_mb * 1024 * 1024)
         cache_budget = int(budget - base_reserved_bytes - margin)
+        # cap expert cache to the safe measured working-set envelope (~9 GiB)
+        cache_cap_gib = float(os.environ.get('WELQ_OFFLOAD_CACHE_CAP_GIB', '9.0945'))
+        if cache_cap_gib > 0:
+            cache_budget = min(cache_budget, int(cache_cap_gib * 1024 * 1024 * 1024))
         if cache_budget < 256 * 1024 * 1024:
             margin = 192 * 1024 * 1024
             cache_budget = int(budget - base_reserved_bytes - margin)
@@ -252,7 +257,30 @@ class NemoChonkOffload:
     def prepare_decode_layer(self, L: int, ids: List[int]):
         """Returns per-id (gu_word_off, dn_word_off) after copying any misses, plus stats."""
         moe_li = self.layer_to_moe[L]
-        prep = self.cache.prepare_layer(moe_li, ids, cpu_cap=0, allow_swap=True)
+        cache = self.cache
+        ids_np = np.asarray(ids, dtype=np.int64)
+        slots = cache.owner_slot[moe_li, ids_np]
+        if bool((slots >= 0).all()):
+            # fast vectorized all-hit path (no swap/eviction/scratch logic needed)
+            rates = cache.rates_of_layer[moe_li, ids_np]
+            K = len(ids)
+            cache.stats['accesses'] += K; cache.stats['hits'] += K
+            uniq = np.unique(rates)
+            for r in uniq:
+                ri = int(r); nr = int((rates == r).sum())
+                cache.rate_stats[ri]['accesses'] += nr; cache.rate_stats[ri]['hits'] += nr
+            if cache.adaptive and cache.decode_mode:
+                cache.scores[moe_li, ids_np] += 1.0
+                for r in uniq:
+                    ri = int(r); m = (rates == r)
+                    cache.slot_score[ri][slots[m]] += 1.0
+            if cache.decode_mode:
+                cache.stats['hit_rate'] = cache.stats['hits'] / max(1, cache.stats['accesses'])
+            cache._parity ^= 1
+            out = [(cache.gu_word_offset(int(rates[i]), int(slots[i])),
+                    cache.dn_word_offset(int(rates[i]), int(slots[i]))) for i in range(K)]
+            return out, None
+        prep = cache.prepare_layer(moe_li, ids, cpu_cap=0, allow_swap=True)
         misses = prep['misses']
         if misses:
             st = self.copy_stream.cuda_stream
@@ -667,7 +695,7 @@ class NemoChonkEngine:
                 su_scaled = (e['su'].float().reshape(-1).to(self.dev) * delta).contiguous()
                 sv = e['sv'].float().reshape(-1).to(self.dev).contiguous()
                 packed = e['packed'].to(self.dev).contiguous()
-                sk = 16
+                sk = 16 if M <= 1024 else 8
                 de = dict(kind='welq', M=M, N=N, k=k, L=Lc, n_lut=nl, logn=logn,
                           blk=choose_blk(N), packed=packed, su=su_scaled, sv=sv,
                           dout=self.signs[M], din=self.signs[N], splitk=sk,
@@ -819,20 +847,81 @@ class NemoChonkEngine:
         alpha = torch.sigmoid(read_logit.float())
         return (streams * alpha.view(1, -1, 1)).sum(dim=1)
 
+    def _wide_read_norm(self, streams: torch.Tensor, logit: torch.Tensor,
+                        weight: torch.Tensor, eps: float) -> torch.Tensor:
+        if (streams.dim() == 3 and streams.shape[0] == 1 and streams.shape[1] == 3
+                and streams.is_contiguous() and streams.shape[2] == 3072
+                and streams.device.type == 'cuda'):
+            N = 3072
+            if not hasattr(self, '_xnorm_buf'):
+                self._xnorm_buf = torch.empty((1, 3072), dtype=torch.float32, device=streams.device)
+            out = self._xnorm_buf
+            self.ext.wide_read_rmsnorm(streams, logit.float().contiguous(),
+                                       weight.reshape(-1).contiguous(), out, N, float(eps))
+            return out
+        return self._rms_norm(self._wide_read(streams, logit), weight, eps)
+
     def _wide_write(self, streams: torch.Tensor, update: torch.Tensor,
                     write_logit: torch.Tensor, retention_logit: torch.Tensor,
                     max_forget: float) -> torch.Tensor:
         if (streams.dim() == 3 and streams.shape[0] == 1 and streams.shape[1] == 3
                 and streams.is_contiguous() and update.dim() == 2 and update.shape[0] == 1
-                and update.shape[1] == streams.shape[2] and streams.device.type == 'cuda'):
-            N = int(streams.shape[2])
-            out = torch.empty_like(streams)
+                and update.shape[1] == 3072 and streams.shape[2] == 3072
+                and streams.device.type == 'cuda'):
+            N = 3072
+            if not hasattr(self, '_stream_bufs'):
+                self._mid_buf = torch.empty((1, 3, 3072), dtype=torch.float32, device=streams.device)
+                self._ffn_buf = torch.empty((1, 3072), dtype=torch.float32, device=streams.device)
+                self._stream_bufs = [torch.empty((1, 3, 3072), dtype=torch.float32, device=streams.device)
+                                     for _ in range(2)]
+                self._stream_toggle = 0
+            out = self._stream_bufs[self._stream_toggle]
+            self._stream_toggle ^= 1
             self.ext.wide_write(streams, update.contiguous(), write_logit.float().contiguous(),
                                 retention_logit.float().contiguous(), out, N, float(max_forget))
             return out
         w = 2.0 * torch.sigmoid(write_logit.float())
         gamma = 1.0 - max_forget * torch.sigmoid(-retention_logit.float())
         return gamma.view(1, -1, 1) * streams + w.view(1, -1, 1) * update.unsqueeze(1)
+
+    def _wide_read_norm2(self, streams, logit1, weight1, logit2, weight2, eps):
+        if (streams.dim() == 3 and streams.shape[0] == 1 and streams.shape[1] == 3
+                and streams.is_contiguous() and streams.shape[2] == 3072
+                and streams.device.type == 'cuda'):
+            if not hasattr(self, '_xnorm_buf'):
+                self._xnorm_buf = torch.empty((1, 3072), dtype=torch.float32, device=streams.device)
+            if not hasattr(self, '_xnorm2_buf'):
+                self._xnorm2_buf = torch.empty((1, 3072), dtype=torch.float32, device=streams.device)
+            o1 = self._xnorm_buf; o2 = self._xnorm2_buf
+            self.ext.wide_read_rmsnorm2(
+                streams, logit1.float().contiguous(), weight1.reshape(-1).contiguous(),
+                logit2.float().contiguous(), weight2.reshape(-1).contiguous(),
+                o1, o2, 3072, float(eps))
+            return o1, o2
+        return (self._wide_read_norm(streams, logit1, weight1, eps),
+                self._wide_read_norm(streams, logit2, weight2, eps))
+
+    def _wide_write_read_norm(self, streams, update, wlogit, rlogit, flogit, weight,
+                              max_forget, eps):
+        if (streams.dim() == 3 and streams.shape[0] == 1 and streams.shape[1] == 3
+                and streams.is_contiguous() and update.dim() == 2 and update.shape[0] == 1
+                and update.shape[1] == 3072 and streams.shape[2] == 3072
+                and streams.device.type == 'cuda'):
+            N = 3072
+            if not hasattr(self, '_mid_buf'):
+                self._mid_buf = torch.empty((1, 3, 3072), dtype=torch.float32, device=streams.device)
+                self._ffn_buf = torch.empty((1, 3072), dtype=torch.float32, device=streams.device)
+                self._stream_bufs = [torch.empty((1, 3, 3072), dtype=torch.float32, device=streams.device)
+                                     for _ in range(2)]
+                self._stream_toggle = 0
+            out_s = self._mid_buf; out_n = self._ffn_buf
+            self.ext.wide_write_read_norm(
+                streams, update.contiguous(), wlogit.float().contiguous(),
+                rlogit.float().contiguous(), flogit.float().contiguous(),
+                weight.reshape(-1).contiguous(), out_s, out_n, N, float(max_forget), float(eps))
+            return out_s, out_n
+        mid = self._wide_write(streams, update, wlogit, rlogit, max_forget)
+        return mid, self._wide_read_norm(mid, flogit, weight, eps)
 
     def _rms_norm(self, x: torch.Tensor, weight: torch.Tensor, eps: float) -> torch.Tensor:
         if x.device.type == 'cuda' and (x.dim() == 1 or (x.dim() == 2 and x.shape[0] == 1)):
@@ -849,7 +938,11 @@ class NemoChonkEngine:
         if x.device.type == 'cuda' and x.dim() == 1:
             N = int(x.numel())
             xc = x.contiguous()
-            out = torch.empty_like(xc)
+            buf = getattr(self, '_relu_buf', None)
+            if buf is None or buf.numel() < N:
+                buf = torch.empty(max(N, 16384), dtype=torch.float32, device=x.device)
+                self._relu_buf = buf
+            out = buf[:N]
             self.ext.clamped_relu2(xc, out, N, float(clamp_scale))
             return out
         c = clamp_scale * torch.tanh(x.float() / clamp_scale)
@@ -878,7 +971,10 @@ class NemoChonkEngine:
         kind = e['kind']
         if kind == 'welq':
             if one_d:
-                out = self._linbuf(lay, rel, int(e['M']))
+                out = e.get('_out1d')
+                if out is None:
+                    out = torch.empty(int(e['M']), dtype=torch.float32, device=self.dev)
+                    e['_out1d'] = out
                 self._welq_linear_vec(e, x, out)
                 return out
             W = self._dequant_welq_fp32(e)
@@ -886,7 +982,10 @@ class NemoChonkEngine:
         if kind == 'int8':
             M, N = e['M'], e['N']
             if one_d:
-                out = self._linbuf(lay, rel, M)
+                out = e.get('_out1d')
+                if out is None:
+                    out = torch.empty(M, dtype=torch.float32, device=self.dev)
+                    e['_out1d'] = out
                 self.ext.int8_gemv(e['q'], e['scale'], x.contiguous(), out, M, N)
                 return out
             W = decode_int8_packed(e['q'], e['scale'].float(), out_device=self.dev).float()
@@ -894,7 +993,10 @@ class NemoChonkEngine:
         if kind == 'int6':
             M, N = e['M'], e['N']
             if one_d:
-                out = self._linbuf(lay, rel, M)
+                out = e.get('_out1d')
+                if out is None:
+                    out = torch.empty(M, dtype=torch.float32, device=self.dev)
+                    e['_out1d'] = out
                 self.ext.int6_gemv(e['payload'], e['scale'], x.contiguous(), out, M, N)
                 return out
             W = decode_int6_packed(e['payload'], e['scale'], out_device=self.dev).float()
@@ -905,7 +1007,10 @@ class NemoChonkEngine:
         M, N = e['M'], e['N']
         x = x.contiguous()
         xrot = self.xrot_buf[:N]
-        self.ext.prewht_sign(x, e['din'], xrot, 1, N, e['blk'])
+        key = (id(x), N)
+        if getattr(self, '_last_xrot_key', None) != key:
+            self.ext.prewht_sign(x, e['din'], xrot, 1, N, e['blk'])
+            self._last_xrot_key = key
         if out is None:
             out = torch.empty(M, dtype=torch.float32, device=self.dev)
         sk = e['splitk']
@@ -1103,13 +1208,22 @@ class NemoChonkEngine:
     # ------------------------------------------------------------ layer forward
     def _layer_step(self, lay, streams: torch.Tensor, pos: int) -> torch.Tensor:
         """T=1 layer forward FP32 matching welq.models.nemochonk (decoder_layer_forward)."""
+        self._last_xrot_key = None
         cfg = self.cfg
         spec = lay['spec']
         raw = lay['raw']
         eps = cfg.rms_norm_eps
         streams_pre = streams  # [1,3,H]
-        x_mix = self._rms_norm(self._wide_read(streams_pre, raw['attention_connection.reader.read_logit']),
-                               raw['attention_norm.weight'], eps)  # [1,H]
+        pre_sc = None
+        if spec['ffn_type'] == 'moe':
+            x_mix, pre_sc = self._wide_read_norm2(
+                streams_pre, raw['attention_connection.reader.read_logit'],
+                raw['attention_norm.weight'], raw['ffn.shortcut_moe_reader.read_logit'],
+                raw['ffn.shortcut_moe_pre_norm.weight'], eps)
+            pre_sc = pre_sc[0]
+        else:
+            x_mix = self._wide_read_norm(streams_pre, raw['attention_connection.reader.read_logit'],
+                                         raw['attention_norm.weight'], eps)  # [1,H]
         if spec['mixer_type'] == 'gdp':
             xi = x_mix[0]
             q0 = self._linear(lay, 'mixer.q_proj.weight', xi)
@@ -1118,7 +1232,9 @@ class NemoChonkEngine:
             z = self._linear(lay, 'mixer.o_gate_proj.weight', xi)
             a = self._linear(lay, 'mixer.decay_proj.weight', xi)
             b = self._linear(lay, 'mixer.beta_proj.weight', xi)
-            u0 = torch.empty(DO, dtype=torch.float32, device=self.dev)
+            if not hasattr(self, '_u0_buf'):
+                self._u0_buf = torch.empty(DO, dtype=torch.float32, device=self.dev)
+            u0 = self._u0_buf
             lb = cfg.gdp_decay_lower_bound if cfg.gdp_decay_lower_bound is not None else -1e30
             self.ext.gdp_step(q0, k0, v0, z, a, b, lay['w_conv'], lay['conv_state'],
                               raw['mixer.A_log'], raw['mixer.dt_bias'], raw['mixer.o_norm'],
@@ -1152,90 +1268,167 @@ class NemoChonkEngine:
                                      lay['vsc'] if lay['vsc'] is not None else self._empty_f32,
                                      keep, self.attn_buf, kv_len, self.kv_mode)
             u_mix = self._linear(lay, 'mixer.o_proj.weight', self.attn_buf).unsqueeze(0)
-        streams_mid = self._wide_write(
+        if spec['ffn_type'] == 'none':
+            streams_mid = self._wide_write(
+                streams_pre, u_mix,
+                raw['attention_connection.writer.write_logit'],
+                raw['attention_connection.writer.retention_logit'],
+                cfg.wide_residual_max_forget)
+            return streams_mid
+        streams_mid, x_ffn = self._wide_write_read_norm(
             streams_pre, u_mix,
             raw['attention_connection.writer.write_logit'],
             raw['attention_connection.writer.retention_logit'],
-            cfg.wide_residual_max_forget)
-        if spec['ffn_type'] == 'none':
-            return streams_mid
-        x_ffn = self._rms_norm(self._wide_read(streams_mid, raw['ffn_connection.reader.read_logit']),
-                               raw['ffn_norm.weight'], eps)
+            raw['ffn_connection.reader.read_logit'], raw['ffn_norm.weight'],
+            cfg.wide_residual_max_forget, eps)
         if spec['ffn_type'] == 'dense':
             h = self._clamped_relu2(self._linear(lay, 'ffn.w1.weight', x_ffn[0]), cfg.squared_relu_tanh_clamp_scale)
             u_ffn = self._linear(lay, 'ffn.w2.weight', h).unsqueeze(0)
         else:
-            u_ffn = self._moe_step(lay, streams_pre, x_ffn[0])
+            u_ffn = self._moe_step(lay, streams_pre, x_ffn[0], x_sc=pre_sc)
         return self._wide_write(
             streams_mid, u_ffn,
             raw['ffn_connection.writer.write_logit'],
             raw['ffn_connection.writer.retention_logit'],
             cfg.wide_residual_max_forget)
 
-    def _moe_step(self, lay, streams_pre: torch.Tensor, x_ffn: torch.Tensor) -> torch.Tensor:
+    def _moe_step(self, lay, streams_pre: torch.Tensor, x_ffn: torch.Tensor, x_sc=None) -> torch.Tensor:
         cfg = self.cfg; raw = lay['raw']; eps = cfg.rms_norm_eps
-        x_sc = self._rms_norm(self._wide_read(streams_pre, raw['ffn.shortcut_moe_reader.read_logit']),
-                              raw['ffn.shortcut_moe_pre_norm.weight'], eps)[0]
+        if x_sc is None:
+            x_sc = self._wide_read_norm(streams_pre, raw['ffn.shortcut_moe_reader.read_logit'],
+                                        raw['ffn.shortcut_moe_pre_norm.weight'], eps)[0]
         router_logits = F.linear(x_sc, raw['ffn.gate.weight'])
-        router_scores = torch.sigmoid(router_logits)
-        sel = router_scores + raw['ffn.router_biases']
-        topk_idx = torch.topk(sel, k=cfg.moe_num_experts_per_tok, dim=-1).indices
-        topk_w = torch.gather(router_scores, dim=-1, index=topk_idx)
-        topk_w = (topk_w / topk_w.sum(dim=-1, keepdim=True).clamp_min(1e-20)) * cfg.moe_routed_scale
         z_in = self._linear(lay, 'ffn.routed_expert_down_proj.weight', x_sc)  # [768]
-        ids_gpu = topk_idx
-        ids = [int(x) for x in ids_gpu.tolist()]
-        wts = topk_w.tolist()
+        if not hasattr(self, '_route_ids_pin'):
+            self._route_ids_pin = torch.empty(10, dtype=torch.int64).pin_memory()
+            self._route_wts_pin = torch.empty(10, dtype=torch.float32).pin_memory()
+            self._route_evt = torch.cuda.Event()
+            self._route_ids_gpu = torch.empty(10, dtype=torch.int64, device=self.dev)
+            self._route_wts_gpu = torch.empty(10, dtype=torch.float32, device=self.dev)
+        self.ext.router_topk10(router_logits, raw['ffn.router_biases'],
+                               self._route_ids_gpu, self._route_wts_gpu,
+                               float(cfg.moe_routed_scale))
+        self._route_ids_pin.copy_(self._route_ids_gpu, non_blocking=True)
+        self._route_wts_pin.copy_(self._route_wts_gpu, non_blocking=True)
+        self._route_evt.record()
+        self._route_evt.synchronize()
+        ids = [int(x) for x in self._route_ids_pin.tolist()]
+        wts = [float(x) for x in self._route_wts_pin.tolist()]
         packed_offsets = None
         if self._offload_active:
             packed_offsets, _prep = self.offload.prepare_decode_layer(lay['L'], ids)
-        # reference iterates unique experts in sorted order
-        pairs = sorted(zip(ids, wts, range(len(ids))), key=lambda z: z[0])
-        # In rare duplicate-id case accumulate weights per eid
-        if not hasattr(self, '_z_acc'):
-            self._z_acc = torch.empty(768, dtype=torch.float32, device=self.dev)
-        z_acc = self._z_acc
-        # group by eid preserving sorted order
-        seen = {}
-        for eid, wt, slot in pairs:
-            seen.setdefault(eid, []).append((wt, slot))
-        # exp155: prewht(z_in) ONCE per MoE layer (all w1 experts share N=768 signs/blk)
+        # unique-expert fast path (top-10 ids almost always distinct)
+        if len(set(ids)) == len(ids):
+            exp_list = [(eid, float(wts[i]), i) for i, eid in enumerate(ids)]
+        else:
+            pairs = sorted(zip(ids, wts, range(len(ids))), key=lambda z: z[0])
+            seen = {}
+            for eid, wt, slot in pairs:
+                seen.setdefault(eid, []).append((wt, slot))
+            exp_list = [(eid, sum(w for w, _ in seen[eid]), seen[eid][0][1])
+                        for eid in sorted(seen)]
+        if not hasattr(self, '_moe_h'):
+            max_sk1 = max(int(c['w1']['sk1']) for c in self.scan['combos'])
+            max_sk2 = max(int(c['w2']['sk1']) for c in self.scan['combos'])
+            self._moe_max_sk1 = max_sk1; self._moe_max_sk2 = max_sk2
+            self._moe_h = torch.empty((10, 4096), dtype=torch.float32, device=self.dev)
+            self._moe_xrot2 = torch.empty((10, 4096), dtype=torch.float32, device=self.dev)
+            self._moe_y = torch.empty((10, 768), dtype=torch.float32, device=self.dev)
+            self._moe_part1 = torch.empty((10, max_sk1, 4096), dtype=torch.float32, device=self.dev)
+            self._moe_part2 = torch.empty((10, max_sk2, 768), dtype=torch.float32, device=self.dev)
+            self._moe_h_base = self._moe_h.data_ptr()
+            self._moe_x2_base = self._moe_xrot2.data_ptr()
+            self._moe_y_base = self._moe_y.data_ptr()
+            self._moe_p1_base = self._moe_part1.data_ptr()
+            self._moe_p2_base = self._moe_part2.data_ptr()
+            self._moe_p1_stride = max_sk1 * 4096 * 4
+            self._moe_p2_stride = max_sk2 * 768 * 4
+            self._moe_zr = torch.empty(768, dtype=torch.float32, device=self.dev)
         if not hasattr(self, '_xrot_w1'):
             self._xrot_w1 = torch.empty(4096, dtype=torch.float32, device=self.dev)
+            self._xrot_w1_ptr = int(self._xrot_w1.data_ptr())
         xrot_w1 = self._xrot_w1[:768]
         self.ext.prewht_sign(z_in.contiguous(), self.signs[768], xrot_w1, 1, 768, 256)
-        if not hasattr(self, '_dec_h'):
-            self._dec_h = torch.empty(4096, dtype=torch.float32, device=self.dev)
-        first_eid = True
-        for eid in sorted(seen):
-            wt_sum = sum(w for w, _ in seen[eid])
-            slot0 = seen[eid][0][1]
-            pv1 = self._expert_packed_view_decode(lay, 'w1', eid, packed_offsets[slot0]) \
-                if self._offload_active else None
-            pv2 = self._expert_packed_view_decode(lay, 'w2', eid, packed_offsets[slot0]) \
-                if self._offload_active else None
-            if pv1 is None: pv1 = self._expert_packed_view_prefill(lay, 'w1', eid)
-            if pv2 is None: pv2 = self._expert_packed_view_prefill(lay, 'w2', eid)
-            meta1 = self._expert_meta(lay, 'w1', eid)
-            meta2 = self._expert_meta(lay, 'w2', eid)
-            r1 = int(self.scan['rates_of_layer'][self.scan['layer_to_moe'][lay['L']], eid])
-            combo = self.scan['combos'][r1]
-            wm1 = combo['w1']; wm2 = combo['w2']
-            M1, N1 = int(meta1['M']), int(meta1['N']); sk1 = int(wm1['sk1']); grid1 = int(wm1['grid1'])
-            M2, N2 = int(meta2['M']), int(meta2['N']); sk2 = int(wm2['sk1']); grid2 = int(wm2['grid1'])
-            h = self._dec_h[:M1]
-            self.ext.nemo_lds64_w1_act(pv1, meta1['su'], xrot_w1, meta1['sv'], meta1['dout'],
-                                       h, self.partials[:sk1 * M1], meta1['tab'],
-                                       meta1['k'], meta1['L'], M1, N1, sk1, grid1,
-                                       float(cfg.squared_relu_tanh_clamp_scale))
-            # prewht for w2 (same din/blk all experts) then fused weighted epilogue-accumulate
-            self.ext.prewht_sign(h.contiguous(), meta2['din'], self.xrot_buf[:N2], 1, N2, int(meta2['blk']))
-            self.ext.nemo_lds64_w2_acc(pv2, meta2['su'], self.xrot_buf[:N2], meta2['sv'], meta2['dout'],
-                                       z_acc, self.partials[:sk2 * M2], meta2['tab'],
-                                       meta2['k'], meta2['L'], M2, N2, sk2, grid2, float(wt_sum),
-                                       0 if first_eid else 1)
-            first_eid = False
-        zr = self._rms_norm(z_acc, raw['ffn.routed_expert_norm.weight'], eps)
+        xrot_w1_ptr = self._xrot_w1_ptr
+        moe_li = self.scan['layer_to_moe'][lay['L']]
+        st_cache = lay.get('_moe_st')
+        if st_cache is None:
+            st_cache = [None] * 512; lay['_moe_st'] = st_cache
+        base_cache_ptr = int(self.offload.cache_words.data_ptr()) if self._offload_active else 0
+        items = []
+        for eid, wt_val, slot0 in exp_list:
+            stt = st_cache[eid]
+            if stt is None:
+                m1 = self._expert_meta(lay, 'w1', eid)
+                m2 = self._expert_meta(lay, 'w2', eid)
+                r = int(self.scan['rates_of_layer'][moe_li, eid])
+                combo = self.scan['combos'][r]
+                w1m = combo['w1']; w2m = combo['w2']
+                stt = (r, int(m1['k']), int(m1['L']), int(m1['M']), int(m1['N']),
+                       int(w1m['sk1']), int(w1m['grid1']),
+                       int(m1['su'].data_ptr()), int(m1['sv'].data_ptr()),
+                       int(m1['dout'].data_ptr()), m1['tab'],
+                       int(m2['k']), int(m2['L']), int(m2['M']), int(m2['N']),
+                       int(w2m['sk1']), int(w2m['grid1']),
+                       int(m2['su'].data_ptr()), int(m2['sv'].data_ptr()),
+                       int(m2['dout'].data_ptr()), m2['tab'],
+                       int(m2['din'].data_ptr()), int(m2['blk']))
+                st_cache[eid] = stt
+            if self._offload_active:
+                goff, doff = packed_offsets[slot0]
+                pv1_ptr = base_cache_ptr + int(goff) * 4
+                pv2_ptr = base_cache_ptr + int(doff) * 4
+            else:
+                pv1 = self._expert_packed_view_prefill(lay, 'w1', eid)
+                pv2 = self._expert_packed_view_prefill(lay, 'w2', eid)
+                pv1_ptr = int(pv1.data_ptr()); pv2_ptr = int(pv2.data_ptr())
+            items.append((eid, float(wt_val), slot0, stt, pv1_ptr, pv2_ptr))
+        rate_groups = {}
+        for it in items:
+            rate_groups.setdefault(it[3][0], []).append(it)
+        ordered = []; groups = []
+        for rate in sorted(rate_groups):
+            zoff = len(ordered); grp = rate_groups[rate]
+            ordered.extend(grp); groups.append((zoff, len(grp), rate))
+        n_exp = len(ordered)
+        h_base = self._moe_h_base; x2_base = self._moe_x2_base; y_base = self._moe_y_base
+        p1_base = self._moe_p1_base; p2_base = self._moe_p2_base
+        p1_stride = self._moe_p1_stride; p2_stride = self._moe_p2_stride
+        if '_moe_desc_t' not in lay:
+            dt = torch.zeros((16, 16), dtype=torch.int64).pin_memory()
+            lay['_moe_desc_t'] = dt; lay['_moe_desc_np'] = dt.numpy()
+        arr = lay['_moe_desc_np']
+        for slot, it in enumerate(ordered):
+            stt = it[3]; rank = it[2]
+            row = arr[slot]
+            row[0] = it[4]; row[1] = stt[8]; row[2] = xrot_w1_ptr
+            row[3] = p1_base + rank * p1_stride; row[4] = stt[7]; row[5] = stt[9]
+            row[6] = h_base + rank * 16384
+            row[8] = it[5]; row[9] = stt[18]; row[10] = x2_base + rank * 16384
+            row[11] = p2_base + rank * p2_stride; row[12] = stt[17]; row[13] = stt[19]
+            row[14] = y_base + rank * 3072
+        desc_gpu = lay['_moe_desc_t']
+        clamp = float(cfg.squared_relu_tanh_clamp_scale)
+        for zoff, ng, rate in groups:
+            st0 = ordered[zoff][3]
+            self.ext.nemo_lds64_row_batched(desc_gpu, zoff, 0, ng, st0[1], st0[2],
+                                            st0[3], st0[4], st0[5], st0[6], st0[10])
+            self.ext.nemo_lds64_w1_epi_batched(desc_gpu, zoff, ng, st0[3], st0[5], clamp)
+        st0 = ordered[0][3]
+        self.ext.prewht_batched_w2(desc_gpu, n_exp, self.signs[4096], st0[14], st0[22])
+        for zoff, ng, rate in groups:
+            st0 = ordered[zoff][3]
+            self.ext.nemo_lds64_row_batched(desc_gpu, zoff, 8, ng, st0[11], st0[12],
+                                            st0[13], st0[14], st0[15], st0[16], st0[20])
+            self.ext.nemo_lds64_w2_epi_batched(desc_gpu, zoff, ng, st0[13], st0[15])
+        norm_w = lay.get('_moe_norm_w_flat')
+        if norm_w is None:
+            norm_w = raw['ffn.routed_expert_norm.weight'].reshape(-1).contiguous()
+            lay['_moe_norm_w_flat'] = norm_w
+        self.ext.moe_reduce_rmsnorm_batched(desc_gpu, n_exp, 768, norm_w,
+                                            self._moe_zr, float(eps),
+                                            [it[1] for it in ordered])
+        zr = self._moe_zr
         u_routed = self._linear(lay, 'ffn.routed_expert_up_proj.weight', zr)
         hsh = self._clamped_relu2(self._linear(lay, 'ffn.shared_w1.weight', x_ffn),
                                   cfg.squared_relu_tanh_clamp_scale)
@@ -1253,8 +1446,8 @@ class NemoChonkEngine:
             streams = self._layer_step(lay, streams, pos_here)
         self.pos += 1
         if compute_logits:
-            hidden = self._rms_norm(self._wide_read(streams, self.readout_logit),
-                                    self.final_norm, self.cfg.rms_norm_eps)  # [1,H]
+            hidden = self._wide_read_norm(streams, self.readout_logit,
+                                          self.final_norm, self.cfg.rms_norm_eps)  # [1,H]
             out = torch.empty(VOCAB, dtype=torch.float32, device=self.dev)
             self.ext.int6_gemv(self.lm_payload, self.lm_scales,
                                hidden[0].contiguous(), out, VOCAB, HIDDEN)
