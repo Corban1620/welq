@@ -38,7 +38,8 @@ class NemoChonkServer:
             offload_cpu_threads=oc.cpu_threads, prefill_head_alias=oc.prefill_head_alias,
             engram_direct_io=oc.engram_direct_io, offload_experts=oc.experts_path,
             offload_admit_margin=oc.admit_margin, offload_policy=oc.policy,
-            tokenizer_dir=getattr(args, 'model_dir', None) or None)
+            tokenizer_dir=getattr(args, 'model_dir', None) or None,
+            lookup=bool(getattr(args, 'lookup', False)))
         self.eng.reset_state()
         self.eng.capture_graph()
         self.eng.reset_state()
@@ -60,6 +61,8 @@ class NemoChonkServer:
             raise ValueError(f'prompt {len(ids)} tokens > max_ctx {self.eng.max_ctx}')
         gen = self._generator(temperature, seed)
         logits = prompt_logits(self.eng, ids)
+        if self.eng.lookup_engine is not None:
+            self.eng.lookup_reset(ids)
         cur = sample_tok(logits, temperature, top_p, top_k, gen)
         eos = int(getattr(self.tok, 'eos_token_id', None) or 2)
         for i in range(int(max_tokens)):
@@ -68,6 +71,8 @@ class NemoChonkServer:
             yield cur
             if i + 1 >= int(max_tokens):
                 return
+            if self.eng.lookup_engine is not None:
+                self.eng.lookup_append([cur])
             self.eng.step(cur, use_graph=self.eng.captured)
             cur = sample_tok(self.eng.logits, temperature, top_p, top_k, gen)
 
@@ -80,6 +85,8 @@ class NemoChonkServer:
             kv_dtype=self.args.kv_dtype, max_ctx=int(self.args.max_ctx),
             offload_mode=self.eng.offload_mode,
             offload=st, adaptive_hit_pct=st.get('adaptive_hit_pct', 0.0),
+            lookup_enabled=bool(self.eng.lookup_engine is not None),
+            lookup_stats=self.eng.lookup_stats(),
             n_hits=st.get('n_hits', 0), n_misses=st.get('n_misses', 0),
             vram=vram, vram_gib=vram.get('alloc'), peak_vram_gib=vram.get('peak_reserved'),
             rss_gib=st.get('rss_gib'), load_s=self.load_s, ready=True)

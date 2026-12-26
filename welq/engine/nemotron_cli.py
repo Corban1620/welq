@@ -122,7 +122,7 @@ def run_main(argv=None):
                          offload=oc.mode, vram_budget_gb=oc.vram_budget_gb,
                          ram_budget_gb=oc.ram_budget_gb, offload_cpu_threads=oc.cpu_threads,
                          offload_experts=oc.experts_path, offload_admit_margin=oc.admit_margin,
-                         offload_policy=oc.policy)
+                         offload_policy=oc.policy, lookup=bool(getattr(a, 'lookup', False)))
     eng.capture_graph(); eng.reset_state()
     out = generate_text(eng, tok, ids, a.max_tokens, a.temperature, a.top_p, a.top_k,
                         stop_ids={int(getattr(tok, 'eos_token_id', 11) or 11)})
@@ -199,6 +199,7 @@ def serve_main(argv=None):
     ap.add_argument('--host', default='127.0.0.1')
     ap.add_argument('--port', type=int, default=8080)
     ap.add_argument('--max-ctx', type=int, default=8192)
+    ap.add_argument('--lookup', action='store_true', help='Enable exp152 universal suffix lookup hooks')
     from welq.engine.offload.config import add_offload_args, config_from_args
     add_offload_args(ap)
     a = ap.parse_args(argv)
@@ -208,7 +209,7 @@ def serve_main(argv=None):
                          offload=oc.mode, vram_budget_gb=oc.vram_budget_gb,
                          ram_budget_gb=oc.ram_budget_gb, offload_cpu_threads=oc.cpu_threads,
                          offload_experts=oc.experts_path, offload_admit_margin=oc.admit_margin,
-                         offload_policy=oc.policy)
+                         offload_policy=oc.policy, lookup=bool(getattr(a, 'lookup', False)))
     eng.capture_graph(); eng.reset_state()
     class Srv:
         pass
@@ -223,7 +224,9 @@ def serve_main(argv=None):
         def do_GET(self):
             if self.path.split('?')[0] in ('/health', '/v1/models'):
                 self._json(200, {'status': 'ok', 'model': 'nemotron-cascade3-30b-welq',
-                                 'max_ctx': a.max_ctx, 'vision_enabled': False})
+                                 'max_ctx': a.max_ctx, 'vision_enabled': False,
+                                 'lookup_enabled': bool(eng.lookup_engine is not None),
+                                 'lookup_stats': eng.lookup_stats()})
             else:
                 self._json(404, {'error': 'not found'})
         def do_POST(self):

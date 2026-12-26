@@ -353,7 +353,7 @@ class NemoChonkEngine:
                  offload_cpu_threads=0, prefill_head_alias=False, engram_direct_io=False,
                  offload_experts=None, offload_admit_margin=0.0, offload_policy=None,
                  build_dir=None, kernel_build_dir=None, gemv_build_root=None,
-                 tokenizer_dir=None, prefill_chunk_size=2048, **kwargs):
+                 tokenizer_dir=None, prefill_chunk_size=2048, lookup=None, **kwargs):
         t0 = time.time()
         self.ckpt = Path(ckpt_dir)
         self.verbose = bool(verbose)
@@ -527,8 +527,30 @@ class NemoChonkEngine:
             print(f'[nemochonk_engine] ready {time.time()-t0:.1f}s vram '
                   f'{torch.cuda.memory_allocated()/2**30:.2f} GiB reserved '
                   f'{torch.cuda.memory_reserved()/2**30:.2f} GiB rss {_rss_gib():.2f} GiB', flush=True)
+        self.lookup_engine = None
+        if lookup:
+            from .lookup import LookupEngine
+            self.lookup_engine = LookupEngine(mode='on' if lookup in (True, 'on') else 'auto',
+                                             offloaded=bool(self._offload_active))
         self.load_s = round(time.time() - t0, 2)
         self.reset_state()
+
+    # universal lookup history hooks (exp152; no-hijack when not used by a spec session)
+    def lookup_reset(self, ids):
+        if self.lookup_engine is not None:
+            self.lookup_engine.reset(ids)
+        return self.lookup_engine
+
+    def lookup_append(self, ids):
+        if self.lookup_engine is not None:
+            self.lookup_engine.append(ids)
+
+    def lookup_propose(self, pending, neural_draft=None, max_k=None):
+        if self.lookup_engine is None: return None
+        return self.lookup_engine.propose(int(pending), neural_draft=neural_draft, max_k=max_k)
+
+    def lookup_stats(self):
+        return None if self.lookup_engine is None else self.lookup_engine.stats()
 
     # ------------------------------------------------------------------ scan
     def _prescan(self, layer_infos: List[dict]) -> dict:

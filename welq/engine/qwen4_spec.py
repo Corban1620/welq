@@ -26,8 +26,9 @@ class Qwen4SpecSession:
         self.suffix = None
         self._seq = []
         if self.suffix_draft:
-            from .suffix_draft import SuffixDrafter
-            self.suffix = SuffixDrafter(max_k=self.kmax)
+            from .lookup import LookupEngine
+            self.suffix = LookupEngine(mode='on', base_width=self.kmax, abs_width=self.kmax,
+                                       burst_width=self.kmax, offloaded=False)
         self._fixed = (self.conf_thresh is None and not self.suffix_draft)
         self.M = self.K + 1
         self.verbose = verbose
@@ -424,9 +425,9 @@ class Qwen4SpecSession:
         mtp.tok_id.fill_(int(self.pending))
         suffix_used = False; drafts = None; h_before = None
         if self.suffix is not None:
-            sd = self.suffix.lookup(list(self._seq) + [int(self.pending)], max_k=self.kmax)
+            sd = self.suffix.propose(int(self.pending), max_k=self.kmax)
             if sd:
-                drafts = sd; suffix_used = True
+                drafts = list(sd.tokens); suffix_used = True
         if drafts is None:
             if self._defer_tokens:
                 self._flush_deferred_mtp_front()
@@ -454,9 +455,8 @@ class Qwen4SpecSession:
                                    verify_h_m=ver.h_m, sync=True)
         mtp_ms = (time.perf_counter() - t2) * 1000.0
         self.pending = bonus
-        if suffix_used and int(r['accepted_drafts']) * 2 < int(Kd) and self.suffix is not None:
-            self.suffix.penalize()
         if self.suffix is not None:
+            self.suffix.update_round(accepted=int(r['accepted_drafts']), proposed=int(Kd))
             self.suffix.append(emitted)
             self._seq.extend(emitted)
         rec = dict(accepted_drafts=int(r['accepted_drafts']), emitted=len(emitted),
@@ -481,9 +481,9 @@ class Qwen4SpecSession:
         mtp.tok_id.fill_(int(self.pending))
         suffix_used = False; drafts = None; h_before = None
         if self.suffix is not None:
-            sd = self.suffix.lookup(list(self._seq) + [int(self.pending)], max_k=self.kmax)
+            sd = self.suffix.propose(int(self.pending), max_k=self.kmax)
             if sd:
-                drafts = sd; suffix_used = True
+                drafts = list(sd.tokens); suffix_used = True
         if drafts is None:
             if self._defer_tokens:
                 self._flush_deferred_mtp_front()
@@ -534,8 +534,7 @@ class Qwen4SpecSession:
             self._defer_mtp_front(tokens[:len(emitted)], h_before, ver)
             mtp_ms = (time.perf_counter() - t2) * 1000.0
             self.pending = bonus
-            if r * 2 < Kd:
-                self.suffix.penalize()
+            self.suffix.update_round(accepted=int(r), proposed=int(Kd))
             self.suffix.append(emitted); self._seq.extend(emitted)
             rec = dict(accepted_drafts=int(r), emitted=len(emitted), bonus=bonus,
                        rollback=bool(commit_res['rollback']), sampled=True,

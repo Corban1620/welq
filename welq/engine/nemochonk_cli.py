@@ -190,6 +190,7 @@ def serve_main(argv=None):
     ap.add_argument('--kv-dtype', choices=['bf16', 'fp8', 'int4', 'fp32'], default='bf16')
     ap.add_argument('--default-max-tokens', type=int, default=512)
     ap.add_argument('--max-tokens', type=int, default=4096)
+    ap.add_argument('--lookup', action='store_true', help='Enable exp152 universal suffix lookup hooks')
     add_offload_args(ap)
     a, _unknown = ap.parse_known_args(argv)
     return run_nemochonk_server(a)

@@ -1,0 +1,5 @@
+{"gate": "attention_ns64 iff pos>=16384", "kind": "step0_gate_source152", "source_gate_present": true}
+{"abs_delta_pct": 9.918, "baseline_tok_s": 120.65, "ctx": 128, "faster_than_baseline": true, "kind": "step0_cascade152", "pass_le_1pct": true, "peak_alloc_gib": 12.2798, "peak_reserved_gib": 12.377, "regression_pct": -9.918, "tok_s": 132.62, "tokens": 128, "wall_s": 0.9652}
+{"abs_delta_pct": 9.874, "baseline_tok_s": 118.89, "ctx": 2048, "faster_than_baseline": true, "kind": "step0_cascade152", "pass_le_1pct": true, "peak_alloc_gib": 12.2798, "peak_reserved_gib": 12.377, "regression_pct": -9.874, "tok_s": 130.63, "tokens": 128, "wall_s": 0.9799}
+{"abs_delta_pct": 9.525, "baseline_tok_s": 114.75, "ctx": 8192, "faster_than_baseline": true, "kind": "step0_cascade152", "pass_le_1pct": true, "peak_alloc_gib": 12.2798, "peak_reserved_gib": 12.377, "regression_pct": -9.525, "tok_s": 125.68, "tokens": 128, "wall_s": 1.0185}
+{"gate_mode": "ns64@>=16K; ns32@<16K", "kind": "step0_summary152", "note": "regression_pct=(baseline-new)/baseline*100; negative means faster; <=1% gate passes", "pass_all": true, "worst_abs_delta_pct": 9.918, "worst_regression_pct": -9.525}

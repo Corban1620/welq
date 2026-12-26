@@ -1658,6 +1658,7 @@ def main(argv=None):
     ap.add_argument('--vision', action='store_true', help='Enable shared Qwen4 vision tower for image_url inputs')
     ap.add_argument('--vision-path', default=None, help='Path to shared vision_welq.pt/.safetensors')
     ap.add_argument('--vision-cpu-offload', action='store_true', help='Keep vision tower in pinned host RAM and stage to GPU only during image encode')
+    ap.add_argument('--lookup', action='store_true', help='Enable exp152 shared zero-VRAM suffix lookup hooks')
     ap.add_argument('--chunk-size', '--prefill-chunk', dest='chunk_size', type=int, default=256)
     ap.add_argument('--mtp', action='store_true', help='Enable native MTP speculative decoding')
     ap.add_argument('--mtp-path', default=None,

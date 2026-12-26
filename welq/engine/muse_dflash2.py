@@ -460,8 +460,15 @@ class MuseDFlash2:
 
 
 class MuseDFlashSession:
-    def __init__(self, engine, dflash, spec_mode='dflash2', dspark_thresh=None, max_draft=7):
+    def __init__(self, engine, dflash, spec_mode='dflash2', dspark_thresh=None, max_draft=7,
+                 lookup=None):
         self.eng = engine; self.dflash = dflash
+        self.lookup = None
+        if lookup:
+            from .lookup import LookupEngine
+            self.lookup = lookup if isinstance(lookup, LookupEngine) else LookupEngine(
+                mode='on', base_width=min(int(max_draft), 8), abs_width=min(int(max_draft), 8),
+                burst_width=min(int(max_draft), 8), offloaded=False)
         self.spec_mode = spec_mode
         self.dspark_thresh = None if dspark_thresh is None else float(dspark_thresh)
         self.max_draft = int(max_draft)
@@ -480,6 +487,8 @@ class MuseDFlashSession:
         self.pos = 0
         self._seq = []
         self.pending = None
+        if self.lookup is not None:
+            self.lookup.reset([])
 
     def _sample_rows(self, logits_rows, temperature, top_p, top_k, generator):
         if temperature is None or float(temperature) <= 0.0:
@@ -559,6 +568,8 @@ class MuseDFlashSession:
         self.pos = T
         self.prompt_ids = ids
         self._seq = list(ids)
+        if self.lookup is not None:
+            self.lookup.reset(ids)
         return self.pending
 
     def prefill(self, ids, chunk_size=256, sync=True, **kw):
@@ -568,14 +579,25 @@ class MuseDFlashSession:
     def step(self, temperature=0.0, top_p=0.95, top_k=0, generator=None):
         t0 = time.perf_counter()
         pending = int(self.pending); pos0 = self.pos
-        drafts_all, confs = self.dflash.draft(pending, pos0)
-        draft_ms = self.dflash.last_draft_ms
-        thresh = self.dspark_thresh if self.spec_mode == 'dflash2' else None
-        if self.spec_mode == 'dflash2' and thresh is not None:
-            K = self.dflash.select_k(confs, thresh, self.max_draft)
+        suffix_source = None
+        # NSTRONG first (no neural cost); if none, run neural drafter then allow AGREE
+        li = self.lookup.propose(pending) if self.lookup is not None else None
+        df_drafts = None; confs = None; draft_ms = 0.0; K = 0
+        if li is None:
+            df_drafts, confs = self.dflash.draft(pending, pos0)
+            draft_ms = self.dflash.last_draft_ms
+            if self.lookup is not None:
+                li = self.lookup.propose(pending, neural_draft=df_drafts)
+        if li is not None:
+            drafts = list(li.tokens)[:max(1, min(int(self.max_draft), 7))]
+            K = len(drafts); suffix_source = li.fused
         else:
-            K = self.max_draft
-        drafts = drafts_all[:K]
+            thresh = self.dspark_thresh if self.spec_mode == 'dflash2' else None
+            if self.spec_mode == 'dflash2' and thresh is not None:
+                K = self.dflash.select_k(confs, thresh, self.max_draft)
+            else:
+                K = self.max_draft
+            drafts = df_drafts[:K]
         inputs = [pending] + drafts
         M = len(inputs)
         self.eng.batch_forward(inputs, pos0)
@@ -586,6 +608,9 @@ class MuseDFlashSession:
                 acc += 1; continue
             P = r + 1; bonus = samples[r]; break
         emitted = inputs[:P]
+        if self.lookup is not None:
+            self.lookup.update_round(accepted=acc, proposed=K)
+            self.lookup.append(emitted)
         self.eng.commit_mr_batch(pos0, P)
         if self.eng.capture_taps:
             taps = self.eng.mr_tap[:, :P].permute(1, 0, 2).contiguous()
@@ -595,9 +620,10 @@ class MuseDFlashSession:
         self.pending = int(bonus)
         self._seq.extend(emitted)
         rec = dict(accepted_drafts=acc, emitted=len(emitted), bonus=int(bonus), K_drafted=K,
-                   M=M, rows_batch=P, conf=float(confs[K - 1]), draft_ms=round(draft_ms, 4),
+                   M=M, rows_batch=P, conf=(float(confs[K - 1]) if confs is not None else 1.0), draft_ms=round(draft_ms, 4),
                    step_ms=round((time.perf_counter() - t0) * 1000.0, 4),
-                   tau=len(emitted), spec_mode=self.spec_mode, sampled=bool(temperature and temperature > 0))
+                   tau=len(emitted), spec_mode=self.spec_mode, sampled=bool(temperature and temperature > 0),
+                   suffix_source=suffix_source)
         self.stats.append(rec)
         return emitted, rec
 

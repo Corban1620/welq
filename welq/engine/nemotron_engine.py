@@ -30,7 +30,7 @@ class NemotronEngine:
                  verbose=False, kv_dtype='fp32', offload='none', vram_budget_gb=None,
                  ram_budget_gb=None, offload_cpu_threads=0, prefill_head_alias=False,
                  engram_direct_io=False, offload_experts=None, offload_admit_margin=0.0,
-                 offload_policy=None):
+                 offload_policy=None, lookup=None):
         self.ckpt = Path(ckpt_dir)
         self.wcfg = json.load(open(self.ckpt / 'welq_config.json'))
         self.cfg = NemotronConfig.from_json(self.ckpt / 'welq_config.json') if False else NemotronConfig(**{})
@@ -334,7 +334,29 @@ class NemotronEngine:
                 self._offload_store, self._nem_up_offs, self._nem_dn_offs, reserved,
                 verbose=verbose, log=(lambda x: print(x, flush=True)))
             self._offload_store = None
+        self.lookup_engine = None
+        if lookup:
+            from .lookup import LookupEngine
+            self.lookup_engine = LookupEngine(mode='on' if lookup in (True, 'on') else 'auto',
+                                             offloaded=bool(self.offload is not None))
         self.load_s = time.time() - t0
+
+    # exp152 universal lookup history hooks (no-hijack K=0; M=2..4 verification hook)
+    def lookup_reset(self, ids):
+        if self.lookup_engine is not None:
+            self.lookup_engine.reset(ids)
+        return self.lookup_engine
+
+    def lookup_append(self, ids):
+        if self.lookup_engine is not None:
+            self.lookup_engine.append(ids)
+
+    def lookup_propose(self, pending, neural_draft=None, max_k=None):
+        if self.lookup_engine is None: return None
+        return self.lookup_engine.propose(int(pending), neural_draft=neural_draft, max_k=max_k)
+
+    def lookup_stats(self):
+        return None if self.lookup_engine is None else self.lookup_engine.stats()
 
     def _spine_linear(self, e, d, name, x, out, M, N, add_to=None):
         fmt = d['spine_fmt'][name]
@@ -387,7 +409,10 @@ class NemotronEngine:
                     e.attention_int4(self.qbuf, d['kc'], d['vc'], d['ks'], d['vs'], self.attnbuf, self.pos_buf, self.max_ctx)
                 else:
                     e.kv_append(self.kbuf, self.vbuf, d['kc'], d['vc'], self.pos_buf, self.max_ctx)
-                    e.attention_ns64(self.qbuf, d['kc'], d['vc'], self.attnbuf, self.attn_part, self.attn_m, self.attn_l, self.pos_buf, self.max_ctx)
+                    if self.pos >= 16384:
+                        e.attention_ns64(self.qbuf, d['kc'], d['vc'], self.attnbuf, self.attn_part, self.attn_m, self.attn_l, self.pos_buf, self.max_ctx)
+                    else:
+                        e.attention(self.qbuf, d['kc'], d['vc'], self.attnbuf, self.attn_part, self.attn_m, self.attn_l, self.pos_buf, self.max_ctx)
                 self._spine_linear(e, d, 'o_proj', self.attnbuf, self.outtmp, HIDDEN, 4096, add_to=self.hidden)
             else:
                 if _off is not None:
