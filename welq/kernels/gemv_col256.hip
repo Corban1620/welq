@@ -2290,18 +2290,18 @@ __global__ void __launch_bounds__(W*32) dense_col256_fused_kernel(
         const float* __restrict__ su, const float* __restrict__ xrot,
         const float* __restrict__ svec, const float* __restrict__ dout,
         float* __restrict__ y, float* __restrict__ partials,
-        int M, int N, const uint16_t* __restrict__ lut_mag,
+        int M, int N, const uint16_t* __restrict__ mag_signed,
         int* __restrict__ counters){
   constexpr int K=8, L=8;
-  constexpr uint32_t WMASK=(1u<<(L+K))-1u;
-  __shared__ float s_acc[W][32][8];
+  __shared__ float s_acc[24][32][8];
   __shared__ int s_last;
   int tid=threadIdx.x, warp=tid>>5, lane=tid&31;
   int tr=blockIdx.x, seg=blockIdx.y;
   int ncg=N>>3;
   const uint32_t* prow=packed+(size_t)tr*ncg*32*K;
   float acc[8]={0,0,0,0,0,0,0,0};
-  for(int cg=seg*W+warp; cg<ncg; cg+=W*SPLITK){
+  int stride=W*SPLITK;
+  for(int cg=seg*W+warp; cg<ncg; cg+=stride){
     const uint32_t* p=prow+((size_t)cg*32+lane)*K;
     uint4 v0=*reinterpret_cast<const uint4*>(p);
     uint4 v1=*reinterpret_cast<const uint4*>(p+4);
@@ -2316,16 +2316,33 @@ __global__ void __launch_bounds__(W*32) dense_col256_fused_kernel(
       #pragma unroll
       for(int j=0;j<8;j++) pw[j]=0;
     }
-    #pragma unroll
+    #pragma unroll 4
     for(int c=0;c<8;c++){
-      uint64_t bits64=((uint64_t)w[c]<<L)|((uint64_t)pw[c]>>(32-L));
+      uint32_t wc=w[c], pc=pw[c];
+      uint32_t wds[4];
+      wds[0]=((wc&0xffu)<<8)|(pc>>24);
+      wds[1]=wc&0xffffu;
+      wds[2]=(wc>>8)&0xffffu;
+      wds[3]=wc>>16;
       float xe=xrot[cg*8+c]*svec[cg*8+c];
+      uint32_t idx[8];
       #pragma unroll
       for(int sl=0;sl<4;sl++){
-        uint32_t Wd=(uint32_t)((bits64>>(sl*K))&WMASK);
-        float e0,e1; emit_pair<10>(Wd,lut_mag,e0,e1);
-        acc[sl*2+0]+=e0*xe;
-        acc[sl*2+1]+=e1*xe;
+        uint32_t h=wds[sl]*0x2C1B3C6Du;
+        h^=(h>>16);
+        idx[sl*2+0]=((h>>21)&0x7F8u)|((h>>13)&7u);
+        idx[sl*2+1]=((h>>13)&0x7F8u)|((h>>10)&7u);
+      }
+      uint16_t vals[8];
+      #pragma unroll
+      for(int k=0;k<8;k++) vals[k]=mag_signed[idx[k]];
+      #pragma unroll
+      for(int sl=0;sl<4;sl++){
+        uint32_t wb=(uint32_t)vals[sl*2]|((uint32_t)vals[sl*2+1]<<16);
+        __half2 hv=*reinterpret_cast<const __half2*>(&wb);
+        float2 f=__half22float2(hv);
+        acc[sl*2+0]+=f.x*xe;
+        acc[sl*2+1]+=f.y*xe;
       }
     }
   }
@@ -2355,7 +2372,7 @@ __global__ void __launch_bounds__(W*32) dense_col256_fused_kernel(
       int m=1<<st; float oth=__shfl_xor(v,m);
       v=((tid&m)?(oth-v):(v+oth));
     }
-    s_acc[warp][lane][0]=v; // reuse shared (W*32 >= 8*32 = 256 slots)
+    s_acc[warp][lane][0]=v;
     __syncthreads();
     float oth=s_acc[warp^1][lane][0]; float u=v;
     v=((warp&1)?(oth-u):(u+oth));
