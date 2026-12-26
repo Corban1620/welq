@@ -1,0 +1,71 @@
+"""exp152 protected 19-tag audit against exp151 baseline (read-only)."""
+from __future__ import annotations
+import os, sys, json, hashlib
+os.environ['PYTORCH_CUDA_ALLOC_CONF'] = ''; os.environ['MALLOC_ARENA_MAX'] = '1'
+from pathlib import Path
+ROOT = Path('/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3')
+sys.path[:0] = [str(ROOT), str(ROOT / 'exp_opt/exp_opt155/scripts')]
+import common155 as C
+BASE = ROOT / 'exp_opt/exp_opt151/results/protected_baseline151.json'
+PROTECTED = {
+    'v127': ROOT / 'exp_opt/exp_opt127/work/welq_qwen4_35b_16gb_v127',
+    'v128': ROOT / 'exp_opt/exp_opt128/work/welq_qwen4_35b_12gb_v128',
+    'exp149_225': ROOT / 'exp_opt/exp_opt149/work/ckpt/welq_qwen4_35b_2.25bpw_ultra',
+    'exp149_30': ROOT / 'exp_opt/exp_opt149/work/ckpt/welq_qwen4_35b_3.0bpw_ultra',
+    'welq_engram_v2': ROOT / 'exp_opt/exp_opt124/work/engram_v2_had128_v2trellis4_l5_tb.bin',
+    'lm_head_int6_v127': ROOT / 'exp_opt/exp_opt127/work/welq_qwen4_35b_16gb_v127/lm_head_int6.bin',
+    'lm_head_int6_v128': ROOT / 'exp_opt/exp_opt128/work/welq_qwen4_35b_12gb_v128/lm_head_int6.bin',
+    'mtp_welq': ROOT / 'exp_opt/exp_opt129/work/mtp_welq.pt',
+    'vision_welq': ROOT / 'exp_opt/exp_opt132/work/vision_welq.pt',
+    'muse_30b': ROOT / 'exp_opt/exp_opt138/work/welq_muse_glimmer_30b_2.5bpw',
+    'muse_assistant': ROOT / 'exp_opt/exp_opt138/work/welq_muse_assistant_4bpw',
+    'v95': ROOT / 'exp_opt/exp_opt95/work/welq_sphere_v95.pt',
+    'exp141_cascade3': ROOT / 'exp_opt/exp_opt141/work/welq_nemotron_cascade3_30b_3.0bpw',
+    'exp139_teacher_cache': ROOT / 'exp_opt/exp_opt139/work/teacher_logprobs',
+    'exp146_nemochonk': ROOT / 'exp_opt/exp_opt146/work/welq_nemochonk_v146',
+    'exp150_20': ROOT / 'exp_opt/exp_opt150/work/ckpt/welq_muse_glimmer_30b_2.0bpw',
+    'exp150_225': ROOT / 'exp_opt/exp_opt150/work/ckpt/welq_muse_glimmer_30b_2.25bpw',
+    'exp150_30': ROOT / 'exp_opt/exp_opt150/work/ckpt/welq_muse_glimmer_30b_3.0bpw',
+}
+DSP = ROOT / 'exp_opt/exp_opt147/work/dspine2_welq_int8/dspine2_int8.safetensors'
+DSP_SHA = '9d906bdaa46255cde2b3755de76f9804715639ec5e76cda5fb412290d5c56216'
+SNAP = {'v127', 'v128', 'exp149_225', 'exp149_30', 'exp146_nemochonk',
+        'exp141_cascade3', 'exp150_20', 'exp150_225', 'exp150_30'}
+def md5_file(p, chunk=32*1024*1024):
+    h = hashlib.md5()
+    with open(p, 'rb') as f:
+        while True:
+            b = f.read(chunk)
+            if not b: break
+            h.update(b)
+    return h.hexdigest()
+def snap_one(tag, p):
+    if not p.exists(): return dict(kind='missing')
+    if tag in SNAP:
+        files = {str(f.relative_to(p)): [int(f.stat().st_size), int(f.stat().st_mtime_ns)]
+                 for f in sorted(p.rglob('*')) if f.is_file() and not f.is_symlink()}
+        return dict(kind='snapshot', n_files=len(files), files=files)
+    if p.is_dir():
+        m = {str(f.relative_to(p)): md5_file(f) for f in sorted(p.rglob('*')) if f.is_file() and not f.is_symlink()}
+        h = hashlib.md5()
+        for k in sorted(m): h.update(k.encode()); h.update(m[k].encode())
+        return dict(kind='tree', n_files=len(m), files_md5=h.hexdigest(), md5=m)
+    return dict(kind='file', md5=md5_file(p))
+def main():
+    base = json.load(open(BASE)); out = C.RES / 'step4_protected155.jsonl'; out.unlink(missing_ok=True)
+    all_ok = True; n = 0
+    for tag, b in base.items():
+        n += 1
+        if tag == 'dspine2_welq_int8':
+            now = hashlib.sha256(DSP.read_bytes()).hexdigest() if DSP.exists() else ''
+            ok = bool(now == b['sha256'] == DSP_SHA); rec = dict(kind='protected155', tag=tag, unchanged=ok, sha256=now)
+        else:
+            now = snap_one(tag, PROTECTED[tag]); ok = bool(now == b)
+            rec = dict(kind='protected155', tag=tag, unchanged=ok, kind_asset=b.get('kind'),
+                       n_files=now.get('n_files'), md5=now.get('files_md5', now.get('md5')))
+        all_ok = all_ok and ok
+        C.append(out, rec); print('[protected155]', tag, 'unchanged' if ok else 'CHANGED!', flush=True)
+    C.append(out, dict(kind='protected_summary155', tags=n, all_unchanged=all_ok))
+    print('PROTECTED155', 'PASS' if all_ok else 'FAIL', 'tags', n, flush=True)
+    if not all_ok: raise SystemExit(1)
+if __name__ == '__main__': main()
