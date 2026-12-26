@@ -1210,7 +1210,8 @@ class NemoChonkEngine:
         self._forward_token(int(self._pending_tok), compute_logits=compute_logits)
 
     # ------------------------------------------------------------- prefill path
-    def _prefill_chunk_torch(self, token_ids: List[int], pos0: int, compute_logits: bool):
+    def _prefill_chunk_torch(self, token_ids: List[int], pos0: int, compute_logits: bool,
+                             return_all_logits: bool = False):
         cfg = self.cfg; eps = cfg.rms_norm_eps
         T = len(token_ids)
         dev = self.dev
@@ -1332,6 +1333,14 @@ class NemoChonkEngine:
                 raw['ffn_connection.writer.retention_logit'],
                 cfg.wide_residual_max_forget)
         if compute_logits and T > 0:
+            if return_all_logits:
+                hidden_all = self._rms_norm(self._wide_read(streams, self.readout_logit),
+                                            self.final_norm, eps)  # [T,H]
+                out_all = torch.empty((T, VOCAB), dtype=torch.float32, device=dev)
+                for _i in range(T):
+                    self.ext.int6_gemv(self.lm_payload, self.lm_scales,
+                                       hidden_all[_i].contiguous(), out_all[_i], VOCAB, HIDDEN)
+                return out_all
             hidden = self._rms_norm(self._wide_read(streams[-1:], self.readout_logit),
                                     self.final_norm, eps)
             out = torch.empty(VOCAB, dtype=torch.float32, device=dev)
@@ -1395,6 +1404,49 @@ class NemoChonkEngine:
                                   cfg.squared_relu_tanh_clamp_scale)
         u_shared = self._linear(lay, 'ffn.shared_w2.weight', hsh)
         return u_routed + u_shared
+
+    # ------------------------------------------------ exp153 M=2..8 verify helpers
+    def snapshot_recurrent(self):
+        return [(lay['L'], lay['conv_state'].clone(), lay['recur_state'].clone())
+                for lay in self.layers if 'conv_state' in lay]
+
+    def restore_recurrent(self, snap):
+        for lay in self.layers:
+            if 'conv_state' in lay:
+                for L, cs, rs in snap:
+                    if lay['L'] == L:
+                        lay['conv_state'].copy_(cs); lay['recur_state'].copy_(rs)
+                        break
+
+    @torch.no_grad()
+    def verify_tokens(self, inputs, pos0, return_all=True):
+        """Run M>=1 candidate tokens in one layer-major offloaded pass; returns [M,V] logits."""
+        inputs = [int(x) for x in inputs]
+        self.begin_prefill_state()
+        self.offload_begin_prefill = True
+        out = self._prefill_chunk_torch(inputs, int(pos0), compute_logits=True,
+                                       return_all_logits=bool(return_all))
+        if self.offload is not None:
+            self.offload.cache.set_decode(True)
+        self.offload_begin_prefill = False
+        return out
+
+    @torch.no_grad()
+    def rollback_verify(self, inputs, pos0, P, snap):
+        """Exact rollback to P accepted input tokens using GDP recurrent snapshot replay."""
+        P = int(P)
+        if P == len(inputs):
+            self.pos = int(pos0) + P
+            return
+        self.restore_recurrent(snap)
+        if P > 0:
+            self.begin_prefill_state()
+            self.offload_begin_prefill = True
+            self._prefill_chunk_torch([int(x) for x in inputs[:P]], int(pos0), compute_logits=False)
+            if self.offload is not None:
+                self.offload.cache.set_decode(True)
+            self.offload_begin_prefill = False
+        self.pos = int(pos0) + P
 
     def prefill_layer_major(self, ids, capture_taps=False):
         """Chunked layer-major FP32 prefill updating KV/GDP caches; returns (last_logits, None)."""

@@ -358,6 +358,36 @@ class NemotronEngine:
     def lookup_stats(self):
         return None if self.lookup_engine is None else self.lookup_engine.stats()
 
+    # exp153 M=2..4/burst8 multi-token verify with Mamba-2 state rollback
+    def snapshot_recurrent(self):
+        return [(d['conv_state'].clone(), d['ssm_state'].clone())
+                for d in self.mamba_layers]
+
+    def restore_recurrent(self, snap):
+        for d, (cs, ss) in zip(self.mamba_layers, snap):
+            d['conv_state'].copy_(cs); d['ssm_state'].copy_(ss)
+
+    @torch.no_grad()
+    def verify_tokens(self, inputs, compute_logits=True):
+        rows = []
+        for tok in inputs:
+            self.step(int(tok), use_graph=False)
+            if compute_logits:
+                rows.append(self.logits.detach().clone())
+        return torch.stack(rows, 0) if rows else self.logits.new_empty((0, self.logits.numel()))
+
+    @torch.no_grad()
+    def rollback_verify(self, inputs, pos0, P, snap):
+        P = int(P)
+        if P == len(inputs):
+            self.pos = int(pos0) + P
+            return
+        self.restore_recurrent(snap)
+        self.pos = int(pos0)
+        for tok in [int(x) for x in inputs[:P]]:
+            self.step(tok, use_graph=False)
+        self.pos = int(pos0) + P
+
     def _spine_linear(self, e, d, name, x, out, M, N, add_to=None):
         fmt = d['spine_fmt'][name]
         if fmt == 'int8':
