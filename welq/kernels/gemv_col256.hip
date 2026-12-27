@@ -2316,7 +2316,7 @@ __global__ void __launch_bounds__(W*32) dense_col256_fused_kernel(
       #pragma unroll
       for(int j=0;j<8;j++) pw[j]=0;
     }
-    #pragma unroll 4
+    #pragma unroll
     for(int c=0;c<8;c++){
       uint32_t wc=w[c], pc=pw[c];
       uint32_t wds[4];
@@ -2335,7 +2335,7 @@ __global__ void __launch_bounds__(W*32) dense_col256_fused_kernel(
       }
       uint16_t vals[8];
       #pragma unroll
-      for(int k=0;k<8;k++) vals[k]=mag_signed[idx[k]];
+      for(int k=0;k<8;k++) vals[k]=__ldg(&mag_signed[idx[k]]);
       #pragma unroll
       for(int sl=0;sl<4;sl++){
         uint32_t wb=(uint32_t)vals[sl*2]|((uint32_t)vals[sl*2+1]<<16);
@@ -6295,6 +6295,155 @@ void launch_prefill_gemm_f16_f32_sb(torch::Tensor Wt, torch::Tensor X, torch::Te
       (rocblas_int)B, rocblas_datatype_f32_r, rocblas_gemm_algo_standard, 0, 0);
   TORCH_CHECK(stat == rocblas_status_success, "rocblas_gemm_strided_batched_ex f16 sb failed ", (int)stat);
 }
+
+// exp157: multi-row (MR=2/4/8) dense Col256 K=8,L=8 fused verify kernel.
+// Per input row arithmetic matches dense_col256_fused_kernel bit-for-bit.
+template<int SPLITK, int MR>
+__global__ void __launch_bounds__(256) dense_col256_fused_mr_kernel(
+        const uint32_t* __restrict__ packed,
+        const float* __restrict__ su, const float* __restrict__ xrot,
+        const float* __restrict__ svec, const float* __restrict__ dout,
+        float* __restrict__ y, float* __restrict__ partials,
+        int M, int N, const uint16_t* __restrict__ mag_signed,
+        int* __restrict__ counters) {
+  constexpr int K = 8, L = 8, W = 8;
+  constexpr int CH = (MR < 4) ? MR : 4;
+  __shared__ float s_acc[W][32][CH][8];
+  __shared__ float s_epi[W][32];
+  __shared__ int s_last;
+  int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
+  int tr = blockIdx.x, seg = blockIdx.y;
+  int ncg = N >> 3;
+  const uint32_t* prow = packed + (size_t)tr * ncg * 32 * K;
+  float acc[MR][8];
+  #pragma unroll
+  for (int m = 0; m < MR; m++)
+    #pragma unroll
+    for (int i = 0; i < 8; i++) acc[m][i] = 0.f;
+  for (int cg = seg * W + warp; cg < ncg; cg += W * SPLITK) {
+    const uint32_t* p = prow + ((size_t)cg * 32 + lane) * K;
+    uint4 v0 = *reinterpret_cast<const uint4*>(p);
+    uint4 v1 = *reinterpret_cast<const uint4*>(p + 4);
+    uint32_t w[8] = {v0.x, v0.y, v0.z, v0.w, v1.x, v1.y, v1.z, v1.w};
+    uint32_t pw[8];
+    if (lane > 0) {
+      uint4 q0 = *reinterpret_cast<const uint4*>(p - K);
+      uint4 q1 = *reinterpret_cast<const uint4*>(p - K + 4);
+      pw[0]=q0.x; pw[1]=q0.y; pw[2]=q0.z; pw[3]=q0.w;
+      pw[4]=q1.x; pw[5]=q1.y; pw[6]=q1.z; pw[7]=q1.w;
+    } else {
+      #pragma unroll
+      for (int j = 0; j < 8; j++) pw[j] = 0;
+    }
+    #pragma unroll 4
+    for (int c = 0; c < 8; c++) {
+      uint32_t wc = w[c], pc = pw[c];
+      uint32_t wds[4];
+      wds[0] = ((wc & 0xffu) << 8) | (pc >> 24);
+      wds[1] = wc & 0xffffu;
+      wds[2] = (wc >> 8) & 0xffffu;
+      wds[3] = wc >> 16;
+      float xem[MR];
+      float svc = svec[cg * 8 + c];
+      #pragma unroll
+      for (int m = 0; m < MR; m++) xem[m] = xrot[(size_t)m * N + cg * 8 + c] * svc;
+      uint32_t idx[8];
+      #pragma unroll
+      for (int sl = 0; sl < 4; sl++) {
+        uint32_t h = wds[sl] * 0x2C1B3C6Du;
+        h ^= (h >> 16);
+        idx[sl * 2 + 0] = ((h >> 21) & 0x7F8u) | ((h >> 13) & 7u);
+        idx[sl * 2 + 1] = ((h >> 13) & 0x7F8u) | ((h >> 10) & 7u);
+      }
+      uint16_t vals[8];
+      #pragma unroll
+      for (int k = 0; k < 8; k++) vals[k] = __ldg(&mag_signed[idx[k]]);
+      #pragma unroll
+      for (int sl = 0; sl < 4; sl++) {
+        uint32_t wb = (uint32_t)vals[sl * 2] | ((uint32_t)vals[sl * 2 + 1] << 16);
+        __half2 hv = *reinterpret_cast<const __half2*>(&wb);
+        float2 f = __half22float2(hv);
+        #pragma unroll
+        for (int m = 0; m < MR; m++) {
+          acc[m][sl * 2 + 0] += f.x * xem[m];
+          acc[m][sl * 2 + 1] += f.y * xem[m];
+        }
+      }
+    }
+  }
+  int row = tr * 256 + tid;
+  int rlane = tid >> 3, ri = tid & 7;
+  #pragma unroll
+  for (int cb = 0; cb < MR; cb += CH) {
+    #pragma unroll
+    for (int k = 0; k < CH; k++)
+      #pragma unroll
+      for (int i = 0; i < 8; i++) s_acc[warp][lane][k][i] = acc[cb + k][i];
+    __syncthreads();
+    int nk = (MR - cb < CH) ? (MR - cb) : CH;
+    for (int k = 0; k < nk; k++) {
+      float pv = 0.f;
+      #pragma unroll
+      for (int ww = 0; ww < W; ww++) pv += s_acc[ww][rlane][k][ri];
+      partials[((size_t)(cb + k) * SPLITK + seg) * M + row] = pv;
+    }
+    __syncthreads();
+  }
+  __threadfence();
+  __syncthreads();
+  if (tid == 0) {
+    int old = atomicAdd(&counters[tr], 1);
+    s_last = (old == SPLITK - 1) ? 1 : 0;
+  }
+  __syncthreads();
+  if (s_last) {
+    #pragma unroll
+    for (int m = 0; m < MR; m++) {
+      float v = 0.f;
+      #pragma unroll 4
+      for (int sp = 0; sp < SPLITK; sp++) v += partials[((size_t)m * SPLITK + sp) * M + row];
+      v *= su[row];
+      #pragma unroll
+      for (int st = 0; st < 5; st++) {
+        int mm = 1 << st; float oth = __shfl_xor(v, mm);
+        v = ((tid & mm) ? (oth - v) : (v + oth));
+      }
+      s_epi[warp][lane] = v;
+      __syncthreads();
+      float oth = s_epi[warp ^ 1][lane]; float u = v;
+      v = ((warp & 1) ? (oth - u) : (u + oth));
+      __syncthreads();
+      s_epi[warp][lane] = v;
+      __syncthreads();
+      float oth2 = s_epi[warp ^ 2][lane];
+      v = ((warp & 2) ? (oth2 - v) : (v + oth2));
+      y[(size_t)m * M + row] = v * wq_rsqrt128() * dout[row];
+      __syncthreads();
+    }
+    if (tid == 0) counters[tr] = 0;
+  }
+}
+
+void launch_dense_fused_mr(torch::Tensor packed, torch::Tensor su, torch::Tensor xrot,
+        torch::Tensor svec, torch::Tensor dout, torch::Tensor y, torch::Tensor partials,
+        torch::Tensor lut_mag, torch::Tensor counters, int64_t k_, int64_t L_, int64_t logn,
+        int64_t M_, int64_t N_, int64_t splitk_, int64_t mr_) {
+  int M=(int)M_, N=(int)N_, sk=(int)splitk_, mr=(int)mr_;
+  TORCH_CHECK(k_ == 8 && L_ == 8 && logn == 10, "dense_fused_mr supports k8 L8 logn10 only");
+  dim3 grid(M / 256, (unsigned)sk);
+  hipStream_t stream = at::cuda::getCurrentCUDAStream().stream();
+  const uint32_t* pk = (const uint32_t*)packed.data_ptr();
+  const uint16_t* lut = (const uint16_t*)lut_mag.data_ptr();
+  int* ctr = (int*)counters.data_ptr();
+  #define DFMR(SK_, MR_) if (sk == SK_ && mr == MR_) { \
+    dense_col256_fused_mr_kernel<SK_, MR_><<<grid, 256, 0, stream>>>(pk, su.data_ptr<float>(), \
+      xrot.data_ptr<float>(), svec.data_ptr<float>(), dout.data_ptr<float>(), y.data_ptr<float>(), \
+      partials.data_ptr<float>(), M, N, lut, ctr); return; }
+  DFMR(8,2) DFMR(8,4) DFMR(8,8) DFMR(16,2) DFMR(16,4) DFMR(16,8)
+  DFMR(32,2) DFMR(32,4) DFMR(32,8) DFMR(64,2) DFMR(64,4) DFMR(64,8)
+  #undef DFMR
+  TORCH_CHECK(false, "dense_fused_mr unsupported splitk/MR");
+}
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m){
   m.def("launch_dense_multi",&launch_dense_multi,"multi-BPW Col256-Par dense GEMV");
   m.def("launch_dense_lds64",&launch_dense_lds64,"exp138b LDS64 direct-pair dense GEMV MR=1");
@@ -6310,6 +6459,7 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m){
   m.def("launch_moe_layer_tb",&launch_moe_layer_tb,"exp124 fused MoE with TB/frac");
   m.def("launch_dense_epilogue",&launch_dense_epilogue,"dense Col256 epilogue");
   m.def("launch_dense_fused",&launch_dense_fused,"dense Col256 fused epilogue");
+  m.def("launch_dense_fused_mr",&launch_dense_fused_mr,"exp157 batched MR dense Col256 fused verify");
   m.def("launch_moe_layer",&launch_moe_layer,"fused Top-8 MoE Col256 layer");
   m.def("dequant_col256_bf16",&launch_dequant_col256_bf16,"exp129 exact Col256 dequant to U^T BF16 (int/frac)",
         py::arg("packed"),py::arg("outT"),py::arg("M"),py::arg("N"),py::arg("k"),py::arg("L"),

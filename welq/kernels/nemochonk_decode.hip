@@ -1300,28 +1300,32 @@ __global__ void __launch_bounds__(128) nemo_lds64_w2_epi_batched_kernel(
   if (row < M) y[row] = v * 0.08838834764831845f * dout[row];
 }
 
-__global__ void __launch_bounds__(1024) prewht_batched_w2_kernel(
+__global__ void __launch_bounds__(256) prewht_batched_w2_kernel(
     const int64_t* __restrict__ desc, const float* __restrict__ signs,
     int N, int blk) {
-  __shared__ float buf[2048];
-  int t = blockIdx.z; int chunk = blockIdx.x;
+  __shared__ float buf0[2048];
+  __shared__ float buf1[2048];
+  int t = blockIdx.z, chunk = blockIdx.x;
   const int64_t* d = desc + t * NEMO_DESC_STRIDE;
   const float* x = desc_f(d, 6);
   float* out = desc_fw(d, 10);
-  int base = chunk * blk; int tid = threadIdx.x;
-  for (int i = tid; i < blk; i += 1024) buf[i] = x[base + i] * signs[base + i];
+  int base = chunk * blk, tid = threadIdx.x;
+  for (int i = tid; i < blk; i += 256) buf0[i] = x[base + i] * signs[base + i];
   __syncthreads();
+  float* src = buf0; float* dst = buf1;
   for (int stage = 1; stage < blk; stage <<= 1) {
-    for (int p = tid; p < (blk >> 1); p += 1024) {
-      int g = p / stage; int off = p - g * stage; int i0 = g * (stage << 1) + off; int i1 = i0 + stage;
-      float a = buf[i0], b = buf[i1]; buf[i0] = a + b; buf[i1] = a - b;
+    for (int p = tid; p < (blk >> 1); p += 256) {
+      int g = p / stage, off = p - g * stage;
+      int i0 = g * (stage << 1) + off, i1 = i0 + stage;
+      float a = src[i0], b = src[i1];
+      dst[i0] = a + b; dst[i1] = a - b;
     }
     __syncthreads();
+    float* tmp = src; src = dst; dst = tmp;
   }
   float sc = rsqrtf((float)blk);
-  for (int i = tid; i < blk; i += 1024) out[base + i] = buf[i] * sc;
+  for (int i = tid; i < blk; i += 256) out[base + i] = src[i] * sc;
 }
-
 __global__ void __launch_bounds__(256) moe_reduce_batched_kernel(
     const int64_t* __restrict__ desc, int nexp, int M, float* __restrict__ zacc) {
   int row = blockIdx.x * 256 + threadIdx.x;
@@ -1372,7 +1376,7 @@ void launch_prewht_batched_w2(torch::Tensor desc, int64_t ng, torch::Tensor sign
     int64_t N_, int64_t blk_) {
   int N=(int)N_, blk=(int)blk_;
   dim3 g((unsigned)(N / blk), 1, (unsigned)ng);
-  prewht_batched_w2_kernel<<<g, 1024, 0, cur_stream()>>>(
+  prewht_batched_w2_kernel<<<g, 256, 0, cur_stream()>>>(
       (const int64_t*)desc.data_ptr(), signs.data_ptr<float>(), N, blk);
 }
 void launch_moe_reduce_batched(torch::Tensor desc, int64_t nexp, int64_t M_, torch::Tensor zacc) {
@@ -3107,6 +3111,176 @@ __global__ void __launch_bounds__(512) gdp_step_fused_opt512_kernel(
   }
 }
 
+// exp157 batched verify GDP: process M sequential tokens in one persistent block/head,
+// keeping the 64x128 recurrence state resident in shared memory (bit-exact same ops per token).
+__global__ void __launch_bounds__(512) gdp_step_fused_opt512_m_kernel(
+    const float* __restrict__ q_all, const float* __restrict__ k_all,
+    const float* __restrict__ v_all, const float* __restrict__ z_all,
+    const float* __restrict__ W_decay, const float* __restrict__ W_beta,
+    const float* __restrict__ xi_all, const float* __restrict__ w_conv,
+    const float* __restrict__ conv_in, float* __restrict__ conv_out,
+    const float* __restrict__ A_log,
+    const float* __restrict__ dt_bias, const float* __restrict__ o_norm,
+    const float* __restrict__ recur_in, float* __restrict__ recur_out,
+    float* __restrict__ out_u_all,
+    float eps, float decay_lb, int N, int M) {
+  __shared__ float sq[NDK];
+  __shared__ float skb[NP * NDK];
+  __shared__ float svb[NP * NDV];
+  __shared__ float state[NDV * NDK];
+  __shared__ float deltas[NDV];
+  __shared__ float su[NDV];
+  __shared__ float red[16];
+  __shared__ float s_ab[16];
+  int h = blockIdx.x;
+  if (h >= NH) return;
+  int tid = threadIdx.x;
+  int warp = tid >> 5, lane = tid & 31;
+  int row = warp & 3, part = warp >> 2;
+  const float* wr = (row == 0) ? (W_decay + (size_t)h * N)
+                               : (W_beta + (size_t)(h * NP + row - 1) * N);
+  const float* rs_in_h = recur_in + (size_t)h * NDV * NDK;
+  float* rs_out_h = recur_out + (size_t)h * NDV * NDK;
+  for (int ti = 0; ti < M; ++ti) {
+    const float* xi = xi_all + (size_t)ti * N;
+    const float* q0 = q_all + (size_t)ti * DQ;
+    const float* k0 = k_all + (size_t)ti * DK;
+    const float* v0 = v_all + (size_t)ti * DV;
+    const float* z = z_all + (size_t)ti * DO;
+    float* out_u = out_u_all + (size_t)ti * DO;
+    float dot = 0.f;
+    for (int i = part * 128 + lane * 4; i < N; i += 512) {
+      float4 w = *reinterpret_cast<const float4*>(wr + i);
+      float4 xv = *reinterpret_cast<const float4*>(xi + i);
+      dot = fmaf(w.x, xv.x, dot); dot = fmaf(w.y, xv.y, dot);
+      dot = fmaf(w.z, xv.z, dot); dot = fmaf(w.w, xv.w, dot);
+    }
+    #pragma unroll
+    for (int off = 16; off > 0; off >>= 1) dot += __shfl_xor(dot, off);
+    if (lane == 0) s_ab[row * 4 + part] = dot;
+    __syncthreads();
+    float ah = (s_ab[0] + s_ab[1]) + (s_ab[2] + s_ab[3]);
+    float bv[NP];
+    #pragma unroll
+    for (int p = 0; p < NP; ++p) {
+      int o = (p + 1) * 4;
+      bv[p] = (s_ab[o] + s_ab[o + 1]) + (s_ab[o + 2] + s_ab[o + 3]);
+    }
+    float Alog = A_log[h];
+    float dtb = dt_bias[h];
+    float g = -expf(Alog) * softplus_f(ah + dtb);
+    if (g < decay_lb) g = decay_lb;
+    float decay = expf(g);
+    if (ti == 0) {
+      for (int idx = tid; idx < NDV * NDK; idx += 512) state[idx] = rs_in_h[idx] * decay;
+    } else {
+      for (int idx = tid; idx < NDV * NDK; idx += 512) state[idx] = state[idx] * decay;
+    }
+    for (int cl = tid; cl < NDK + NP * NDK + NP * NDV; cl += 512) {
+      int c_global; float newv; float* dst;
+      if (cl < NDK) {
+        c_global = h * NDK + cl; newv = q0[c_global]; dst = &sq[cl];
+      } else if (cl < NDK + NP * NDK) {
+        int kl = cl - NDK; c_global = DQ + h * NP * NDK + kl;
+        newv = k0[h * NP * NDK + kl]; dst = &skb[kl];
+      } else {
+        int vl = cl - NDK - NP * NDK; c_global = DQ + DK + h * NP * NDV + vl;
+        newv = v0[h * NP * NDV + vl]; dst = &svb[vl];
+      }
+      const float* cin = (ti == 0) ? conv_in : conv_out;
+      const float* st = cin + (size_t)c_global * 3;
+      const float* wc = w_conv + (size_t)c_global * 4;
+      float c0 = st[0], c1 = st[1], c2 = st[2];
+      float acc = c0 * wc[0] + c1 * wc[1] + c2 * wc[2] + newv * wc[3];
+      *dst = silu_f(acc);
+      float* stw = conv_out + (size_t)c_global * 3;
+      stw[0] = c1; stw[1] = c2; stw[2] = newv;
+    }
+    __syncthreads();
+    float qval = (tid < NDK) ? sq[tid] : 0.0f;
+    float qsum = block_reduce_512(qval * qval, red, tid);
+    if (tid < NDK) sq[tid] = qval * rsqrtf(qsum + 1e-6f) * rsqrtf((float)NDK);
+    for (int p = 0; p < NP; ++p) {
+      float kv = (tid < NDK) ? skb[p * NDK + tid] : 0.0f;
+      float ksum = block_reduce_512(kv * kv, red, tid);
+      if (tid < NDK) skb[p * NDK + tid] = kv * rsqrtf(ksum + 1e-6f);
+    }
+    int dv = tid >> 3, sub = tid & 7;
+    for (int p = 0; p < NP; ++p) {
+      float beta = sigmoid_f(bv[p]);
+      float pred = 0.0f;
+      if (dv < NDV) {
+        const float* rowp = &state[dv * NDK];
+        const float* kp = &skb[p * NDK];
+        for (int dk = sub; dk < NDK; dk += 8) pred = fmaf(rowp[dk], kp[dk], pred);
+      }
+      pred += __shfl_down(pred, 4);
+      pred += __shfl_down(pred, 2);
+      pred += __shfl_down(pred, 1);
+      if (dv < NDV && sub == 0) deltas[dv] = (svb[p * NDV + dv] - pred) * beta;
+      __syncthreads();
+      for (int idx = tid; idx < NDV * NDK; idx += 512) {
+        int dvi = idx >> 7, dki = idx & 127;
+        state[idx] = fmaf(deltas[dvi], skb[p * NDK + dki], state[idx]);
+      }
+      __syncthreads();
+    }
+    float o = 0.0f;
+    if (dv < NDV) {
+      const float* rowp = &state[dv * NDK];
+      for (int dk = sub; dk < NDK; dk += 8) o = fmaf(rowp[dk], sq[dk], o);
+    }
+    o += __shfl_down(o, 4);
+    o += __shfl_down(o, 2);
+    o += __shfl_down(o, 1);
+    if (dv < NDV && sub == 0) {
+      float zv = z[h * NDV + dv];
+      su[dv] = o * silu_f(zv);
+    }
+    __syncthreads();
+    float uval = (tid < NDV) ? su[tid] : 0.0f;
+    float usum = block_reduce_512(uval * uval, red, tid);
+    if (tid < NDV) {
+      float ov = su[tid] * rsqrtf(usum / (float)NDV + eps) * o_norm[h * NDV + tid];
+      out_u[h * NDV + tid] = ov;
+    }
+    __syncthreads();
+  }
+  for (int idx = tid; idx < NDV * NDK; idx += 512) rs_out_h[idx] = state[idx];
+}
+void launch_gdp_step_fused_opt512_m(torch::Tensor q_all, torch::Tensor k_all,
+    torch::Tensor v_all, torch::Tensor z_all, torch::Tensor W_decay, torch::Tensor W_beta,
+    torch::Tensor xi_all, torch::Tensor w_conv, torch::Tensor conv_state, torch::Tensor A_log,
+    torch::Tensor dt_bias, torch::Tensor o_norm, torch::Tensor recur_state,
+    torch::Tensor out_u_all, double eps, double decay_lb, int64_t N, int64_t M_) {
+  gdp_step_fused_opt512_m_kernel<<<NH, 512, 0, cur_stream()>>>(
+      q_all.data_ptr<float>(), k_all.data_ptr<float>(), v_all.data_ptr<float>(),
+      z_all.data_ptr<float>(), W_decay.data_ptr<float>(), W_beta.data_ptr<float>(),
+      xi_all.data_ptr<float>(), w_conv.data_ptr<float>(),
+      conv_state.data_ptr<float>(), conv_state.data_ptr<float>(),
+      A_log.data_ptr<float>(), dt_bias.data_ptr<float>(), o_norm.data_ptr<float>(),
+      recur_state.data_ptr<float>(), recur_state.data_ptr<float>(),
+      out_u_all.data_ptr<float>(),
+      (float)eps, (float)decay_lb, (int)N, (int)M_);
+}
+void launch_gdp_step_fused_opt512_m_io(torch::Tensor q_all, torch::Tensor k_all,
+    torch::Tensor v_all, torch::Tensor z_all, torch::Tensor W_decay, torch::Tensor W_beta,
+    torch::Tensor xi_all, torch::Tensor w_conv,
+    torch::Tensor conv_in, torch::Tensor conv_out, torch::Tensor A_log,
+    torch::Tensor dt_bias, torch::Tensor o_norm,
+    torch::Tensor recur_in, torch::Tensor recur_out,
+    torch::Tensor out_u_all, double eps, double decay_lb, int64_t N, int64_t M_) {
+  gdp_step_fused_opt512_m_kernel<<<NH, 512, 0, cur_stream()>>>(
+      q_all.data_ptr<float>(), k_all.data_ptr<float>(), v_all.data_ptr<float>(),
+      z_all.data_ptr<float>(), W_decay.data_ptr<float>(), W_beta.data_ptr<float>(),
+      xi_all.data_ptr<float>(), w_conv.data_ptr<float>(),
+      conv_in.data_ptr<float>(), conv_out.data_ptr<float>(),
+      A_log.data_ptr<float>(), dt_bias.data_ptr<float>(), o_norm.data_ptr<float>(),
+      recur_in.data_ptr<float>(), recur_out.data_ptr<float>(),
+      out_u_all.data_ptr<float>(),
+      (float)eps, (float)decay_lb, (int)N, (int)M_);
+}
+
 void launch_gdp_step_fused_opt512(torch::Tensor q0, torch::Tensor k0, torch::Tensor v0,
     torch::Tensor z, torch::Tensor W_decay, torch::Tensor W_beta, torch::Tensor xi,
     torch::Tensor w_conv, torch::Tensor conv_state, torch::Tensor A_log,
@@ -4355,7 +4529,2312 @@ void launch_prefill_gdp_out_norm_inplace(torch::Tensor raw, torch::Tensor o_norm
   prefill_gdp_out_norm_inplace_kernel<<<grid, 256, 0, cur_stream()>>>(
       raw.data_ptr<float>(), o_norm.data_ptr<float>(), (int)T_, (float)eps);
 }
+
+// ===========================================================================
+// exp157: Batched MR linear GEMV kernels (target verify and drafter)
+// ===========================================================================
+template<int MR>
+__global__ void __launch_bounds__(256) int8_gemv_v2_mr_kernel(
+    const int8_t* __restrict__ q, const uint16_t* __restrict__ scales,
+    const float* __restrict__ x, float* __restrict__ y, int M, int N) {
+  int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
+  int row = blockIdx.x * 8 + warp;
+  if (row >= M) return;
+  const int8_t* qr = q + (size_t)row * N;
+  float sc = h2f(scales[row]);
+  float a[MR][4];
+  #pragma unroll
+  for (int mr = 0; mr < MR; mr++) { a[mr][0]=0.f; a[mr][1]=0.f; a[mr][2]=0.f; a[mr][3]=0.f; }
+  for (int off = lane * 16; off < N; off += 512) {
+    uint4 v = *reinterpret_cast<const uint4*>(qr + off);
+    uint32_t ws[4] = {v.x, v.y, v.z, v.w};
+    #pragma unroll
+    for (int k = 0; k < 4; k++) {
+      uint32_t wv = ws[k];
+      #pragma unroll
+      for (int i = 0; i < 4; i++) {
+        int idx = k * 4 + i;
+        float qi = (float)(int8_t)((wv >> (8 * i)) & 0xffu);
+        float w = bf16_round_f(qi * sc);
+        #pragma unroll
+        for (int mr = 0; mr < MR; mr++) {
+          const float* xp = x + (size_t)mr * N + off;
+          a[mr][idx & 3] = fmaf(w, xp[idx], a[mr][idx & 3]);
+        }
+      }
+    }
+  }
+  #pragma unroll
+  for (int mr = 0; mr < MR; mr++) {
+    float acc = (a[mr][0] + a[mr][1]) + (a[mr][2] + a[mr][3]);
+    #pragma unroll
+    for (int off = 16; off > 0; off >>= 1) acc += __shfl_xor(acc, off);
+    if (lane == 0) y[(size_t)mr * M + row] = acc;
+  }
+}
+
+template<int MR>
+__global__ void __launch_bounds__(256) int6_gemv_mr_kernel(
+    const uint8_t* __restrict__ payload, const uint16_t* __restrict__ scales,
+    const float* __restrict__ x, float* __restrict__ y, int M, int N) {
+  int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
+  int row = blockIdx.x * 8 + warp;
+  if (row >= M) return;
+  int rb = (N >> 3) * 6;
+  const uint8_t* pr = payload + (size_t)row * rb;
+  float sc = h2f(scales[row]);
+  __shared__ uint16_t tab[8][64];
+  #pragma unroll
+  for (int j = 0; j < 2; ++j) {
+    int raw = lane + j * 32;
+    int qv = (raw >= 32) ? (raw - 64) : raw;
+    uint32_t bits = __float_as_uint(bf16_round_f((float)qv * sc));
+    tab[warp][raw] = (uint16_t)(bits >> 16);
+  }
+  __syncwarp();
+  float acc[MR];
+  #pragma unroll
+  for (int mr = 0; mr < MR; mr++) acc[mr] = 0.f;
+  int ngrp = N >> 3;
+  for (int g = lane; g < ngrp; g += 32) {
+    const uint16_t* b16 = reinterpret_cast<const uint16_t*>(pr + g * 6);
+    uint64_t v = (uint64_t)b16[0] | ((uint64_t)b16[1] << 16) | ((uint64_t)b16[2] << 32);
+    int off = g * 8;
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) {
+      uint32_t raw = (uint32_t)((v >> (i * 6)) & 63u);
+      uint32_t bits = (uint32_t)tab[warp][raw] << 16;
+      float w = __uint_as_float(bits);
+      #pragma unroll
+      for (int mr = 0; mr < MR; mr++)
+        acc[mr] = fmaf(w, x[(size_t)mr * N + off + i], acc[mr]);
+    }
+  }
+  #pragma unroll
+  for (int mr = 0; mr < MR; mr++) {
+    float a = acc[mr];
+    for (int off = 16; off > 0; off >>= 1) a += __shfl_xor(a, off);
+    if (lane == 0) y[(size_t)mr * M + row] = a;
+  }
+}
+
+template<int MR>
+__global__ void __launch_bounds__(256) int8_gemv_f32s_mr_kernel(
+    const int8_t* __restrict__ q, const float* __restrict__ scales,
+    const float* __restrict__ x, float* __restrict__ y, int M, int N) {
+  int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
+  int row = blockIdx.x * 8 + warp;
+  if (row >= M) return;
+  float sf = scales[row];
+  const int8_t* wr = q + (size_t)row * N;
+  float acc[MR];
+  #pragma unroll
+  for (int mr = 0; mr < MR; mr++) acc[mr] = 0.f;
+  for (int j = lane * 8; j < N; j += 256) {
+    uint2 qv = *reinterpret_cast<const uint2*>(wr + j);
+    uint32_t u[2] = {qv.x, qv.y};
+    #pragma unroll
+    for (int t2 = 0; t2 < 2; t2++) {
+      uint32_t pp = u[t2];
+      float w0 = (float)(int8_t)(pp & 0xFFu) * sf;
+      float w1 = (float)(int8_t)((pp >> 8) & 0xFFu) * sf;
+      float w2 = (float)(int8_t)((pp >> 16) & 0xFFu) * sf;
+      float w3 = (float)(int8_t)((pp >> 24) & 0xFFu) * sf;
+      int off = j + 4 * t2;
+      #pragma unroll
+      for (int mr = 0; mr < MR; mr++) {
+        const float* xr = x + (size_t)mr * N + off;
+        float a = acc[mr];
+        a = fmaf(w0, xr[0], a);
+        a = fmaf(w1, xr[1], a);
+        a = fmaf(w2, xr[2], a);
+        a = fmaf(w3, xr[3], a);
+        acc[mr] = a;
+      }
+    }
+  }
+  #pragma unroll
+  for (int mr = 0; mr < MR; mr++) {
+    float a = acc[mr];
+    #pragma unroll
+    for (int off = 16; off > 0; off >>= 1) a += __shfl_xor(a, off);
+    if (lane == 0) y[(size_t)mr * M + row] = a;
+  }
+}
+
+#define GI8MR(MR_) if (mr == MR_) return gi8mr<MR_>(q, scales, x, y, M, N);
+template<int MR>
+void gi8mr(torch::Tensor q, torch::Tensor scales, torch::Tensor x, torch::Tensor y,
+           int M, int N) {
+  int grid = (M + 7) / 8;
+  int8_gemv_v2_mr_kernel<MR><<<grid, 256, 0, cur_stream()>>>(
+      (const int8_t*)q.data_ptr(), (const uint16_t*)scales.data_ptr(),
+      x.data_ptr<float>(), y.data_ptr<float>(), M, N);
+}
+void launch_int8_gemv_v2_mr(torch::Tensor q, torch::Tensor scales, torch::Tensor x,
+        torch::Tensor y, int64_t M_, int64_t N_, int64_t mr_) {
+  int M=(int)M_, N=(int)N_, mr=(int)mr_;
+  GI8MR(2) GI8MR(4) GI8MR(8) GI8MR(16)
+  TORCH_CHECK(false, "int8_gemv_v2_mr unsupported MR");
+}
+#undef GI8MR
+#define GI6MR(MR_) if (mr == MR_) return gi6mr<MR_>(payload, scales, x, y, M, N);
+template<int MR>
+void gi6mr(torch::Tensor payload, torch::Tensor scales, torch::Tensor x, torch::Tensor y,
+           int M, int N) {
+  int grid = (M + 7) / 8;
+  int6_gemv_mr_kernel<MR><<<grid, 256, 0, cur_stream()>>>(
+      (const uint8_t*)payload.data_ptr(), (const uint16_t*)scales.data_ptr(),
+      x.data_ptr<float>(), y.data_ptr<float>(), M, N);
+}
+void launch_int6_gemv_mr(torch::Tensor payload, torch::Tensor scales, torch::Tensor x,
+        torch::Tensor y, int64_t M_, int64_t N_, int64_t mr_) {
+  int M=(int)M_, N=(int)N_, mr=(int)mr_;
+  GI6MR(2) GI6MR(4) GI6MR(8) GI6MR(16)
+  TORCH_CHECK(false, "int6_gemv_mr unsupported MR");
+}
+#undef GI6MR
+#define GI8F(MR_) if (mr == MR_) return gi8f<MR_>(q, scales, x, y, M, N);
+template<int MR>
+void gi8f(torch::Tensor q, torch::Tensor scales, torch::Tensor x, torch::Tensor y,
+          int M, int N) {
+  int grid = (M + 7) / 8;
+  int8_gemv_f32s_mr_kernel<MR><<<grid, 256, 0, cur_stream()>>>(
+      (const int8_t*)q.data_ptr(), scales.data_ptr<float>(),
+      x.data_ptr<float>(), y.data_ptr<float>(), M, N);
+}
+void launch_int8_gemv_f32s_mr(torch::Tensor q, torch::Tensor scales, torch::Tensor x,
+        torch::Tensor y, int64_t M_, int64_t N_, int64_t mr_) {
+  int M=(int)M_, N=(int)N_, mr=(int)mr_;
+  GI8F(8) GI8F(16)
+  TORCH_CHECK(false, "int8_gemv_f32s_mr unsupported MR");
+}
+#undef GI8F
+
+
+__global__ void __launch_bounds__(1024) moe_reduce_rmsnorm_multi_kernel(
+    const int64_t* __restrict__ desc, int ntok, int nexp, int M,
+    const float* __restrict__ weights, const float* __restrict__ normw,
+    float* __restrict__ out, float eps) {
+  __shared__ float buf[1024];
+  __shared__ float red[32];
+  int tok = blockIdx.x, tid = threadIdx.x;
+  if (tok >= ntok) return;
+  int lane = tid & 31, warp = tid >> 5;
+  float ss = 0.0f;
+  for (int row = tid; row < M; row += 1024) {
+    float acc = 0.0f;
+    for (int e = 0; e < nexp; ++e) {
+      const int64_t* d = desc + (size_t)(tok * nexp + e) * NEMO_DESC_STRIDE;
+      const float* y = desc_f(d, 14);
+      acc += weights[(size_t)tok * nexp + e] * y[row];
+    }
+    buf[row] = acc;
+    ss += acc * acc;
+  }
+  ss = warp_sum32(ss);
+  if (lane == 0) red[warp] = ss;
+  __syncthreads();
+  if (warp == 0) {
+    float v = (lane < 32) ? red[lane] : 0.0f;
+    v = warp_sum32(v);
+    if (lane == 0) red[0] = v;
+  }
+  __syncthreads();
+  float inv = rsqrtf(red[0] / (float)M + eps);
+  for (int row = tid; row < M; row += 1024)
+    out[(size_t)tok * M + row] = buf[row] * inv * normw[row];
+}
+void launch_moe_reduce_rmsnorm_multi(torch::Tensor desc, int64_t ntok, int64_t nexp,
+        int64_t M_, torch::Tensor weights, torch::Tensor normw, torch::Tensor out, double eps) {
+  moe_reduce_rmsnorm_multi_kernel<<<(int)ntok, 1024, 0, cur_stream()>>>(
+      (const int64_t*)desc.data_ptr(), (int)ntok, (int)nexp, (int)M_,
+      weights.data_ptr<float>(), normw.data_ptr<float>(), out.data_ptr<float>(), (float)eps);
+}
+
+// exp157 batch-wide-read/write + RMSNorm kernels; per-row arithmetic mirrors decode kernels.
+__global__ void __launch_bounds__(1024) ver_wide_read_rmsnorm_batch_kernel(
+    const float* __restrict__ streams, const float* __restrict__ logit,
+    const float* __restrict__ weight, float* __restrict__ out, int N, float eps) {
+  __shared__ float buf[4096];
+  __shared__ float red[32];
+  int row = blockIdx.x, tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
+  const float* sr = streams + (size_t)row * 3 * N;
+  float* orow = out + (size_t)row * N;
+  float a0 = sigmoid_f(logit[0]), a1 = sigmoid_f(logit[1]), a2 = sigmoid_f(logit[2]);
+  float ss = 0.0f;
+  for (int i = tid; i < N; i += 1024) {
+    float v = a0 * sr[i] + a1 * sr[N + i] + a2 * sr[2 * N + i];
+    buf[i] = v; ss += v * v;
+  }
+  ss = warp_sum32(ss);
+  if (lane == 0) red[warp] = ss;
+  __syncthreads();
+  if (warp == 0) {
+    float v = (lane < 32) ? red[lane] : 0.0f;
+    v = warp_sum32(v);
+    if (lane == 0) red[0] = v;
+  }
+  __syncthreads();
+  float inv = rsqrtf(red[0] / (float)N + eps);
+  for (int i = tid; i < N; i += 1024) orow[i] = buf[i] * inv * weight[i];
+}
+__global__ void __launch_bounds__(1024) ver_wide_read_rmsnorm_pw_batch_kernel(
+    const float* __restrict__ streams, const float* __restrict__ logit,
+    const float* __restrict__ weight, float* __restrict__ out,
+    const float* __restrict__ signs, float* __restrict__ pw,
+    int N, float eps, int blk) {
+  __shared__ float buf[4096];
+  __shared__ float red[32];
+  int row = blockIdx.x, tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
+  const float* sr = streams + (size_t)row * 3 * N;
+  float* orow = out + (size_t)row * N;
+  float* prow = pw + (size_t)row * N;
+  float a0 = sigmoid_f(logit[0]), a1 = sigmoid_f(logit[1]), a2 = sigmoid_f(logit[2]);
+  float ss = 0.0f;
+  for (int i = tid; i < N; i += 1024) {
+    float v = a0 * sr[i] + a1 * sr[N + i] + a2 * sr[2 * N + i];
+    buf[i] = v; ss += v * v;
+  }
+  ss = warp_sum32(ss);
+  if (lane == 0) red[warp] = ss;
+  __syncthreads();
+  if (warp == 0) {
+    float v = (lane < 32) ? red[lane] : 0.0f;
+    v = warp_sum32(v);
+    if (lane == 0) red[0] = v;
+  }
+  __syncthreads();
+  float inv = rsqrtf(red[0] / (float)N + eps);
+  for (int i = tid; i < N; i += 1024) {
+    float xv = buf[i] * inv * weight[i];
+    orow[i] = xv;
+    buf[i] = xv * signs[i];
+  }
+  __syncthreads();
+  if (blk == 512) hadamard_store_parallel<512>(buf, prow, N, tid, 1024);
+  else hadamard_store_parallel<2048>(buf, prow, N, tid, 1024);
+}
+__global__ void __launch_bounds__(1024) ver_wide_read_rmsnorm2_pw_batch_kernel(
+    const float* __restrict__ streams,
+    const float* __restrict__ logit1, const float* __restrict__ weight1,
+    const float* __restrict__ logit2, const float* __restrict__ weight2,
+    float* __restrict__ out1, float* __restrict__ out2,
+    const float* __restrict__ signs, float* __restrict__ pw1, float* __restrict__ pw2,
+    int N, float eps, int blk) {
+  __shared__ float buf1[3072];
+  __shared__ float buf2[3072];
+  __shared__ float red1[32];
+  __shared__ float red2[32];
+  int row = blockIdx.x, tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
+  const float* sr = streams + (size_t)row * 3 * N;
+  float* o1 = out1 + (size_t)row * N;
+  float* o2 = out2 + (size_t)row * N;
+  float* p1 = pw1 + (size_t)row * N;
+  float* p2 = pw2 + (size_t)row * N;
+  float a0 = sigmoid_f(logit1[0]), a1 = sigmoid_f(logit1[1]), a2 = sigmoid_f(logit1[2]);
+  float b0 = sigmoid_f(logit2[0]), b1 = sigmoid_f(logit2[1]), b2 = sigmoid_f(logit2[2]);
+  float s1 = 0.0f, s2 = 0.0f;
+  for (int i = tid; i < N; i += 1024) {
+    float x0 = sr[i], x1 = sr[N + i], x2 = sr[2 * N + i];
+    float v1 = a0 * x0 + a1 * x1 + a2 * x2;
+    float v2 = b0 * x0 + b1 * x1 + b2 * x2;
+    buf1[i] = v1; buf2[i] = v2; s1 += v1 * v1; s2 += v2 * v2;
+  }
+  s1 = warp_sum32(s1); s2 = warp_sum32(s2);
+  if (lane == 0) { red1[warp] = s1; red2[warp] = s2; }
+  __syncthreads();
+  if (warp == 0) {
+    float v1 = (lane < 32) ? red1[lane] : 0.0f;
+    float v2 = (lane < 32) ? red2[lane] : 0.0f;
+    v1 = warp_sum32(v1); v2 = warp_sum32(v2);
+    if (lane == 0) { red1[0] = v1; red2[0] = v2; }
+  }
+  __syncthreads();
+  float inv1 = rsqrtf(red1[0] / (float)N + eps);
+  float inv2 = rsqrtf(red2[0] / (float)N + eps);
+  for (int i = tid; i < N; i += 1024) {
+    float xv1 = buf1[i] * inv1 * weight1[i];
+    float xv2 = buf2[i] * inv2 * weight2[i];
+    o1[i] = xv1; o2[i] = xv2;
+    buf1[i] = xv1 * signs[i];
+    buf2[i] = xv2 * signs[i];
+  }
+  __syncthreads();
+  if (blk == 512) {
+    hadamard_store_parallel<512>(buf1, p1, N, tid, 1024);
+    hadamard_store_parallel<512>(buf2, p2, N, tid, 1024);
+  } else {
+    hadamard_store_parallel<2048>(buf1, p1, N, tid, 1024);
+    hadamard_store_parallel<2048>(buf2, p2, N, tid, 1024);
+  }
+}
+__global__ void __launch_bounds__(1024) ver_wide_write_read_norm_pw_batch_kernel(
+    float* __restrict__ streams, const float* __restrict__ update,
+    const float* __restrict__ wlogit, const float* __restrict__ rlogit,
+    const float* __restrict__ flogit, const float* __restrict__ weight,
+    float* __restrict__ out_norm, const float* __restrict__ signs, float* __restrict__ pw,
+    int N, float max_forget, float eps, int blk) {
+  __shared__ float buf[4096];
+  __shared__ float red[32];
+  int row = blockIdx.x, tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
+  float* sr = streams + (size_t)row * 3 * N;
+  const float* ur = update + (size_t)row * N;
+  float* onorm = out_norm + (size_t)row * N;
+  float* prow = pw + (size_t)row * N;
+  float w0 = 2.0f * sigmoid_f(wlogit[0]), w1 = 2.0f * sigmoid_f(wlogit[1]),
+        w2 = 2.0f * sigmoid_f(wlogit[2]);
+  float g0 = 1.0f - max_forget * sigmoid_f(-rlogit[0]);
+  float g1 = 1.0f - max_forget * sigmoid_f(-rlogit[1]);
+  float g2 = 1.0f - max_forget * sigmoid_f(-rlogit[2]);
+  float a0 = sigmoid_f(flogit[0]), a1 = sigmoid_f(flogit[1]), a2 = sigmoid_f(flogit[2]);
+  float ss = 0.0f;
+  for (int i = tid; i < N; i += 1024) {
+    float u = ur[i];
+    float s0 = g0 * sr[i] + w0 * u;
+    float s1 = g1 * sr[N + i] + w1 * u;
+    float s2 = g2 * sr[2 * N + i] + w2 * u;
+    sr[i] = s0; sr[N + i] = s1; sr[2 * N + i] = s2;
+    float v = a0 * s0 + a1 * s1 + a2 * s2;
+    buf[i] = v; ss += v * v;
+  }
+  ss = warp_sum32(ss);
+  if (lane == 0) red[warp] = ss;
+  __syncthreads();
+  if (warp == 0) {
+    float v = (lane < 32) ? red[lane] : 0.0f;
+    v = warp_sum32(v);
+    if (lane == 0) red[0] = v;
+  }
+  __syncthreads();
+  float inv = rsqrtf(red[0] / (float)N + eps);
+  for (int i = tid; i < N; i += 1024) {
+    float xv = buf[i] * inv * weight[i];
+    onorm[i] = xv;
+    buf[i] = xv * signs[i];
+  }
+  __syncthreads();
+  if (blk == 512) hadamard_store_parallel<512>(buf, prow, N, tid, 1024);
+  else hadamard_store_parallel<2048>(buf, prow, N, tid, 1024);
+}
+void launch_ver_wide_read_rmsnorm(torch::Tensor streams, torch::Tensor logit,
+        torch::Tensor weight, torch::Tensor out, int64_t M_, int64_t N_, double eps) {
+  int M=(int)M_, N=(int)N_;
+  ver_wide_read_rmsnorm_batch_kernel<<<M, 1024, 0, cur_stream()>>>(
+      streams.data_ptr<float>(), logit.data_ptr<float>(), weight.data_ptr<float>(),
+      out.data_ptr<float>(), N, (float)eps);
+}
+void launch_ver_wide_read_rmsnorm_pw(torch::Tensor streams, torch::Tensor logit,
+        torch::Tensor weight, torch::Tensor out, torch::Tensor signs, torch::Tensor pw,
+        int64_t M_, int64_t N_, double eps, int64_t blk_) {
+  int M=(int)M_, N=(int)N_, blk=(int)blk_;
+  ver_wide_read_rmsnorm_pw_batch_kernel<<<M, 1024, 0, cur_stream()>>>(
+      streams.data_ptr<float>(), logit.data_ptr<float>(), weight.data_ptr<float>(),
+      out.data_ptr<float>(), signs.data_ptr<float>(), pw.data_ptr<float>(), N, (float)eps, blk);
+}
+void launch_ver_wide_read_rmsnorm2_pw(torch::Tensor streams,
+        torch::Tensor logit1, torch::Tensor weight1, torch::Tensor logit2, torch::Tensor weight2,
+        torch::Tensor out1, torch::Tensor out2, torch::Tensor signs,
+        torch::Tensor pw1, torch::Tensor pw2, int64_t M_, int64_t N_, double eps, int64_t blk_) {
+  int M=(int)M_, N=(int)N_, blk=(int)blk_;
+  ver_wide_read_rmsnorm2_pw_batch_kernel<<<M, 1024, 0, cur_stream()>>>(
+      streams.data_ptr<float>(), logit1.data_ptr<float>(), weight1.data_ptr<float>(),
+      logit2.data_ptr<float>(), weight2.data_ptr<float>(), out1.data_ptr<float>(),
+      out2.data_ptr<float>(), signs.data_ptr<float>(), pw1.data_ptr<float>(),
+      pw2.data_ptr<float>(), N, (float)eps, blk);
+}
+void launch_ver_wide_write_read_norm_pw(torch::Tensor streams, torch::Tensor update,
+        torch::Tensor wlogit, torch::Tensor rlogit, torch::Tensor flogit,
+        torch::Tensor weight, torch::Tensor out_norm, torch::Tensor signs, torch::Tensor pw,
+        int64_t M_, int64_t N_, double max_forget, double eps, int64_t blk_) {
+  int M=(int)M_, N=(int)N_, blk=(int)blk_;
+  ver_wide_write_read_norm_pw_batch_kernel<<<M, 1024, 0, cur_stream()>>>(
+      streams.data_ptr<float>(), update.data_ptr<float>(), wlogit.data_ptr<float>(),
+      rlogit.data_ptr<float>(), flogit.data_ptr<float>(), weight.data_ptr<float>(),
+      out_norm.data_ptr<float>(), signs.data_ptr<float>(), pw.data_ptr<float>(),
+      N, (float)max_forget, (float)eps, blk);
+}
+
+// exp157 fast verify helpers: bit-identical MR gate GEMV, batch router, GPU desc gather.
+template<int MR>
+__global__ void __launch_bounds__(256) raw_gemv_mr_kernel(const float* __restrict__ x,
+    const float* __restrict__ W, float* __restrict__ y, int K, int N) {
+  int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
+  int row = blockIdx.x * 8 + warp;
+  if (row >= K) return;
+  const float* wr = W + (size_t)row * N;
+  float acc[MR];
+  #pragma unroll
+  for (int m = 0; m < MR; m++) acc[m] = 0.f;
+  for (int i = lane * 4; i < N; i += 128) {
+    float4 w = *reinterpret_cast<const float4*>(wr + i);
+    #pragma unroll
+    for (int m = 0; m < MR; m++) {
+      const float* xr = x + (size_t)m * N + i;
+      acc[m] = fmaf(w.x, xr[0], acc[m]);
+      acc[m] = fmaf(w.y, xr[1], acc[m]);
+      acc[m] = fmaf(w.z, xr[2], acc[m]);
+      acc[m] = fmaf(w.w, xr[3], acc[m]);
+    }
+  }
+  #pragma unroll
+  for (int m = 0; m < MR; m++) {
+    float a = acc[m];
+    #pragma unroll
+    for (int off = 16; off > 0; off >>= 1) a += __shfl_xor(a, off);
+    if (lane == 0) y[(size_t)m * K + row] = a;
+  }
+}
+void launch_raw_gemv_mr(torch::Tensor x, torch::Tensor W, torch::Tensor y,
+                        int64_t K_, int64_t N_, int64_t mr_) {
+  int K=(int)K_, N=(int)N_, mr=(int)mr_; int grid=((int)K+7)/8;
+  if (mr==2) raw_gemv_mr_kernel<2><<<grid,256,0,cur_stream()>>>(x.data_ptr<float>(),W.data_ptr<float>(),y.data_ptr<float>(),K,N);
+  else if (mr==4) raw_gemv_mr_kernel<4><<<grid,256,0,cur_stream()>>>(x.data_ptr<float>(),W.data_ptr<float>(),y.data_ptr<float>(),K,N);
+  else if (mr==8) raw_gemv_mr_kernel<8><<<grid,256,0,cur_stream()>>>(x.data_ptr<float>(),W.data_ptr<float>(),y.data_ptr<float>(),K,N);
+  else TORCH_CHECK(false,"raw_gemv_mr unsupported MR");
+}
+__global__ void __launch_bounds__(256) router_topk10_m_kernel(
+    const float* __restrict__ logits, const float* __restrict__ biases,
+    int64_t* __restrict__ idx_out, float* __restrict__ w_out, float scale) {
+  __shared__ float raw[512];
+  __shared__ float sel[512];
+  __shared__ float rv[8];
+  __shared__ int ri[8];
+  __shared__ int top[10];
+  int tok = blockIdx.x;
+  const float* lg = logits + (size_t)tok * 512;
+  int64_t* io = idx_out + (size_t)tok * 10;
+  float* wo = w_out + (size_t)tok * 10;
+  int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
+  for (int i = tid; i < 512; i += 256) {
+    float s = 1.0f / (1.0f + expf(-lg[i]));
+    raw[i] = s; sel[i] = s + biases[i];
+  }
+  __syncthreads();
+  for (int k = 0; k < 10; k++) {
+    float bv = -1e30f; int bi = 0;
+    for (int i = tid; i < 512; i += 256) {
+      float v = sel[i];
+      if (v > bv || (v == bv && i < bi)) { bv = v; bi = i; }
+    }
+    #pragma unroll
+    for (int off = 16; off > 0; off >>= 1) {
+      float ov = __shfl_down(bv, off);
+      int oi = __shfl_down(bi, off);
+      if (ov > bv || (ov == bv && oi < bi)) { bv = ov; bi = oi; }
+    }
+    if (lane == 0) { rv[warp] = bv; ri[warp] = bi; }
+    __syncthreads();
+    if (warp == 0) {
+      float v = (lane < 8) ? rv[lane] : -1e30f;
+      int id = (lane < 8) ? ri[lane] : 0;
+      #pragma unroll
+      for (int off = 4; off > 0; off >>= 1) {
+        float ov = __shfl_down(v, off);
+        int oi = __shfl_down(id, off);
+        if (ov > v || (ov == v && oi < id)) { v = ov; id = oi; }
+      }
+      if (lane == 0) { top[k] = id; sel[id] = -1e30f; io[k] = (int64_t)id; }
+    }
+    __syncthreads();
+  }
+  if (tid == 0) {
+    float sum = 0.f, wl[10];
+    for (int k = 0; k < 10; k++) { float w = raw[top[k]]; wl[k] = w; sum += w; }
+    float inv = scale / fmaxf(sum, 1e-20f);
+    for (int k = 0; k < 10; k++) wo[k] = wl[k] * inv;
+  }
+}
+void launch_router_topk10_m(torch::Tensor logits, torch::Tensor biases,
+    torch::Tensor idx_out, torch::Tensor w_out, double scale, int64_t ntok) {
+  router_topk10_m_kernel<<<(int)ntok, 256, 0, cur_stream()>>>(
+      logits.data_ptr<float>(), biases.data_ptr<float>(),
+      (int64_t*)idx_out.data_ptr(), w_out.data_ptr<float>(), (float)scale);
+}
+__global__ void __launch_bounds__(256) ver_moe_gather_desc_kernel(
+    const int64_t* __restrict__ rows_tpl, const int64_t* __restrict__ expert_tbl,
+    const int64_t* __restrict__ route_ids, int64_t* __restrict__ desc,
+    int layer, int ntok, int64_t xrot_base,
+    int64_t p1_base, int64_t h_base, int64_t x2_base, int64_t p2_base, int64_t y_base,
+    int64_t p1_stride, int64_t p2_stride) {
+  int idx = blockIdx.x * blockDim.x + threadIdx.x;
+  int tot = ntok * 10 * 16;
+  if (idx >= tot) return;
+  int rank = idx >> 4, field = idx & 15;
+  int tok = rank / 10;
+  int eid = (int)route_ids[rank];
+  int64_t v = rows_tpl[((int64_t)layer * 512 + eid) * 16 + field];
+  if (field == 0) v = expert_tbl[((int64_t)layer * 512 + eid) * 2 + 0];
+  else if (field == 8) v = expert_tbl[((int64_t)layer * 512 + eid) * 2 + 1];
+  else if (field == 2) v = xrot_base + (int64_t)tok * (768 * 4);
+  else if (field == 3) v = p1_base + (int64_t)rank * p1_stride;
+  else if (field == 6) v = h_base + (int64_t)rank * (4096 * 4);
+  else if (field == 10) v = x2_base + (int64_t)rank * (4096 * 4);
+  else if (field == 11) v = p2_base + (int64_t)rank * p2_stride;
+  else if (field == 14) v = y_base + (int64_t)rank * (768 * 4);
+  desc[rank * 16 + field] = v;
+}
+void launch_ver_moe_gather_desc(torch::Tensor rows_tpl, torch::Tensor expert_tbl,
+    torch::Tensor route_ids, torch::Tensor desc, int64_t layer_, int64_t ntok_,
+    int64_t xrot_base, int64_t p1_base, int64_t h_base, int64_t x2_base,
+    int64_t p2_base, int64_t y_base, int64_t p1_stride, int64_t p2_stride) {
+  int ntok=(int)ntok_;
+  int tot = ntok * 10 * 16;
+  int blocks = (tot + 255) / 256;
+  ver_moe_gather_desc_kernel<<<blocks, 256, 0, cur_stream()>>>(
+      (const int64_t*)rows_tpl.data_ptr(), (const int64_t*)expert_tbl.data_ptr(),
+      (const int64_t*)route_ids.data_ptr(), (int64_t*)desc.data_ptr(),
+      (int)layer_, ntok, xrot_base, p1_base, h_base, x2_base, p2_base, y_base,
+      p1_stride, p2_stride);
+}
+
+
+// exp157 unique-expert grouping for batched verify MoE (reuses decoded weights across tokens).
+__global__ void __launch_bounds__(256) ver_moe_make_groups_kernel(
+    const int64_t* __restrict__ route_ids, int ntok,
+    int* __restrict__ g_rank, int* __restrict__ ng_out) {
+  __shared__ int ids[80], first[80], slot[80], grp[80];
+  int tid = threadIdx.x;
+  for (int i = tid; i < 640; i += 256) g_rank[i] = -1;
+  int nr = ntok * 10;
+  for (int i = tid; i < nr; i += 256) ids[i] = (int)route_ids[i];
+  __syncthreads();
+  if (tid < nr) {
+    int eid = ids[tid];
+    int f = tid;
+    for (int j = 0; j < tid; j++) if (ids[j] == eid) { f = j; break; }
+    int sl = 0;
+    for (int j = 0; j < tid; j++) if (ids[j] == eid) sl++;
+    first[tid] = f;
+    slot[tid] = sl;
+  }
+  __syncthreads();
+  if (tid == 0) {
+    int ng = 0;
+    for (int j = 0; j < nr; j++) {
+      if (first[j] == j) grp[j] = ng++;
+      else grp[j] = grp[first[j]];
+    }
+    ng_out[0] = ng;
+  }
+  __syncthreads();
+  if (tid < nr) g_rank[grp[tid] * 8 + slot[tid]] = tid;
+}
+void launch_ver_moe_make_groups(torch::Tensor route_ids, int64_t ntok_,
+    torch::Tensor g_rank, torch::Tensor ng_out) {
+  ver_moe_make_groups_kernel<<<1, 256, 0, cur_stream()>>>(
+      (const int64_t*)route_ids.data_ptr(), (int)ntok_,
+      (int*)g_rank.data_ptr(), (int*)ng_out.data_ptr());
+}
+template<int KK, int LL, int NT>
+__device__ __forceinline__ void ver_moe_group_body(
+    const int64_t* __restrict__ desc, const int* __restrict__ g_rank,
+    int g, int p0, int doff, int M, int N, int tr, int seg,
+    const uint32_t* __restrict__ s_tab,
+    const uint32_t* __restrict__ packed, const float* __restrict__ svec,
+    int lane, int cg0, int cg1) {
+  constexpr int BP = 4 * KK;
+  constexpr uint32_t WMASK = (1u << (LL + KK)) - 1u;
+  constexpr uint32_t MASKBP = (1u << BP) - 1u;
+  const float* xr[NT];
+  float* pr[NT];
+#pragma unroll
+  for (int t = 0; t < NT; t++) {
+    int rk = g_rank[g * 8 + p0 + t];
+    const int64_t* dk = desc + (size_t)rk * NEMO_DESC_STRIDE;
+    xr[t] = desc_f(dk, doff + 2);
+    pr[t] = desc_fw(dk, doff + 3);
+  }
+  int ncg = N >> 3;
+  const uint32_t* prow = packed + (size_t)tr * ncg * KK * 32;
+  float acc[NT][8];
+#pragma unroll
+  for (int t = 0; t < NT; t++)
+#pragma unroll
+    for (int i = 0; i < 8; i++) acc[t][i] = 0.f;
+  for (int cg = cg0; cg < cg1; cg++) {
+    const uint32_t* p = prow + (size_t)cg * KK * 32 + lane;
+    uint32_t w[KK], pw[KK];
+#pragma unroll
+    for (int j = 0; j < KK; j++) w[j] = p[j * 32];
+#pragma unroll
+    for (int j = 0; j < KK; j++) pw[j] = nemo_prev_lane(w[j], lane);
+#pragma unroll
+    for (int c = 0; c < 8; c++) {
+      int bit = c * BP, wi = bit >> 5, off = bit & 31;
+      uint32_t segv = w[wi] >> off;
+      if (off && wi + 1 < KK) segv |= w[wi + 1] << (32 - off);
+      segv &= MASKBP;
+      uint32_t prev = pw[wi] >> off;
+      if (off && wi + 1 < KK) prev |= pw[wi + 1] << (32 - off);
+      prev &= MASKBP;
+      uint32_t bits32 = ((uint32_t)segv << LL) | ((uint32_t)prev >> (BP - LL));
+      int idx = cg * 8 + c;
+      float sv = svec[idx];
+      float xe[NT];
+#pragma unroll
+      for (int t = 0; t < NT; t++) xe[t] = xr[t][idx] * sv;
+#pragma unroll
+      for (int sl = 0; sl < 4; sl++) {
+        uint32_t Wd = (bits32 >> (sl * KK)) & WMASK;
+        uint32_t wb = s_tab[Wd];
+        __half2 hv = *reinterpret_cast<const __half2*>(&wb);
+        float2 f = __half22float2(hv);
+#pragma unroll
+        for (int t = 0; t < NT; t++) {
+          acc[t][sl * 2 + 0] = fmaf(f.x, xe[t], acc[t][sl * 2 + 0]);
+          acc[t][sl * 2 + 1] = fmaf(f.y, xe[t], acc[t][sl * 2 + 1]);
+        }
+      }
+    }
+  }
+  int row0 = tr * 256 + lane * 8;
+#pragma unroll
+  for (int t = 0; t < NT; t++) {
+    float* po = pr[t] + (size_t)seg * M + row0;
+#pragma unroll
+    for (int i = 0; i < 8; i++) po[i] = acc[t][i];
+  }
+}
+
+__global__ void __launch_bounds__(512) ver_moe_group_row_kernel(
+    const int64_t* __restrict__ desc, const int* __restrict__ g_rank,
+    const int* __restrict__ ngp, int doff, int M, int N,
+    const uint32_t* __restrict__ tab7, const uint32_t* __restrict__ tab10) {
+  int g = blockIdx.z;
+  if (g >= ngp[0]) return;
+  int nk = 0;
+  while (nk < 8 && g_rank[g * 8 + nk] >= 0) nk++;
+  if (nk <= 0) return;
+  int r0 = g_rank[g * 8];
+  const int64_t* d0 = desc + (size_t)r0 * NEMO_DESC_STRIDE;
+  uint32_t meta = (uint32_t)d0[7 + doff];
+  int K = (int)(meta & 15u), L = (int)((meta >> 4) & 15u), logn = (int)((meta >> 8) & 15u);
+  int sk = (int)((meta >> 16) & 255u);
+  int total = (M / 256) * sk;
+  if ((int)blockIdx.x * 16 >= total) return;
+  __shared__ __align__(16) uint32_t s_tab[16384];
+  const uint4* src = (const uint4*)((logn == 7) ? tab7 : tab10);
+  uint4* dst = (uint4*)s_tab;
+  for (int i = threadIdx.x; i < 4096; i += 512) dst[i] = src[i];
+  __syncthreads();
+  const uint32_t* packed = reinterpret_cast<const uint32_t*>((uintptr_t)d0[doff + 0]);
+  const float* svec = desc_f(d0, doff + 1);
+  int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
+  int ncg = N >> 3;
+  int base = ncg / sk, rem = ncg - base * sk;
+  for (int work = (int)blockIdx.x * 16 + warp; work < total; work += (int)gridDim.x * 16) {
+    int tr = work / sk, seg = work - tr * sk;
+    int cg0 = seg * base + (seg < rem ? seg : rem);
+    int cg1 = cg0 + base + (seg < rem ? 1 : 0);
+    for (int p0 = 0; p0 < nk; p0 += 4) {
+      int nt = nk - p0; if (nt > 4) nt = 4;
+#define VER_GRP_CALL(KK, LL) \
+      switch (nt) { \
+        case 1: ver_moe_group_body<KK, LL, 1>(desc, g_rank, g, p0, doff, M, N, tr, seg, s_tab, packed, svec, lane, cg0, cg1); break; \
+        case 2: ver_moe_group_body<KK, LL, 2>(desc, g_rank, g, p0, doff, M, N, tr, seg, s_tab, packed, svec, lane, cg0, cg1); break; \
+        case 3: ver_moe_group_body<KK, LL, 3>(desc, g_rank, g, p0, doff, M, N, tr, seg, s_tab, packed, svec, lane, cg0, cg1); break; \
+        default: ver_moe_group_body<KK, LL, 4>(desc, g_rank, g, p0, doff, M, N, tr, seg, s_tab, packed, svec, lane, cg0, cg1); break; \
+      }
+      if (K == 4 && L == 10) { VER_GRP_CALL(4, 10); }
+      else if (K == 5 && L == 9) { VER_GRP_CALL(5, 9); }
+      else if (K == 6 && L == 8) { VER_GRP_CALL(6, 8); }
+#undef VER_GRP_CALL
+    }
+  }
+}
+void launch_ver_moe_group_row(torch::Tensor desc, torch::Tensor g_rank, torch::Tensor ng,
+    int64_t doff_, int64_t ngmax_, int64_t M_, int64_t N_, int64_t gridn_,
+    torch::Tensor tab7, torch::Tensor tab10) {
+  dim3 g((unsigned)gridn_, 1, (unsigned)ngmax_);
+  ver_moe_group_row_kernel<<<g, 512, 0, cur_stream()>>>(
+      (const int64_t*)desc.data_ptr(), (const int*)g_rank.data_ptr(),
+      (const int*)ng.data_ptr(), (int)doff_, (int)M_, (int)N_,
+      (const uint32_t*)tab7.data_ptr(), (const uint32_t*)tab10.data_ptr());
+}
+// exp157 tiled MR linear kernels: 32 output rows per block share x via LDS (bit-identical order).
+template<int MR>
+__global__ void __launch_bounds__(1024) int8_gemv_v2_mr_tiled_kernel(
+    const int8_t* __restrict__ q, const uint16_t* __restrict__ scales,
+    const float* __restrict__ x, float* __restrict__ y, int M, int N) {
+  __shared__ float sx[MR][32 * 17];
+  int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
+  int row = blockIdx.x * 32 + warp;
+  bool active = row < M;
+  const int8_t* qr = q + (size_t)(active ? row : 0) * N;
+  float sc = active ? h2f(scales[row]) : 0.f;
+  float a[MR][4];
+  #pragma unroll
+  for (int mr = 0; mr < MR; mr++) { a[mr][0]=0.f; a[mr][1]=0.f; a[mr][2]=0.f; a[mr][3]=0.f; }
+  for (int k0 = 0; k0 < N; k0 += 512) {
+    int valid = (N - k0 < 512) ? (N - k0) : 512;
+    for (int idx = tid; idx < MR * 512; idx += 1024) {
+      int mr = idx >> 9, j = idx & 511;
+      sx[mr][(j >> 4) * 17 + (j & 15)] = (j < valid) ? x[(size_t)mr * N + k0 + j] : 0.f;
+    }
+    __syncthreads();
+    if (active) {
+      int off = k0 + lane * 16;
+      if (off < N) {
+        uint4 v = *reinterpret_cast<const uint4*>(qr + off);
+        uint32_t ws[4] = {v.x, v.y, v.z, v.w};
+        #pragma unroll
+        for (int k = 0; k < 4; k++) {
+          uint32_t wv = ws[k];
+          #pragma unroll
+          for (int i = 0; i < 4; i++) {
+            int idx = k * 4 + i;
+            float qi = (float)(int8_t)((wv >> (8 * i)) & 0xffu);
+            float w = bf16_round_f(qi * sc);
+            #pragma unroll
+            for (int mr = 0; mr < MR; mr++)
+              a[mr][idx & 3] = fmaf(w, sx[mr][lane * 17 + idx], a[mr][idx & 3]);
+          }
+        }
+      }
+    }
+    __syncthreads();
+  }
+  #pragma unroll
+  for (int mr = 0; mr < MR; mr++) {
+    float acc = (a[mr][0] + a[mr][1]) + (a[mr][2] + a[mr][3]);
+    #pragma unroll
+    for (int off = 16; off > 0; off >>= 1) acc += __shfl_xor(acc, off);
+    if (lane == 0 && active) y[(size_t)mr * M + row] = acc;
+  }
+}
+template<int MR>
+__global__ void __launch_bounds__(1024) int6_gemv_mr_tiled_kernel(
+    const uint8_t* __restrict__ payload, const uint16_t* __restrict__ scales,
+    const float* __restrict__ x, float* __restrict__ y, int M, int N) {
+  __shared__ float sx[MR][32 * 9];
+  __shared__ uint16_t tab[32][64];
+  int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
+  int row = blockIdx.x * 32 + warp;
+  bool active = row < M;
+  int rb = (N >> 3) * 6;
+  const uint8_t* pr = payload + (size_t)(active ? row : 0) * rb;
+  float sc = active ? h2f(scales[row]) : 0.f;
+  if (active) {
+    #pragma unroll
+    for (int j = 0; j < 2; ++j) {
+      int raw = lane + j * 32;
+      int qv = (raw >= 32) ? (raw - 64) : raw;
+      uint32_t bits = __float_as_uint(bf16_round_f((float)qv * sc));
+      tab[warp][raw] = (uint16_t)(bits >> 16);
+    }
+    __syncwarp();
+  }
+  float acc[MR];
+  #pragma unroll
+  for (int mr = 0; mr < MR; mr++) acc[mr] = 0.f;
+  int ngrp = N >> 3;
+  for (int k0 = 0; k0 < N; k0 += 256) {
+    int valid = (N - k0 < 256) ? (N - k0) : 256;
+    for (int idx = tid; idx < MR * 256; idx += 1024) {
+      int mr = idx >> 8, j = idx & 255;
+      sx[mr][(j >> 3) * 9 + (j & 7)] = (j < valid) ? x[(size_t)mr * N + k0 + j] : 0.f;
+    }
+    __syncthreads();
+    if (active) {
+      int g = (k0 >> 3) + lane;
+      if (g < ngrp) {
+        const uint16_t* b16 = reinterpret_cast<const uint16_t*>(pr + g * 6);
+        uint64_t v = (uint64_t)b16[0] | ((uint64_t)b16[1] << 16) | ((uint64_t)b16[2] << 32);
+        #pragma unroll
+        for (int i = 0; i < 8; ++i) {
+          uint32_t raw = (uint32_t)((v >> (i * 6)) & 63u);
+          uint32_t bits = (uint32_t)tab[warp][raw] << 16;
+          float w = __uint_as_float(bits);
+          #pragma unroll
+          for (int mr = 0; mr < MR; mr++)
+            acc[mr] = fmaf(w, sx[mr][lane * 9 + i], acc[mr]);
+        }
+      }
+    }
+    __syncthreads();
+  }
+  #pragma unroll
+  for (int mr = 0; mr < MR; mr++) {
+    float a = acc[mr];
+    #pragma unroll
+    for (int off = 16; off > 0; off >>= 1) a += __shfl_xor(a, off);
+    if (lane == 0 && active) y[(size_t)mr * M + row] = a;
+  }
+}
+template<int MR>
+__global__ void __launch_bounds__(1024) int8_gemv_f32s_mr_tiled_kernel(
+    const int8_t* __restrict__ q, const float* __restrict__ scales,
+    const float* __restrict__ x, float* __restrict__ y, int M, int N) {
+  __shared__ float sx[MR][32 * 9];
+  int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
+  int row = blockIdx.x * 32 + warp;
+  bool active = row < M;
+  float sf = active ? scales[row] : 0.f;
+  const int8_t* wr = q + (size_t)(active ? row : 0) * N;
+  float acc[MR];
+  #pragma unroll
+  for (int mr = 0; mr < MR; mr++) acc[mr] = 0.f;
+  for (int k0 = 0; k0 < N; k0 += 256) {
+    int valid = (N - k0 < 256) ? (N - k0) : 256;
+    for (int idx = tid; idx < MR * 256; idx += 1024) {
+      int mr = idx >> 8, j = idx & 255;
+      sx[mr][(j >> 3) * 9 + (j & 7)] = (j < valid) ? x[(size_t)mr * N + k0 + j] : 0.f;
+    }
+    __syncthreads();
+    if (active) {
+      int j = k0 + lane * 8;
+      if (j < N) {
+        uint2 qv = *reinterpret_cast<const uint2*>(wr + j);
+        uint32_t u[2] = {qv.x, qv.y};
+        #pragma unroll
+        for (int t2 = 0; t2 < 2; t2++) {
+          uint32_t pp = u[t2];
+          float w0 = (float)(int8_t)(pp & 0xFFu) * sf;
+          float w1 = (float)(int8_t)((pp >> 8) & 0xFFu) * sf;
+          float w2 = (float)(int8_t)((pp >> 16) & 0xFFu) * sf;
+          float w3 = (float)(int8_t)((pp >> 24) & 0xFFu) * sf;
+          #pragma unroll
+          for (int mr = 0; mr < MR; mr++) {
+            float a = acc[mr];
+            a = fmaf(w0, sx[mr][lane * 9 + 4 * t2 + 0], a);
+            a = fmaf(w1, sx[mr][lane * 9 + 4 * t2 + 1], a);
+            a = fmaf(w2, sx[mr][lane * 9 + 4 * t2 + 2], a);
+            a = fmaf(w3, sx[mr][lane * 9 + 4 * t2 + 3], a);
+            acc[mr] = a;
+          }
+        }
+      }
+    }
+    __syncthreads();
+  }
+  #pragma unroll
+  for (int mr = 0; mr < MR; mr++) {
+    float a = acc[mr];
+    #pragma unroll
+    for (int off = 16; off > 0; off >>= 1) a += __shfl_xor(a, off);
+    if (lane == 0 && active) y[(size_t)mr * M + row] = a;
+  }
+}
+
+// exp157 v2: multi-row-per-warp int8 GEMV (shared x tile + R-row weight reuse).
+// Large-MR instantiations tile the output rows in MR chunks of <=8 to keep
+// accumulator registers bounded (zero VGPR spills for MR=16,R=2).
+template<int MR, int R>
+__global__ void __launch_bounds__(256) int8_gemv_v2_mr_v2_kernel(
+    const int8_t* __restrict__ q, const uint16_t* __restrict__ scales,
+    const float* __restrict__ x, float* __restrict__ y, int M, int N) {
+  constexpr int W = 8;
+  constexpr int MRC = (MR > 8) ? 8 : MR;
+  __shared__ float sx[MRC][32 * 17];
+  int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
+  int row0 = (int)blockIdx.x * (W * R) + warp * R;
+  bool active[R];
+  const int8_t* qr[R];
+  float sc[R];
+#pragma unroll
+  for (int r = 0; r < R; r++) {
+    int row = row0 + r;
+    active[r] = row < M;
+    int rr = active[r] ? row : 0;
+    qr[r] = q + (size_t)rr * N;
+    sc[r] = active[r] ? h2f(scales[rr]) : 0.f;
+  }
+  for (int mb = 0; mb < MR; mb += MRC) {
+    float a[R][MRC][4];
+#pragma unroll
+    for (int r = 0; r < R; r++) {
+#pragma unroll
+      for (int mr = 0; mr < MRC; mr++) {
+        a[r][mr][0] = 0.f; a[r][mr][1] = 0.f; a[r][mr][2] = 0.f; a[r][mr][3] = 0.f;
+      }
+    }
+    for (int k0 = 0; k0 < N; k0 += 512) {
+      int valid = (N - k0 < 512) ? (N - k0) : 512;
+      for (int idx = tid; idx < MRC * 512; idx += 256) {
+        int mr = idx >> 9, j = idx & 511;
+        sx[mr][(j >> 4) * 17 + (j & 15)] = (j < valid) ? x[(size_t)(mb + mr) * N + k0 + j] : 0.f;
+      }
+      __syncthreads();
+      int off = k0 + lane * 16;
+      if (off < N) {
+#pragma unroll
+        for (int r = 0; r < R; r++) {
+          uint4 v = *reinterpret_cast<const uint4*>(qr[r] + off);
+          uint32_t ws[4] = {v.x, v.y, v.z, v.w};
+#pragma unroll
+          for (int k = 0; k < 4; k++) {
+            uint32_t wv = ws[k];
+#pragma unroll
+            for (int i = 0; i < 4; i++) {
+              float qi = (float)(int8_t)((wv >> (8 * i)) & 0xffu);
+              float w = bf16_round_f(qi * sc[r]);
+              int sp = lane * 17 + k * 4 + i;
+#pragma unroll
+              for (int mr = 0; mr < MRC; mr++)
+                a[r][mr][i] = fmaf(w, sx[mr][sp], a[r][mr][i]);
+            }
+          }
+        }
+      }
+      __syncthreads();
+    }
+#pragma unroll
+    for (int r = 0; r < R; r++) {
+      int row = row0 + r;
+#pragma unroll
+      for (int mr = 0; mr < MRC; mr++) {
+        float acc = (a[r][mr][0] + a[r][mr][1]) + (a[r][mr][2] + a[r][mr][3]);
+#pragma unroll
+        for (int off = 16; off > 0; off >>= 1) acc += __shfl_xor(acc, off);
+        if (lane == 0 && active[r]) y[(size_t)(mb + mr) * M + row] = acc;
+      }
+    }
+  }
+}
+template<int MR, int R>
+void launch_int8_v2_mr_v2(torch::Tensor q, torch::Tensor scales, torch::Tensor x,
+        torch::Tensor y, int M, int N) {
+  int grid = (M + (8 * R) - 1) / (8 * R);
+  int8_gemv_v2_mr_v2_kernel<MR, R><<<grid, 256, 0, cur_stream()>>>(
+      (const int8_t*)q.data_ptr(), (const uint16_t*)scales.data_ptr(),
+      x.data_ptr<float>(), y.data_ptr<float>(), M, N);
+}
+void launch_int8_gemv_v2_mr_v2(torch::Tensor q, torch::Tensor scales,
+        torch::Tensor x, torch::Tensor y, int64_t M_, int64_t N_, int64_t mr_, int64_t rows_) {
+  int M=(int)M_, N=(int)N_, mr=(int)mr_, rows=(int)rows_;
+  #define GI8V2(MR_,R_) if (mr==MR_ && rows==R_) return launch_int8_v2_mr_v2<MR_,R_>(q,scales,x,y,M,N);
+  GI8V2(2,2) GI8V2(2,4) GI8V2(4,2) GI8V2(4,4) GI8V2(8,2) GI8V2(8,4) GI8V2(16,2)
+  #undef GI8V2
+  TORCH_CHECK(false, "int8_gemv_v2_mr_v2 unsupported MR/rows");
+}
+// exp157 v2: multi-row-per-warp int6 GEMV (shared x tile + R-row weight reuse).
+template<int MR, int R>
+__global__ void __launch_bounds__(256) int6_gemv_mr_v2_kernel(
+    const uint8_t* __restrict__ payload, const uint16_t* __restrict__ scales,
+    const float* __restrict__ x, float* __restrict__ y, int M, int N) {
+  constexpr int W = 8;
+  __shared__ float sx[MR][32 * 9];
+  __shared__ uint16_t tab[W][R][64];
+  int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
+  int row0 = (int)blockIdx.x * (W * R) + warp * R;
+  int rb = (N >> 3) * 6;
+  const uint8_t* pr[R];
+  float sc[R];
+  bool active[R];
+#pragma unroll
+  for (int r = 0; r < R; r++) {
+    int row = row0 + r;
+    active[r] = row < M;
+    int rr = active[r] ? row : 0;
+    pr[r] = payload + (size_t)rr * rb;
+    sc[r] = active[r] ? h2f(scales[rr]) : 0.f;
+    int q0 = lane;
+    int q1 = lane - 32;
+    tab[warp][r][lane] = (uint16_t)(__float_as_uint(bf16_round_f((float)q0 * sc[r])) >> 16);
+    tab[warp][r][lane + 32] = (uint16_t)(__float_as_uint(bf16_round_f((float)q1 * sc[r])) >> 16);
+  }
+  __syncwarp();
+  float acc[R][MR];
+#pragma unroll
+  for (int r = 0; r < R; r++)
+#pragma unroll
+    for (int mr = 0; mr < MR; mr++) acc[r][mr] = 0.f;
+  int ngrp = N >> 3;
+  for (int k0 = 0; k0 < N; k0 += 256) {
+    int valid = (N - k0 < 256) ? (N - k0) : 256;
+    for (int idx = tid; idx < MR * 256; idx += 256) {
+      int mr = idx >> 8, j = idx & 255;
+      sx[mr][(j >> 3) * 9 + (j & 7)] = (j < valid) ? x[(size_t)mr * N + k0 + j] : 0.f;
+    }
+    __syncthreads();
+    int g = (k0 >> 3) + lane;
+    if (g < ngrp) {
+      uint64_t v[R];
+      const uint16_t* b16p[R];
+#pragma unroll
+      for (int r = 0; r < R; r++) {
+        b16p[r] = reinterpret_cast<const uint16_t*>(pr[r] + g * 6);
+        v[r] = (uint64_t)b16p[r][0] | ((uint64_t)b16p[r][1] << 16) | ((uint64_t)b16p[r][2] << 32);
+      }
+#pragma unroll
+      for (int i = 0; i < 8; i++) {
+        float wv[R];
+#pragma unroll
+        for (int r = 0; r < R; r++) {
+          uint32_t raw = (uint32_t)((v[r] >> (i * 6)) & 63u);
+          uint32_t bits = (uint32_t)tab[warp][r][raw] << 16;
+          wv[r] = __uint_as_float(bits);
+        }
+        int sp = lane * 9 + i;
+#pragma unroll
+        for (int mr = 0; mr < MR; mr++) {
+          float xv = sx[mr][sp];
+#pragma unroll
+          for (int r = 0; r < R; r++)
+            acc[r][mr] = fmaf(wv[r], xv, acc[r][mr]);
+        }
+      }
+    }
+    __syncthreads();
+  }
+#pragma unroll
+  for (int r = 0; r < R; r++) {
+    int row = row0 + r;
+#pragma unroll
+    for (int mr = 0; mr < MR; mr++) {
+      float a = acc[r][mr];
+#pragma unroll
+      for (int off = 16; off > 0; off >>= 1) a += __shfl_xor(a, off);
+      if (lane == 0 && active[r]) y[(size_t)mr * M + row] = a;
+    }
+  }
+}
+// exp157 int6 v3: on-the-fly bf16-rounded dequant (bit-exact to LUT), 256-K chunks.
+template<int MR, int R>
+__global__ void __launch_bounds__(256) int6_gemv_mr_v3_kernel(
+    const uint8_t* __restrict__ payload, const uint16_t* __restrict__ scales,
+    const float* __restrict__ x, float* __restrict__ y, int M, int N) {
+  constexpr int W = 8;
+  __shared__ float sx[MR][32 * 9];
+  int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
+  int row0 = (int)blockIdx.x * (W * R) + warp * R;
+  int rb = (N >> 3) * 6;
+  const uint8_t* pr[R];
+  float sc[R];
+  bool active[R];
+#pragma unroll
+  for (int r = 0; r < R; r++) {
+    int row = row0 + r;
+    active[r] = row < M;
+    int rr = active[r] ? row : 0;
+    pr[r] = payload + (size_t)rr * rb;
+    sc[r] = active[r] ? h2f(scales[rr]) : 0.f;
+  }
+  float acc[R][MR];
+#pragma unroll
+  for (int r = 0; r < R; r++)
+#pragma unroll
+    for (int mr = 0; mr < MR; mr++) acc[r][mr] = 0.f;
+  int ngrp = N >> 3;
+  for (int k0 = 0; k0 < N; k0 += 256) {
+    int valid = (N - k0 < 256) ? (N - k0) : 256;
+    for (int idx = tid; idx < MR * 256; idx += 256) {
+      int mr = idx >> 8, j = idx & 255;
+      sx[mr][(j >> 3) * 9 + (j & 7)] = (j < valid) ? x[(size_t)mr * N + k0 + j] : 0.f;
+    }
+    __syncthreads();
+    int g = (k0 >> 3) + lane;
+    if (g < ngrp) {
+      uint64_t v[R];
+#pragma unroll
+      for (int r = 0; r < R; r++) {
+        const uint16_t* b16 = reinterpret_cast<const uint16_t*>(pr[r] + g * 6);
+        v[r] = (uint64_t)b16[0] | ((uint64_t)b16[1] << 16) | ((uint64_t)b16[2] << 32);
+      }
+#pragma unroll
+      for (int i = 0; i < 8; i++) {
+        float wv[R];
+#pragma unroll
+        for (int r = 0; r < R; r++) {
+          uint32_t raw = (uint32_t)((v[r] >> (i * 6)) & 63u);
+          int q = (int)(raw ^ 32u) - 32;
+          wv[r] = bf16_round_f((float)q * sc[r]);
+        }
+        int sp = lane * 9 + i;
+#pragma unroll
+        for (int mr = 0; mr < MR; mr++) {
+          float xv = sx[mr][sp];
+#pragma unroll
+          for (int r = 0; r < R; r++)
+            acc[r][mr] = fmaf(wv[r], xv, acc[r][mr]);
+        }
+      }
+    }
+    __syncthreads();
+  }
+#pragma unroll
+  for (int r = 0; r < R; r++) {
+    int lr = row0 + r;
+#pragma unroll
+    for (int mr = 0; mr < MR; mr++) {
+      float a = acc[r][mr];
+#pragma unroll
+      for (int off = 16; off > 0; off >>= 1) a += __shfl_xor(a, off);
+      if (lane == 0 && active[r]) y[(size_t)mr * M + lr] = a;
+    }
+  }
+}
+// exp157 int6 v4: on-the-fly dequant + 512-K chunks (halved syncs, larger x tile).
+template<int MR, int R>
+__global__ void __launch_bounds__(256) int6_gemv_mr_v4_kernel(
+    const uint8_t* __restrict__ payload, const uint16_t* __restrict__ scales,
+    const float* __restrict__ x, float* __restrict__ y, int M, int N) {
+  constexpr int W = 8;
+  __shared__ float sx[MR][64 * 9];
+  int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
+  int row0 = (int)blockIdx.x * (W * R) + warp * R;
+  int rb = (N >> 3) * 6;
+  const uint8_t* pr[R];
+  float sc[R];
+  bool active[R];
+#pragma unroll
+  for (int r = 0; r < R; r++) {
+    int row = row0 + r;
+    active[r] = row < M;
+    int rr = active[r] ? row : 0;
+    pr[r] = payload + (size_t)rr * rb;
+    sc[r] = active[r] ? h2f(scales[rr]) : 0.f;
+  }
+  float acc[R][MR];
+#pragma unroll
+  for (int r = 0; r < R; r++)
+#pragma unroll
+    for (int mr = 0; mr < MR; mr++) acc[r][mr] = 0.f;
+  int ngrp = N >> 3;
+  for (int k0 = 0; k0 < N; k0 += 512) {
+    int valid = (N - k0 < 512) ? (N - k0) : 512;
+    for (int idx = tid; idx < MR * 512; idx += 256) {
+      int mr = idx >> 9, j = idx & 511;
+      sx[mr][(j >> 3) * 9 + (j & 7)] = (j < valid) ? x[(size_t)mr * N + k0 + j] : 0.f;
+    }
+    __syncthreads();
+    int gbase = (k0 >> 3) + lane;
+#pragma unroll
+    for (int gg = 0; gg < 2; gg++) {
+      int g = gbase + gg * 32;
+      if (g < ngrp) {
+        uint64_t v[R];
+#pragma unroll
+        for (int r = 0; r < R; r++) {
+          const uint16_t* b16 = reinterpret_cast<const uint16_t*>(pr[r] + g * 6);
+          v[r] = (uint64_t)b16[0] | ((uint64_t)b16[1] << 16) | ((uint64_t)b16[2] << 32);
+        }
+#pragma unroll
+        for (int i = 0; i < 8; i++) {
+          float wv[R];
+#pragma unroll
+          for (int r = 0; r < R; r++) {
+            uint32_t raw = (uint32_t)((v[r] >> (i * 6)) & 63u);
+            int q = (int)(raw ^ 32u) - 32;
+            wv[r] = bf16_round_f((float)q * sc[r]);
+          }
+          int sp = (gg * 32 + lane) * 9 + i;
+#pragma unroll
+          for (int mr = 0; mr < MR; mr++) {
+            float xv = sx[mr][sp];
+#pragma unroll
+            for (int r = 0; r < R; r++)
+              acc[r][mr] = fmaf(wv[r], xv, acc[r][mr]);
+          }
+        }
+      }
+    }
+    __syncthreads();
+  }
+#pragma unroll
+  for (int r = 0; r < R; r++) {
+    int lr = row0 + r;
+#pragma unroll
+    for (int mr = 0; mr < MR; mr++) {
+      float a = acc[r][mr];
+#pragma unroll
+      for (int off = 16; off > 0; off >>= 1) a += __shfl_xor(a, off);
+      if (lane == 0 && active[r]) y[(size_t)mr * M + lr] = a;
+    }
+  }
+}
+// exp157 int6 v2c: shared LUT + 512-K chunks.
+template<int MR, int R>
+__global__ void __launch_bounds__(256) int6_gemv_mr_v2c_kernel(
+    const uint8_t* __restrict__ payload, const uint16_t* __restrict__ scales,
+    const float* __restrict__ x, float* __restrict__ y, int M, int N) {
+  constexpr int W = 8;
+  __shared__ float sx[MR][64 * 9];
+  __shared__ uint16_t tab[W][R][64];
+  int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
+  int row0 = (int)blockIdx.x * (W * R) + warp * R;
+  int rb = (N >> 3) * 6;
+  const uint8_t* pr[R];
+  bool active[R];
+#pragma unroll
+  for (int r = 0; r < R; r++) {
+    int row = row0 + r;
+    active[r] = row < M;
+    int rr = active[r] ? row : 0;
+    pr[r] = payload + (size_t)rr * rb;
+    float sc = active[r] ? h2f(scales[rr]) : 0.f;
+    int q0 = lane;
+    int q1 = lane - 32;
+    tab[warp][r][lane] = (uint16_t)(__float_as_uint(bf16_round_f((float)q0 * sc)) >> 16);
+    tab[warp][r][lane + 32] = (uint16_t)(__float_as_uint(bf16_round_f((float)q1 * sc)) >> 16);
+  }
+  __syncwarp();
+  float acc[R][MR];
+#pragma unroll
+  for (int r = 0; r < R; r++)
+#pragma unroll
+    for (int mr = 0; mr < MR; mr++) acc[r][mr] = 0.f;
+  int ngrp = N >> 3;
+  for (int k0 = 0; k0 < N; k0 += 512) {
+    int valid = (N - k0 < 512) ? (N - k0) : 512;
+    for (int idx = tid; idx < MR * 512; idx += 256) {
+      int mr = idx >> 9, j = idx & 511;
+      sx[mr][(j >> 3) * 9 + (j & 7)] = (j < valid) ? x[(size_t)mr * N + k0 + j] : 0.f;
+    }
+    __syncthreads();
+    int gbase = (k0 >> 3) + lane;
+#pragma unroll
+    for (int gg = 0; gg < 2; gg++) {
+      int g = gbase + gg * 32;
+      if (g < ngrp) {
+        uint64_t v[R];
+#pragma unroll
+        for (int r = 0; r < R; r++) {
+          const uint16_t* b16 = reinterpret_cast<const uint16_t*>(pr[r] + g * 6);
+          v[r] = (uint64_t)b16[0] | ((uint64_t)b16[1] << 16) | ((uint64_t)b16[2] << 32);
+        }
+#pragma unroll
+        for (int i = 0; i < 8; i++) {
+          float wv[R];
+#pragma unroll
+          for (int r = 0; r < R; r++) {
+            uint32_t raw = (uint32_t)((v[r] >> (i * 6)) & 63u);
+            uint32_t bits = (uint32_t)tab[warp][r][raw] << 16;
+            wv[r] = __uint_as_float(bits);
+          }
+          int sp = (gg * 32 + lane) * 9 + i;
+#pragma unroll
+          for (int mr = 0; mr < MR; mr++) {
+            float xv = sx[mr][sp];
+#pragma unroll
+            for (int r = 0; r < R; r++)
+              acc[r][mr] = fmaf(wv[r], xv, acc[r][mr]);
+          }
+        }
+      }
+    }
+    __syncthreads();
+  }
+#pragma unroll
+  for (int r = 0; r < R; r++) {
+    int lr = row0 + r;
+#pragma unroll
+    for (int mr = 0; mr < MR; mr++) {
+      float a = acc[r][mr];
+#pragma unroll
+      for (int off = 16; off > 0; off >>= 1) a += __shfl_xor(a, off);
+      if (lane == 0 && active[r]) y[(size_t)mr * M + lr] = a;
+    }
+  }
+}
+// exp157 int6 v5: shared LUT + 64-bit unaligned group load (safe tail) 256-K chunks.
+template<int MR, int R>
+__global__ void __launch_bounds__(256) int6_gemv_mr_v5_kernel(
+    const uint8_t* __restrict__ payload, const uint16_t* __restrict__ scales,
+    const float* __restrict__ x, float* __restrict__ y, int M, int N) {
+  constexpr int W = 8;
+  __shared__ float sx[MR][32 * 9];
+  __shared__ uint16_t tab[W][R][64];
+  int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
+  int row0 = (int)blockIdx.x * (W * R) + warp * R;
+  int rb = (N >> 3) * 6;
+  const uint8_t* pr[R];
+  bool active[R];
+#pragma unroll
+  for (int r = 0; r < R; r++) {
+    int row = row0 + r;
+    active[r] = row < M;
+    int rr = active[r] ? row : 0;
+    pr[r] = payload + (size_t)rr * rb;
+    float sc = active[r] ? h2f(scales[rr]) : 0.f;
+    int q0 = lane;
+    int q1 = lane - 32;
+    tab[warp][r][lane] = (uint16_t)(__float_as_uint(bf16_round_f((float)q0 * sc)) >> 16);
+    tab[warp][r][lane + 32] = (uint16_t)(__float_as_uint(bf16_round_f((float)q1 * sc)) >> 16);
+  }
+  __syncwarp();
+  float acc[R][MR];
+#pragma unroll
+  for (int r = 0; r < R; r++)
+#pragma unroll
+    for (int mr = 0; mr < MR; mr++) acc[r][mr] = 0.f;
+  int ngrp = N >> 3;
+  for (int k0 = 0; k0 < N; k0 += 256) {
+    int valid = (N - k0 < 256) ? (N - k0) : 256;
+    for (int idx = tid; idx < MR * 256; idx += 256) {
+      int mr = idx >> 8, j = idx & 255;
+      sx[mr][(j >> 3) * 9 + (j & 7)] = (j < valid) ? x[(size_t)mr * N + k0 + j] : 0.f;
+    }
+    __syncthreads();
+    int g = (k0 >> 3) + lane;
+    if (g < ngrp) {
+      uint64_t v[R];
+#pragma unroll
+      for (int r = 0; r < R; r++) {
+        const uint8_t* pb = pr[r] + g * 6;
+        if (g + 1 < ngrp) {
+          v[r] = *reinterpret_cast<const uint64_t*>(pb);
+        } else {
+          uint32_t lo = *reinterpret_cast<const uint32_t*>(pb);
+          uint16_t hi = *reinterpret_cast<const uint16_t*>(pb + 4);
+          v[r] = (uint64_t)lo | ((uint64_t)hi << 32);
+        }
+      }
+#pragma unroll
+      for (int i = 0; i < 8; i++) {
+        float wv[R];
+#pragma unroll
+        for (int r = 0; r < R; r++) {
+          uint32_t raw = (uint32_t)((v[r] >> (i * 6)) & 63u);
+          uint32_t bits = (uint32_t)tab[warp][r][raw] << 16;
+          wv[r] = __uint_as_float(bits);
+        }
+        int sp = lane * 9 + i;
+#pragma unroll
+        for (int mr = 0; mr < MR; mr++) {
+          float xv = sx[mr][sp];
+#pragma unroll
+          for (int r = 0; r < R; r++)
+            acc[r][mr] = fmaf(wv[r], xv, acc[r][mr]);
+        }
+      }
+    }
+    __syncthreads();
+  }
+#pragma unroll
+  for (int r = 0; r < R; r++) {
+    int lr = row0 + r;
+#pragma unroll
+    for (int mr = 0; mr < MR; mr++) {
+      float a = acc[r][mr];
+#pragma unroll
+      for (int off = 16; off > 0; off >>= 1) a += __shfl_xor(a, off);
+      if (lane == 0 && active[r]) y[(size_t)mr * M + lr] = a;
+    }
+  }
+}
+// exp157 int6 v6: shared LUT + ld32+ld16 group load.
+template<int MR, int R>
+__global__ void __launch_bounds__(256) int6_gemv_mr_v6_kernel(
+    const uint8_t* __restrict__ payload, const uint16_t* __restrict__ scales,
+    const float* __restrict__ x, float* __restrict__ y, int M, int N) {
+  constexpr int W = 8;
+  __shared__ float sx[MR][32 * 9];
+  __shared__ uint16_t tab[W][R][64];
+  int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
+  int row0 = (int)blockIdx.x * (W * R) + warp * R;
+  int rb = (N >> 3) * 6;
+  const uint8_t* pr[R];
+  bool active[R];
+#pragma unroll
+  for (int r = 0; r < R; r++) {
+    int row = row0 + r;
+    active[r] = row < M;
+    int rr = active[r] ? row : 0;
+    pr[r] = payload + (size_t)rr * rb;
+    float sc = active[r] ? h2f(scales[rr]) : 0.f;
+    int q0 = lane;
+    int q1 = lane - 32;
+    tab[warp][r][lane] = (uint16_t)(__float_as_uint(bf16_round_f((float)q0 * sc)) >> 16);
+    tab[warp][r][lane + 32] = (uint16_t)(__float_as_uint(bf16_round_f((float)q1 * sc)) >> 16);
+  }
+  __syncwarp();
+  float acc[R][MR];
+#pragma unroll
+  for (int r = 0; r < R; r++)
+#pragma unroll
+    for (int mr = 0; mr < MR; mr++) acc[r][mr] = 0.f;
+  int ngrp = N >> 3;
+  for (int k0 = 0; k0 < N; k0 += 256) {
+    int valid = (N - k0 < 256) ? (N - k0) : 256;
+    for (int idx = tid; idx < MR * 256; idx += 256) {
+      int mr = idx >> 8, j = idx & 255;
+      sx[mr][(j >> 3) * 9 + (j & 7)] = (j < valid) ? x[(size_t)mr * N + k0 + j] : 0.f;
+    }
+    __syncthreads();
+    int g = (k0 >> 3) + lane;
+    if (g < ngrp) {
+      uint64_t v[R];
+#pragma unroll
+      for (int r = 0; r < R; r++) {
+        const uint8_t* pb = pr[r] + g * 6;
+        if (g + 1 < ngrp) {
+          uint32_t lo = *reinterpret_cast<const uint32_t*>(pb);
+          uint16_t hi = *reinterpret_cast<const uint16_t*>(pb + 4);
+          v[r] = (uint64_t)lo | ((uint64_t)hi << 32);
+        } else {
+          uint32_t lo = *reinterpret_cast<const uint32_t*>(pb);
+          uint16_t hi = *reinterpret_cast<const uint16_t*>(pb + 4);
+          v[r] = (uint64_t)lo | ((uint64_t)hi << 32);
+        }
+      }
+#pragma unroll
+      for (int i = 0; i < 8; i++) {
+        float wv[R];
+#pragma unroll
+        for (int r = 0; r < R; r++) {
+          uint32_t raw = (uint32_t)((v[r] >> (i * 6)) & 63u);
+          uint32_t bits = (uint32_t)tab[warp][r][raw] << 16;
+          wv[r] = __uint_as_float(bits);
+        }
+        int sp = lane * 9 + i;
+#pragma unroll
+        for (int mr = 0; mr < MR; mr++) {
+          float xv = sx[mr][sp];
+#pragma unroll
+          for (int r = 0; r < R; r++)
+            acc[r][mr] = fmaf(wv[r], xv, acc[r][mr]);
+        }
+      }
+    }
+    __syncthreads();
+  }
+#pragma unroll
+  for (int r = 0; r < R; r++) {
+    int lr = row0 + r;
+#pragma unroll
+    for (int mr = 0; mr < MR; mr++) {
+      float a = acc[r][mr];
+#pragma unroll
+      for (int off = 16; off > 0; off >>= 1) a += __shfl_xor(a, off);
+      if (lane == 0 && active[r]) y[(size_t)mr * M + lr] = a;
+    }
+  }
+}
+// exp157 int6 v7: configurable warps/block (W) and rows/warp (R), ld32+16 load.
+template<int MR, int R, int W>
+__global__ void __launch_bounds__(W * 32) int6_gemv_mr_v7_kernel(
+    const uint8_t* __restrict__ payload, const uint16_t* __restrict__ scales,
+    const float* __restrict__ x, float* __restrict__ y, int M, int N) {
+  __shared__ float sx[MR][32 * 9];
+  __shared__ uint16_t tab[W][R][64];
+  int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
+  int row0 = (int)blockIdx.x * (W * R) + warp * R;
+  int rb = (N >> 3) * 6;
+  const uint8_t* pr[R];
+  bool active[R];
+#pragma unroll
+  for (int r = 0; r < R; r++) {
+    int row = row0 + r;
+    active[r] = row < M;
+    int rr = active[r] ? row : 0;
+    pr[r] = payload + (size_t)rr * rb;
+    float sc = active[r] ? h2f(scales[rr]) : 0.f;
+    int q0 = lane;
+    int q1 = lane - 32;
+    tab[warp][r][lane] = (uint16_t)(__float_as_uint(bf16_round_f((float)q0 * sc)) >> 16);
+    tab[warp][r][lane + 32] = (uint16_t)(__float_as_uint(bf16_round_f((float)q1 * sc)) >> 16);
+  }
+  __syncwarp();
+  float acc[R][MR];
+#pragma unroll
+  for (int r = 0; r < R; r++)
+#pragma unroll
+    for (int mr = 0; mr < MR; mr++) acc[r][mr] = 0.f;
+  int ngrp = N >> 3;
+  for (int k0 = 0; k0 < N; k0 += 256) {
+    int valid = (N - k0 < 256) ? (N - k0) : 256;
+    for (int idx = tid; idx < MR * 256; idx += W * 32) {
+      int mr = idx >> 8, j = idx & 255;
+      sx[mr][(j >> 3) * 9 + (j & 7)] = (j < valid) ? x[(size_t)mr * N + k0 + j] : 0.f;
+    }
+    __syncthreads();
+    int g = (k0 >> 3) + lane;
+    if (g < ngrp) {
+      uint64_t v[R];
+#pragma unroll
+      for (int r = 0; r < R; r++) {
+        const uint8_t* pb = pr[r] + g * 6;
+        uint32_t lo = *reinterpret_cast<const uint32_t*>(pb);
+        uint16_t hi = *reinterpret_cast<const uint16_t*>(pb + 4);
+        v[r] = (uint64_t)lo | ((uint64_t)hi << 32);
+      }
+#pragma unroll
+      for (int i = 0; i < 8; i++) {
+        float wv[R];
+#pragma unroll
+        for (int r = 0; r < R; r++) {
+          uint32_t raw = (uint32_t)((v[r] >> (i * 6)) & 63u);
+          uint32_t bits = (uint32_t)tab[warp][r][raw] << 16;
+          wv[r] = __uint_as_float(bits);
+        }
+        int sp = lane * 9 + i;
+#pragma unroll
+        for (int mr = 0; mr < MR; mr++) {
+          float xv = sx[mr][sp];
+#pragma unroll
+          for (int r = 0; r < R; r++)
+            acc[r][mr] = fmaf(wv[r], xv, acc[r][mr]);
+        }
+      }
+    }
+    __syncthreads();
+  }
+#pragma unroll
+  for (int r = 0; r < R; r++) {
+    int lr = row0 + r;
+#pragma unroll
+    for (int mr = 0; mr < MR; mr++) {
+      float a = acc[r][mr];
+#pragma unroll
+      for (int off = 16; off > 0; off >>= 1) a += __shfl_xor(a, off);
+      if (lane == 0 && active[r]) y[(size_t)mr * M + lr] = a;
+    }
+  }
+}
+enum Int6Var { I6_V3 = 0, I6_V4 = 1, I6_V2C = 2, I6_V5 = 3, I6_V6 = 4, I6_V7W4 = 5, I6_V7W16R4 = 6, I6_V7W8R4 = 7 };
+template<int MR, int R, int VAR>
+void launch_int6_var_t(torch::Tensor payload, torch::Tensor scales, torch::Tensor x,
+        torch::Tensor y, int M, int N) {
+  int grid = (M + (8 * R) - 1) / (8 * R);
+  if (VAR == I6_V3) {
+    int6_gemv_mr_v3_kernel<MR, R><<<grid, 256, 0, cur_stream()>>>(
+        (const uint8_t*)payload.data_ptr(), (const uint16_t*)scales.data_ptr(),
+        x.data_ptr<float>(), y.data_ptr<float>(), M, N);
+  } else if (VAR == I6_V4) {
+    int6_gemv_mr_v4_kernel<MR, R><<<grid, 256, 0, cur_stream()>>>(
+        (const uint8_t*)payload.data_ptr(), (const uint16_t*)scales.data_ptr(),
+        x.data_ptr<float>(), y.data_ptr<float>(), M, N);
+  } else if (VAR == I6_V2C) {
+    int6_gemv_mr_v2c_kernel<MR, R><<<grid, 256, 0, cur_stream()>>>(
+        (const uint8_t*)payload.data_ptr(), (const uint16_t*)scales.data_ptr(),
+        x.data_ptr<float>(), y.data_ptr<float>(), M, N);
+  } else if (VAR == I6_V5) {
+    int6_gemv_mr_v5_kernel<MR, R><<<grid, 256, 0, cur_stream()>>>(
+        (const uint8_t*)payload.data_ptr(), (const uint16_t*)scales.data_ptr(),
+        x.data_ptr<float>(), y.data_ptr<float>(), M, N);
+  } else if (VAR == I6_V6) {
+    int6_gemv_mr_v6_kernel<MR, R><<<grid, 256, 0, cur_stream()>>>(
+        (const uint8_t*)payload.data_ptr(), (const uint16_t*)scales.data_ptr(),
+        x.data_ptr<float>(), y.data_ptr<float>(), M, N);
+  } else if (VAR == I6_V7W4) {
+    int g = (M + (4 * R) - 1) / (4 * R);
+    int6_gemv_mr_v7_kernel<MR, R, 4><<<g, 128, 0, cur_stream()>>>(
+        (const uint8_t*)payload.data_ptr(), (const uint16_t*)scales.data_ptr(),
+        x.data_ptr<float>(), y.data_ptr<float>(), M, N);
+  } else if (VAR == I6_V7W16R4) {
+    int g = (M + (16 * 4) - 1) / (16 * 4);
+    int6_gemv_mr_v7_kernel<MR, 4, 16><<<g, 512, 0, cur_stream()>>>(
+        (const uint8_t*)payload.data_ptr(), (const uint16_t*)scales.data_ptr(),
+        x.data_ptr<float>(), y.data_ptr<float>(), M, N);
+  } else {
+    int g = (M + (8 * 4) - 1) / (8 * 4);
+    int6_gemv_mr_v7_kernel<MR, 4, 8><<<g, 256, 0, cur_stream()>>>(
+        (const uint8_t*)payload.data_ptr(), (const uint16_t*)scales.data_ptr(),
+        x.data_ptr<float>(), y.data_ptr<float>(), M, N);
+  }
+}
+void launch_int6_gemv_mr_var(torch::Tensor payload, torch::Tensor scales,
+        torch::Tensor x, torch::Tensor y, int64_t M_, int64_t N_, int64_t mr_,
+        int64_t rows_, int64_t var_) {
+  int M=(int)M_, N=(int)N_, mr=(int)mr_, rows=(int)rows_, var=(int)var_;
+  #define GI6VAR(MR_,R_,V_) if (mr==MR_ && rows==R_ && var==V_) return launch_int6_var_t<MR_,R_,V_>(payload,scales,x,y,M,N);
+  GI6VAR(4,8,0) GI6VAR(8,8,0) GI6VAR(4,8,1) GI6VAR(8,8,1) GI6VAR(4,8,2) GI6VAR(8,8,2) GI6VAR(4,8,3) GI6VAR(8,8,3) GI6VAR(4,8,4) GI6VAR(8,8,4) GI6VAR(4,4,4) GI6VAR(8,4,4) GI6VAR(4,8,5) GI6VAR(8,8,5) GI6VAR(4,8,6) GI6VAR(8,8,6) GI6VAR(4,8,7) GI6VAR(8,8,7)
+  #undef GI6VAR
+  TORCH_CHECK(false, "int6_gemv_mr_var unsupported");
+}
+template<int MR, int R>
+void launch_int6_mr_v2(torch::Tensor payload, torch::Tensor scales, torch::Tensor x,
+        torch::Tensor y, int M, int N) {
+  int grid = (M + (8 * R) - 1) / (8 * R);
+  int6_gemv_mr_v2_kernel<MR, R><<<grid, 256, 0, cur_stream()>>>(
+      (const uint8_t*)payload.data_ptr(), (const uint16_t*)scales.data_ptr(),
+      x.data_ptr<float>(), y.data_ptr<float>(), M, N);
+}
+void launch_int6_gemv_mr_v2(torch::Tensor payload, torch::Tensor scales,
+        torch::Tensor x, torch::Tensor y, int64_t M_, int64_t N_, int64_t mr_, int64_t rows_) {
+  int M=(int)M_, N=(int)N_, mr=(int)mr_, rows=(int)rows_;
+  #define GI6V2(MR_,R_) if (mr==MR_ && rows==R_) return launch_int6_mr_v2<MR_,R_>(payload,scales,x,y,M,N);
+  GI6V2(4,2) GI6V2(4,4) GI6V2(4,8) GI6V2(8,2) GI6V2(8,4) GI6V2(8,8) GI6V2(2,2) GI6V2(16,2)
+  #undef GI6V2
+  TORCH_CHECK(false, "int6_gemv_mr_v2 unsupported MR/rows");
+}
+void launch_int8_gemv_v2_mr_tiled(torch::Tensor q, torch::Tensor scales,
+        torch::Tensor x, torch::Tensor y, int64_t M_, int64_t N_, int64_t mr_) {
+  int M=(int)M_, N=(int)N_, mr=(int)mr_; int grid=(M+31)/32;
+  #define GI8T(MR_) if (mr==MR_) { int8_gemv_v2_mr_tiled_kernel<MR_><<<grid,1024,0,cur_stream()>>>((const int8_t*)q.data_ptr(),(const uint16_t*)scales.data_ptr(),x.data_ptr<float>(),y.data_ptr<float>(),M,N); return; }
+  GI8T(2) GI8T(4) GI8T(8) GI8T(16)
+  #undef GI8T
+  TORCH_CHECK(false,"int8_gemv_v2_mr_tiled unsupported MR");
+}
+void launch_int6_gemv_mr_tiled(torch::Tensor payload, torch::Tensor scales,
+        torch::Tensor x, torch::Tensor y, int64_t M_, int64_t N_, int64_t mr_) {
+  int M=(int)M_, N=(int)N_, mr=(int)mr_; int grid=(M+31)/32;
+  #define GI6T(MR_) if (mr==MR_) { int6_gemv_mr_tiled_kernel<MR_><<<grid,1024,0,cur_stream()>>>((const uint8_t*)payload.data_ptr(),(const uint16_t*)scales.data_ptr(),x.data_ptr<float>(),y.data_ptr<float>(),M,N); return; }
+  GI6T(2) GI6T(4) GI6T(8) GI6T(16)
+  #undef GI6T
+  TORCH_CHECK(false,"int6_gemv_mr_tiled unsupported MR");
+}
+void launch_int8_gemv_f32s_mr_tiled(torch::Tensor q, torch::Tensor scales,
+        torch::Tensor x, torch::Tensor y, int64_t M_, int64_t N_, int64_t mr_) {
+  int M=(int)M_, N=(int)N_, mr=(int)mr_; int grid=(M+31)/32;
+  #define GI8FT(MR_) if (mr==MR_) { int8_gemv_f32s_mr_tiled_kernel<MR_><<<grid,1024,0,cur_stream()>>>((const int8_t*)q.data_ptr(),scales.data_ptr<float>(),x.data_ptr<float>(),y.data_ptr<float>(),M,N); return; }
+  GI8FT(8) GI8FT(16)
+  #undef GI8FT
+  TORCH_CHECK(false,"int8_gemv_f32s_mr_tiled unsupported MR");
+}
+
+
+// ===========================================================================
+// exp157 DFlash fused norms / qk-norm+RoPE / SwiGLU.
+__global__ void __launch_bounds__(256) df2_rmsnorm_kernel(
+    const float* __restrict__ x, const float* __restrict__ w,
+    float* __restrict__ out, int rows, int N, float eps) {
+  __shared__ float red[8];
+  int r = blockIdx.x, tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
+  if (r >= rows) return;
+  const float* xr = x + (size_t)r * N;
+  float ss = 0.f;
+  for (int i = tid; i < N; i += 256) { float v = xr[i]; ss = fmaf(v, v, ss); }
+#pragma unroll
+  for (int off = 16; off > 0; off >>= 1) ss += __shfl_xor(ss, off);
+  if (lane == 0) red[warp] = ss;
+  __syncthreads();
+  if (warp == 0) {
+    float v = (lane < 8) ? red[lane] : 0.f;
+#pragma unroll
+    for (int off = 4; off > 0; off >>= 1) v += __shfl_xor(v, off);
+    if (lane == 0) red[0] = v;
+  }
+  __syncthreads();
+  float inv = rsqrtf(red[0] / (float)N + eps);
+  float* orow = out + (size_t)r * N;
+  for (int i = tid; i < N; i += 256) orow[i] = xr[i] * inv * w[i];
+}
+void launch_df2_rmsnorm(torch::Tensor x, torch::Tensor w, torch::Tensor out,
+        int64_t rows_, int64_t N_, double eps) {
+  df2_rmsnorm_kernel<<<(int)rows_, 256, 0, cur_stream()>>>(
+      x.data_ptr<float>(), w.data_ptr<float>(), out.data_ptr<float>(),
+      (int)rows_, (int)N_, (float)eps);
+}
+
+__global__ void __launch_bounds__(32) df2_qknorm_rope_kernel(
+    float* __restrict__ q, float* __restrict__ k,
+    const float* __restrict__ qw, const float* __restrict__ kw,
+    const float* __restrict__ invfreq, const int32_t* __restrict__ pos_buf,
+    int B, int rope) {
+  int bi = blockIdx.x;
+  int row = bi / 32, hh = bi % 32;
+  if (row >= B) return;
+  int lane = threadIdx.x;
+  int is_q = hh < 24;
+  int head = is_q ? hh : hh - 24;
+  float* base = is_q ? (q + ((size_t)row * 24 + head) * 128)
+                     : (k + ((size_t)row * 8 + head) * 128);
+  const float* w = is_q ? qw : kw;
+  __shared__ float sh[128];
+  float4 v = *reinterpret_cast<const float4*>(base + lane * 4);
+  float ss = v.x * v.x + v.y * v.y + v.z * v.z + v.w * v.w;
+#pragma unroll
+  for (int off = 16; off > 0; off >>= 1) ss += __shfl_xor(ss, off);
+  float inv = rsqrtf(ss / 128.0f + 1e-6f);
+  int d0 = lane * 4;
+  sh[d0 + 0] = v.x * inv * w[d0 + 0];
+  sh[d0 + 1] = v.y * inv * w[d0 + 1];
+  sh[d0 + 2] = v.z * inv * w[d0 + 2];
+  sh[d0 + 3] = v.w * inv * w[d0 + 3];
+  __syncwarp();
+  float p = (float)(pos_buf[0] + row);
+  if (rope) {
+    float o[4];
+#pragma unroll
+    for (int j = 0; j < 4; j++) {
+      int d = d0 + j;
+      int i = d & 63;
+      float ang = p * invfreq[i];
+      float cs = cosf(ang), sn = sinf(ang);
+      float rot = (d < 64) ? -sh[d + 64] : sh[d - 64];
+      o[j] = sh[d] * cs + rot * sn;
+    }
+    base[d0 + 0] = o[0]; base[d0 + 1] = o[1];
+    base[d0 + 2] = o[2]; base[d0 + 3] = o[3];
+  } else {
+    base[d0 + 0] = sh[d0 + 0]; base[d0 + 1] = sh[d0 + 1];
+    base[d0 + 2] = sh[d0 + 2]; base[d0 + 3] = sh[d0 + 3];
+  }
+}
+void launch_df2_qknorm_rope(torch::Tensor q, torch::Tensor k, torch::Tensor qw,
+        torch::Tensor kw, torch::Tensor invfreq, torch::Tensor pos_buf,
+        int64_t B_, int64_t rope_) {
+  df2_qknorm_rope_kernel<<<(int)(B_ * 32), 32, 0, cur_stream()>>>(
+      q.data_ptr<float>(), k.data_ptr<float>(), qw.data_ptr<float>(),
+      kw.data_ptr<float>(), invfreq.data_ptr<float>(),
+      (const int32_t*)pos_buf.data_ptr(), (int)B_, (int)rope_);
+}
+
+__global__ void __launch_bounds__(256) df2_swiglu_kernel(
+    const float* __restrict__ g, const float* __restrict__ u,
+    float* __restrict__ out, int N) {
+  int c = blockIdx.x * 256 + threadIdx.x;
+  int r = blockIdx.y;
+  if (c >= N) return;
+  size_t idx = (size_t)r * N + c;
+  float gv = g[idx];
+  out[idx] = (gv / (1.0f + expf(-gv))) * u[idx];
+}
+void launch_df2_swiglu(torch::Tensor g, torch::Tensor u, torch::Tensor out,
+        int64_t rows_, int64_t N_) {
+  dim3 grid((unsigned)((N_ + 255) / 256), (unsigned)rows_);
+  df2_swiglu_kernel<<<grid, 256, 0, cur_stream()>>>(
+      g.data_ptr<float>(), u.data_ptr<float>(), out.data_ptr<float>(),
+      (int)N_);
+}
+
+// exp157 FP16 weight GEMV (fdot2) for exact-BF16->FP16 conv projections.
+template<int MR>
+__global__ void __launch_bounds__(256) half_fdot2_mr_kernel(
+    const __half* __restrict__ w, const float* __restrict__ x,
+    float* __restrict__ y, int M, int N) {
+  __shared__ __half2 sx[MR][32 * 9];
+  int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
+  int row = blockIdx.x * 8 + warp;
+  bool active = row < M;
+  const __half* wr = w + (size_t)(active ? row : 0) * N;
+  float acc[MR];
+#pragma unroll
+  for (int mr = 0; mr < MR; mr++) acc[mr] = 0.f;
+  for (int k0 = 0; k0 < N; k0 += 512) {
+    for (int idx = tid; idx < MR * 256; idx += 256) {
+      int mr = idx >> 8, p = idx & 255;
+      int ln = p >> 3, j = p & 7;
+      int c = k0 + p * 2;
+      __half2 hv = (c + 1 < N) ? __floats2half2_rn(x[(size_t)mr * N + c],
+                                                    x[(size_t)mr * N + c + 1])
+                                : __floats2half2_rn(x[(size_t)mr * N + c], 0.f);
+      sx[mr][ln * 9 + j] = hv;
+    }
+    __syncthreads();
+    int off = k0 + lane * 16;
+    if (active && off < N) {
+      uint4 v0 = *reinterpret_cast<const uint4*>(wr + off);
+      uint4 v1 = *reinterpret_cast<const uint4*>(wr + off + 8);
+      uint32_t ww[8] = {v0.x, v0.y, v0.z, v0.w, v1.x, v1.y, v1.z, v1.w};
+#pragma unroll
+      for (int j = 0; j < 8; j++) {
+        __half2 w2 = *reinterpret_cast<const __half2*>(&ww[j]);
+        __half2 xv[MR];
+#pragma unroll
+        for (int mr = 0; mr < MR; mr++) xv[mr] = sx[mr][lane * 9 + j];
+#pragma unroll
+        for (int mr = 0; mr < MR; mr++)
+          acc[mr] = __builtin_amdgcn_fdot2(w2, xv[mr], acc[mr], false);
+      }
+    }
+    __syncthreads();
+  }
+#pragma unroll
+  for (int mr = 0; mr < MR; mr++) {
+    float a = acc[mr];
+#pragma unroll
+    for (int off = 16; off > 0; off >>= 1) a += __shfl_xor(a, off);
+    if (lane == 0 && active) y[(size_t)mr * M + row] = a;
+  }
+}
+template<int MR>
+void launch_half_fdot2_MR(torch::Tensor w, torch::Tensor x, torch::Tensor y, int M, int N) {
+  int grid = (M + 7) / 8;
+  half_fdot2_mr_kernel<MR><<<grid, 256, 0, cur_stream()>>>(
+      (const __half*)w.data_ptr(), x.data_ptr<float>(), y.data_ptr<float>(), M, N);
+}
+void launch_half_fdot2_mr(torch::Tensor w, torch::Tensor x, torch::Tensor y,
+        int64_t M_, int64_t N_, int64_t mr_) {
+  int M=(int)M_, N=(int)N_, mr=(int)mr_;
+  if (mr==2) return launch_half_fdot2_MR<2>(w,x,y,M,N);
+  if (mr==4) return launch_half_fdot2_MR<4>(w,x,y,M,N);
+  if (mr==8) return launch_half_fdot2_MR<8>(w,x,y,M,N);
+  if (mr==16) return launch_half_fdot2_MR<16>(w,x,y,M,N);
+  TORCH_CHECK(false, "half_fdot2_mr unsupported MR");
+}
+
+// exp157 shortlist int6 GEMV: row gather via int32 shortlist ids [K].
+template<int MR, int R>
+__global__ void __launch_bounds__(256) int6_gemv_mr_short_kernel(
+    const uint8_t* __restrict__ payload, const uint16_t* __restrict__ scales,
+    const int32_t* __restrict__ row_ids, const float* __restrict__ x,
+    float* __restrict__ y, int K, int N) {
+  constexpr int W = 8;
+  __shared__ float sx[MR][32 * 9];
+  __shared__ uint16_t tab[W][R][64];
+  int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
+  int row0 = (int)blockIdx.x * (W * R) + warp * R;
+  int rb = (N >> 3) * 6;
+  const uint8_t* pr[R];
+  bool active[R];
+#pragma unroll
+  for (int r = 0; r < R; r++) {
+    int lr = row0 + r;
+    active[r] = lr < K;
+    int vr = active[r] ? row_ids[lr] : 0;
+    pr[r] = payload + (size_t)vr * rb;
+    float sc = active[r] ? h2f(scales[vr]) : 0.f;
+    int q0 = lane;
+    int q1 = lane - 32;
+    tab[warp][r][lane] = (uint16_t)(__float_as_uint(bf16_round_f((float)q0 * sc)) >> 16);
+    tab[warp][r][lane + 32] = (uint16_t)(__float_as_uint(bf16_round_f((float)q1 * sc)) >> 16);
+  }
+  __syncwarp();
+  float acc[R][MR];
+#pragma unroll
+  for (int r = 0; r < R; r++)
+#pragma unroll
+    for (int mr = 0; mr < MR; mr++) acc[r][mr] = 0.f;
+  int ngrp = N >> 3;
+  for (int k0 = 0; k0 < N; k0 += 256) {
+    int valid = (N - k0 < 256) ? (N - k0) : 256;
+    for (int i = tid; i < MR * 256; i += 256) {
+      int mr = i >> 8, j = i & 255;
+      sx[mr][(j >> 3) * 9 + (j & 7)] = (j < valid) ? x[(size_t)mr * N + k0 + j] : 0.f;
+    }
+    __syncthreads();
+    int g = (k0 >> 3) + lane;
+    if (g < ngrp) {
+      uint64_t v[R];
+#pragma unroll
+      for (int r = 0; r < R; r++) {
+        const uint16_t* b16 = reinterpret_cast<const uint16_t*>(pr[r] + g * 6);
+        v[r] = (uint64_t)b16[0] | ((uint64_t)b16[1] << 16) | ((uint64_t)b16[2] << 32);
+      }
+#pragma unroll
+      for (int i = 0; i < 8; i++) {
+        float wv[R];
+#pragma unroll
+        for (int r = 0; r < R; r++) {
+          uint32_t raw = (uint32_t)((v[r] >> (i * 6)) & 63u);
+          uint32_t bits = (uint32_t)tab[warp][r][raw] << 16;
+          wv[r] = __uint_as_float(bits);
+        }
+        int sp = lane * 9 + i;
+#pragma unroll
+        for (int mr = 0; mr < MR; mr++) {
+          float xv = sx[mr][sp];
+#pragma unroll
+          for (int r = 0; r < R; r++)
+            acc[r][mr] = fmaf(wv[r], xv, acc[r][mr]);
+        }
+      }
+    }
+    __syncthreads();
+  }
+#pragma unroll
+  for (int r = 0; r < R; r++) {
+    int lr = row0 + r;
+#pragma unroll
+    for (int mr = 0; mr < MR; mr++) {
+      float a = acc[r][mr];
+#pragma unroll
+      for (int off = 16; off > 0; off >>= 1) a += __shfl_xor(a, off);
+      if (lane == 0 && active[r]) y[(size_t)mr * K + lr] = a;
+    }
+  }
+}
+template<int MR, int R>
+void launch_int6_short_MR(torch::Tensor payload, torch::Tensor scales, torch::Tensor row_ids,
+        torch::Tensor x, torch::Tensor y, int K, int N) {
+  int grid = (K + (8 * R) - 1) / (8 * R);
+  int6_gemv_mr_short_kernel<MR, R><<<grid, 256, 0, cur_stream()>>>(
+      (const uint8_t*)payload.data_ptr(), (const uint16_t*)scales.data_ptr(),
+      (const int32_t*)row_ids.data_ptr(), x.data_ptr<float>(), y.data_ptr<float>(), K, N);
+}
+void launch_int6_gemv_mr_short(torch::Tensor payload, torch::Tensor scales,
+        torch::Tensor row_ids, torch::Tensor x, torch::Tensor y,
+        int64_t K_, int64_t N_, int64_t mr_, int64_t rows_) {
+  int K=(int)K_, N=(int)N_, mr=(int)mr_, rows=(int)rows_;
+  #define GI6S(MR_,R_) if (mr==MR_ && rows==R_) return launch_int6_short_MR<MR_,R_>(payload,scales,row_ids,x,y,K,N);
+  GI6S(4,8) GI6S(8,8) GI6S(4,4) GI6S(8,4) GI6S(2,8) GI6S(16,4)
+  #undef GI6S
+  TORCH_CHECK(false, "int6_gemv_mr_short unsupported MR/rows");
+}
+// exp157 DFlash-2 native kernels: activation quantize, sdot4 MR GEMV,
+// grouped dynamic conv, and sliding/global block attention.
+// ===========================================================================
+__global__ void __launch_bounds__(256) quantize_rows_i8_kernel(
+    const float* __restrict__ x, int8_t* __restrict__ xq,
+    float* __restrict__ xs, int rows, int N) {
+  __shared__ float red[8];
+  int r = blockIdx.x, tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
+  if (r >= rows) return;
+  const float* xr = x + (size_t)r * N;
+  float am = 0.f;
+  for (int i = tid; i < N; i += 256) am = fmaxf(am, fabsf(xr[i]));
+#pragma unroll
+  for (int off = 16; off > 0; off >>= 1) am = fmaxf(am, __shfl_xor(am, off));
+  if (lane == 0) red[warp] = am;
+  __syncthreads();
+  if (warp == 0) {
+    float v = (lane < 8) ? red[lane] : 0.f;
+#pragma unroll
+    for (int off = 4; off > 0; off >>= 1) v = fmaxf(v, __shfl_xor(v, off));
+    if (lane == 0) red[0] = v;
+  }
+  __syncthreads();
+  float amax = red[0];
+  float sc = amax > 0.f ? amax / 127.0f : 1.f;
+  float inv = 1.0f / sc;
+  int8_t* qr = xq + (size_t)r * N;
+  for (int i = tid; i < N; i += 256) {
+    int iv = __float2int_rn(xr[i] * inv);
+    iv = iv > 127 ? 127 : (iv < -127 ? -127 : iv);
+    qr[i] = (int8_t)iv;
+  }
+  if (tid == 0) xs[r] = sc;
+}
+void launch_quantize_rows_i8(torch::Tensor x, torch::Tensor xq, torch::Tensor xs,
+        int64_t rows_, int64_t N_) {
+  quantize_rows_i8_kernel<<<(int)rows_, 256, 0, cur_stream()>>>(
+      x.data_ptr<float>(), (int8_t*)xq.data_ptr(), xs.data_ptr<float>(),
+      (int)rows_, (int)N_);
+}
+
+template<int MR>
+__global__ void __launch_bounds__(256) int8_fdot2_mr_kernel(
+    const int8_t* __restrict__ q, const uint16_t* __restrict__ scales,
+    const float* __restrict__ x, float* __restrict__ y, int M, int N) {
+  __shared__ __half2 sx[MR][32 * 9];
+  int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
+  int row = blockIdx.x * 8 + warp;
+  bool active = row < M;
+  const int8_t* qr = q + (size_t)(active ? row : 0) * N;
+  float acc[MR];
+#pragma unroll
+  for (int mr = 0; mr < MR; mr++) acc[mr] = 0.f;
+  for (int k0 = 0; k0 < N; k0 += 512) {
+    for (int idx = tid; idx < MR * 256; idx += 256) {
+      int mr = idx >> 8, p = idx & 255;
+      int ln = p >> 3, j = p & 7;
+      int c = k0 + p * 2;
+      __half2 hv = (c + 1 < N) ? __floats2half2_rn(x[(size_t)mr * N + c],
+                                                    x[(size_t)mr * N + c + 1])
+                                : __floats2half2_rn(x[(size_t)mr * N + c], 0.f);
+      sx[mr][ln * 9 + j] = hv;
+    }
+    __syncthreads();
+    int off = k0 + lane * 16;
+    if (active && off < N) {
+      uint4 v = *reinterpret_cast<const uint4*>(qr + off);
+      uint32_t ws[4] = {v.x, v.y, v.z, v.w};
+#pragma unroll
+      for (int j = 0; j < 8; j++) {
+        uint32_t w = ws[j >> 1];
+        int sh = (j & 1) * 16;
+        int q0 = (int)(int8_t)((w >> sh) & 0xffu);
+        int q1 = (int)(int8_t)((w >> (sh + 8)) & 0xffu);
+        __half2 w2 = __floats2half2_rn((float)q0, (float)q1);
+#pragma unroll
+        for (int mr = 0; mr < MR; mr++)
+          acc[mr] = __builtin_amdgcn_fdot2(w2, sx[mr][lane * 9 + j], acc[mr], false);
+      }
+    }
+    __syncthreads();
+  }
+  float scw = active ? h2f(scales[row]) : 0.f;
+#pragma unroll
+  for (int mr = 0; mr < MR; mr++) {
+    float a = acc[mr];
+#pragma unroll
+    for (int off = 16; off > 0; off >>= 1) a += __shfl_xor(a, off);
+    if (lane == 0 && active) y[(size_t)mr * M + row] = a * scw;
+  }
+}
+// exp157 int8 fdot2 tiled: 32 output rows share x tile in LDS (bit-exact to int8_fdot2_mr).
+template<int MR>
+__global__ void __launch_bounds__(1024) int8_fdot2_mr_tiled_kernel(
+    const int8_t* __restrict__ q, const uint16_t* __restrict__ scales,
+    const float* __restrict__ x, float* __restrict__ y, int M, int N) {
+  __shared__ __half2 sx[MR][32 * 9];
+  int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
+  int row = (int)blockIdx.x * 32 + warp;
+  bool active = row < M;
+  const int8_t* qr = q + (size_t)(active ? row : 0) * N;
+  float acc[MR];
+#pragma unroll
+  for (int mr = 0; mr < MR; mr++) acc[mr] = 0.f;
+  for (int k0 = 0; k0 < N; k0 += 512) {
+    for (int idx = tid; idx < MR * 256; idx += 1024) {
+      int mr = idx >> 8, p = idx & 255;
+      int ln = p >> 3, j = p & 7;
+      int c = k0 + p * 2;
+      __half2 hv = (c + 1 < N) ? __floats2half2_rn(x[(size_t)mr * N + c],
+                                                    x[(size_t)mr * N + c + 1])
+                                : __floats2half2_rn(x[(size_t)mr * N + c], 0.f);
+      sx[mr][ln * 9 + j] = hv;
+    }
+    __syncthreads();
+    int off = k0 + lane * 16;
+    if (active && off < N) {
+      uint4 v = *reinterpret_cast<const uint4*>(qr + off);
+      uint32_t ws[4] = {v.x, v.y, v.z, v.w};
+#pragma unroll
+      for (int j = 0; j < 8; j++) {
+        uint32_t w = ws[j >> 1];
+        int sh = (j & 1) * 16;
+        int q0 = (int)(int8_t)((w >> sh) & 0xffu);
+        int q1 = (int)(int8_t)((w >> (sh + 8)) & 0xffu);
+        __half2 w2 = __floats2half2_rn((float)q0, (float)q1);
+#pragma unroll
+        for (int mr = 0; mr < MR; mr++)
+          acc[mr] = __builtin_amdgcn_fdot2(w2, sx[mr][lane * 9 + j], acc[mr], false);
+      }
+    }
+    __syncthreads();
+  }
+  float scw = active ? h2f(scales[row]) : 0.f;
+#pragma unroll
+  for (int mr = 0; mr < MR; mr++) {
+    float a = acc[mr];
+#pragma unroll
+    for (int off = 16; off > 0; off >>= 1) a += __shfl_xor(a, off);
+    if (lane == 0 && active) y[(size_t)mr * M + row] = a * scw;
+  }
+}
+template<int MR>
+void launch_int8_fdot2_tiled_MR(torch::Tensor q, torch::Tensor scales, torch::Tensor x,
+        torch::Tensor y, int M, int N) {
+  int grid = (M + 31) / 32;
+  int8_fdot2_mr_tiled_kernel<MR><<<grid, 1024, 0, cur_stream()>>>(
+      (const int8_t*)q.data_ptr(), (const uint16_t*)scales.data_ptr(),
+      x.data_ptr<float>(), y.data_ptr<float>(), M, N);
+}
+void launch_int8_fdot2_mr_tiled(torch::Tensor q, torch::Tensor scales, torch::Tensor x,
+        torch::Tensor y, int64_t M_, int64_t N_, int64_t mr_) {
+  int M=(int)M_, N=(int)N_, mr=(int)mr_;
+  if (mr==2) return launch_int8_fdot2_tiled_MR<2>(q,scales,x,y,M,N);
+  if (mr==4) return launch_int8_fdot2_tiled_MR<4>(q,scales,x,y,M,N);
+  if (mr==8) return launch_int8_fdot2_tiled_MR<8>(q,scales,x,y,M,N);
+  if (mr==16) return launch_int8_fdot2_tiled_MR<16>(q,scales,x,y,M,N);
+  TORCH_CHECK(false, "int8_fdot2_mr_tiled unsupported MR");
+}
+
+template<int MR>
+void launch_int8_fdot2_MR(torch::Tensor q, torch::Tensor scales, torch::Tensor x,
+        torch::Tensor y, int M, int N) {
+  int grid = (M + 7) / 8;
+  int8_fdot2_mr_kernel<MR><<<grid, 256, 0, cur_stream()>>>(
+      (const int8_t*)q.data_ptr(), (const uint16_t*)scales.data_ptr(),
+      x.data_ptr<float>(), y.data_ptr<float>(), M, N);
+}
+void launch_int8_fdot2_mr(torch::Tensor q, torch::Tensor scales, torch::Tensor x,
+        torch::Tensor y, int64_t M_, int64_t N_, int64_t mr_) {
+  int M=(int)M_, N=(int)N_, mr=(int)mr_;
+  if (mr==2) return launch_int8_fdot2_MR<2>(q,scales,x,y,M,N);
+  if (mr==4) return launch_int8_fdot2_MR<4>(q,scales,x,y,M,N);
+  if (mr==8) return launch_int8_fdot2_MR<8>(q,scales,x,y,M,N);
+  if (mr==16) return launch_int8_fdot2_MR<16>(q,scales,x,y,M,N);
+  TORCH_CHECK(false, "int8_fdot2_mr unsupported MR");
+}
+
+template<int MR, int R>
+__global__ void __launch_bounds__(256) int8_fdot2_mr_v2_kernel(
+    const int8_t* __restrict__ q, const uint16_t* __restrict__ scales,
+    const float* __restrict__ x, float* __restrict__ y, int M, int N) {
+  __shared__ __half2 sx[MR][32 * 9];
+  int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
+  int row0 = (int)blockIdx.x * (8 * R) + warp * R;
+  bool active[R];
+  const int8_t* qr[R];
+#pragma unroll
+  for (int r = 0; r < R; r++) {
+    int row = row0 + r;
+    active[r] = row < M;
+    qr[r] = q + (size_t)(active[r] ? row : 0) * N;
+  }
+  float acc[R][MR];
+#pragma unroll
+  for (int r = 0; r < R; r++)
+#pragma unroll
+    for (int mr = 0; mr < MR; mr++) acc[r][mr] = 0.f;
+  for (int k0 = 0; k0 < N; k0 += 512) {
+    for (int idx = tid; idx < MR * 256; idx += 256) {
+      int mr = idx >> 8, p = idx & 255;
+      int ln = p >> 3, j = p & 7;
+      int c = k0 + p * 2;
+      __half2 hv = (c + 1 < N) ? __floats2half2_rn(x[(size_t)mr * N + c],
+                                                    x[(size_t)mr * N + c + 1])
+                                : __floats2half2_rn(x[(size_t)mr * N + c], 0.f);
+      sx[mr][ln * 9 + j] = hv;
+    }
+    __syncthreads();
+    int off = k0 + lane * 16;
+    if (off < N) {
+      uint4 v[R];
+      uint32_t ws[R][4];
+#pragma unroll
+      for (int r = 0; r < R; r++) {
+        v[r] = *reinterpret_cast<const uint4*>(qr[r] + off);
+        ws[r][0] = v[r].x; ws[r][1] = v[r].y; ws[r][2] = v[r].z; ws[r][3] = v[r].w;
+      }
+#pragma unroll
+      for (int j = 0; j < 8; j++) {
+        __half2 w2[R];
+#pragma unroll
+        for (int r = 0; r < R; r++) {
+          uint32_t w = ws[r][j >> 1];
+          int sh = (j & 1) * 16;
+          int q0 = (int)(int8_t)((w >> sh) & 0xffu);
+          int q1 = (int)(int8_t)((w >> (sh + 8)) & 0xffu);
+          w2[r] = __floats2half2_rn((float)q0, (float)q1);
+        }
+        __half2 xv[MR];
+#pragma unroll
+        for (int mr = 0; mr < MR; mr++) xv[mr] = sx[mr][lane * 9 + j];
+#pragma unroll
+        for (int r = 0; r < R; r++)
+#pragma unroll
+          for (int mr = 0; mr < MR; mr++)
+            acc[r][mr] = __builtin_amdgcn_fdot2(w2[r], xv[mr], acc[r][mr], false);
+      }
+    }
+    __syncthreads();
+  }
+#pragma unroll
+  for (int r = 0; r < R; r++) {
+    int row = row0 + r;
+    float scw = active[r] ? h2f(scales[row]) : 0.f;
+#pragma unroll
+    for (int mr = 0; mr < MR; mr++) {
+      float a = acc[r][mr];
+#pragma unroll
+      for (int off = 16; off > 0; off >>= 1) a += __shfl_xor(a, off);
+      if (lane == 0 && active[r]) y[(size_t)mr * M + row] = a * scw;
+    }
+  }
+}
+template<int MR, int R>
+void launch_int8_fdot2_v2_MR(torch::Tensor q, torch::Tensor scales, torch::Tensor x,
+        torch::Tensor y, int M, int N) {
+  int grid = (M + (8 * R) - 1) / (8 * R);
+  int8_fdot2_mr_v2_kernel<MR, R><<<grid, 256, 0, cur_stream()>>>(
+      (const int8_t*)q.data_ptr(), (const uint16_t*)scales.data_ptr(),
+      x.data_ptr<float>(), y.data_ptr<float>(), M, N);
+}
+void launch_int8_fdot2_mr_v2(torch::Tensor q, torch::Tensor scales, torch::Tensor x,
+        torch::Tensor y, int64_t M_, int64_t N_, int64_t mr_, int64_t rows_) {
+  int M=(int)M_, N=(int)N_, mr=(int)mr_, rows=(int)rows_;
+  #define GFD(MR_,R_) if (mr==MR_ && rows==R_) return launch_int8_fdot2_v2_MR<MR_,R_>(q,scales,x,y,M,N);
+  GFD(4,2) GFD(4,4) GFD(8,2) GFD(8,4) GFD(2,2) GFD(16,2)
+  #undef GFD
+  TORCH_CHECK(false, "int8_fdot2_mr_v2 unsupported");
+}
+__global__ void __launch_bounds__(256) df2_conv_kernel(
+    const float* __restrict__ x, const float* __restrict__ dyn,
+    const float* __restrict__ base, const float* __restrict__ resid,
+    float* __restrict__ out, int B, int H, int side, int has_res) {
+  int h = blockIdx.x * 256 + threadIdx.x;
+  int r = blockIdx.y;
+  if (h >= H || r >= B) return;
+  int G = H >> 4;
+  int g = h >> 4;
+  float acc = 0.f;
+  for (int tap = 0; tap < 4; tap++) {
+    if (r < tap) break;
+    float w = base[((size_t)side * 4 + tap) * H + h] +
+              dyn[(((size_t)r * 2 + side) * 4 + tap) * G + g];
+    float xv = x[(size_t)(r - tap) * H + h];
+    acc = acc + w * xv;
+  }
+  if (has_res) acc = resid[(size_t)r * H + h] + acc;
+  out[(size_t)r * H + h] = acc;
+}
+void launch_df2_conv(torch::Tensor x, torch::Tensor dyn, torch::Tensor base,
+        torch::Tensor resid, torch::Tensor out, int64_t B_, int64_t H_,
+        int64_t side_, int64_t has_res_) {
+  dim3 grid((unsigned)((int(H_) + 255) / 256), (unsigned)B_);
+  df2_conv_kernel<<<grid, 256, 0, cur_stream()>>>(
+      x.data_ptr<float>(), dyn.data_ptr<float>(), base.data_ptr<float>(),
+      resid.data_ptr<float>(), out.data_ptr<float>(),
+      (int)B_, (int)H_, (int)side_, (int)has_res_);
+}
+
+__global__ void __launch_bounds__(32) df2_attn_kernel(
+    const float* __restrict__ q, const float* __restrict__ kc,
+    const float* __restrict__ vc, const float* __restrict__ kb,
+    const float* __restrict__ vb, const int32_t* __restrict__ ctx_pos,
+    const int32_t* __restrict__ pos_buf, float* __restrict__ out,
+    int B, int layer4, int window) {
+  int head = blockIdx.x, row = blockIdx.y, lane = threadIdx.x;
+  if (head >= 24 || row >= B) return;
+  int kv = head / 3;
+  int anchor = pos_buf[0];
+  int q_pos = anchor + row;
+  int d0 = lane * 4;
+  const float* qp = q + ((size_t)row * 24 + head) * 128 + d0;
+  float4 qv = *reinterpret_cast<const float4*>(qp);
+  float m = -1e30f, l = 0.f;
+  float o0 = 0.f, o1 = 0.f, o2 = 0.f, o3 = 0.f;
+  int cnt = anchor < window ? anchor : window;
+  int maxi = cnt;
+  if (!layer4) {
+    int lim = window - row - 1;
+    if (lim < maxi) maxi = lim > 0 ? lim : 0;
+  }
+  int slot = (anchor - 1) % window;
+  if (slot < 0) slot += window;
+  for (int i = 0; i < maxi; i++) {
+    int pos = anchor - 1 - i;
+    if (ctx_pos[slot] == pos) {
+      const float* kp = kc + ((size_t)kv * window + slot) * 128 + d0;
+      float4 kvf = *reinterpret_cast<const float4*>(kp);
+      float dot = qv.x * kvf.x + qv.y * kvf.y + qv.z * kvf.z + qv.w * kvf.w;
+#pragma unroll
+      for (int off = 16; off > 0; off >>= 1) dot += __shfl_xor(dot, off);
+      float sc = dot * 0.08838834764831845f;
+      float mn = fmaxf(m, sc);
+      float alpha = __expf(m - mn);
+      float p = __expf(sc - mn);
+      l = l * alpha + p;
+      const float* vp = vc + ((size_t)kv * window + slot) * 128 + d0;
+      float4 vf = *reinterpret_cast<const float4*>(vp);
+      o0 = o0 * alpha + p * vf.x;
+      o1 = o1 * alpha + p * vf.y;
+      o2 = o2 * alpha + p * vf.z;
+      o3 = o3 * alpha + p * vf.w;
+      m = mn;
+    }
+    slot--; if (slot < 0) slot = window - 1;
+  }
+  for (int r2 = 0; r2 < B; r2++) {
+    const float* kp = kb + ((size_t)r2 * 8 + kv) * 128 + d0;
+    float4 kvf = *reinterpret_cast<const float4*>(kp);
+    float dot = qv.x * kvf.x + qv.y * kvf.y + qv.z * kvf.z + qv.w * kvf.w;
+#pragma unroll
+    for (int off = 16; off > 0; off >>= 1) dot += __shfl_xor(dot, off);
+    float sc = dot * 0.08838834764831845f;
+    float mn = fmaxf(m, sc);
+    float alpha = __expf(m - mn);
+    float p = __expf(sc - mn);
+    l = l * alpha + p;
+    const float* vp = vb + ((size_t)r2 * 8 + kv) * 128 + d0;
+    float4 vf = *reinterpret_cast<const float4*>(vp);
+    o0 = o0 * alpha + p * vf.x;
+    o1 = o1 * alpha + p * vf.y;
+    o2 = o2 * alpha + p * vf.z;
+    o3 = o3 * alpha + p * vf.w;
+    m = mn;
+  }
+  float inv = l > 0.f ? 1.f / l : 0.f;
+  float* op = out + ((size_t)row * 24 + head) * 128 + d0;
+  op[0] = o0 * inv; op[1] = o1 * inv; op[2] = o2 * inv; op[3] = o3 * inv;
+}
+void launch_df2_attn(torch::Tensor q, torch::Tensor kc, torch::Tensor vc,
+        torch::Tensor kb, torch::Tensor vb, torch::Tensor ctx_pos,
+        torch::Tensor pos_buf, torch::Tensor out, int64_t B_, int64_t layer4_,
+        int64_t window_) {
+  dim3 grid(24, (unsigned)B_);
+  df2_attn_kernel<<<grid, 32, 0, cur_stream()>>>(
+      q.data_ptr<float>(), kc.data_ptr<float>(), vc.data_ptr<float>(),
+      kb.data_ptr<float>(), vb.data_ptr<float>(),
+      (const int32_t*)ctx_pos.data_ptr(), (const int32_t*)pos_buf.data_ptr(),
+      out.data_ptr<float>(), (int)B_, (int)layer4_, (int)window_);
+}
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
+  m.def("int8_gemv_v2_mr_tiled", &launch_int8_gemv_v2_mr_tiled);
+  m.def("int6_gemv_mr_tiled", &launch_int6_gemv_mr_tiled);
+  m.def("int8_gemv_f32s_mr_tiled", &launch_int8_gemv_f32s_mr_tiled);
+  m.def("ver_moe_make_groups", &launch_ver_moe_make_groups);
+  m.def("ver_moe_group_row", &launch_ver_moe_group_row);
+  m.def("raw_gemv_mr", &launch_raw_gemv_mr);
+  m.def("router_topk10_m", &launch_router_topk10_m);
+  m.def("ver_moe_gather_desc", &launch_ver_moe_gather_desc);
   m.def("prewht_sign", &launch_prewht_sign);
   m.def("gdp_step", &launch_gdp_step);
   m.def("gdp_scan", &launch_gdp_scan);
@@ -4404,11 +6883,35 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   m.def("wide_write_read_norm_pw", &launch_wide_write_read_norm_pw);
   m.def("clamped_relu2_pw", &launch_clamped_relu2_pw);
   m.def("int8_gemv_v2_wide", &launch_int8_gemv_v2_wide);
+  m.def("int8_gemv_v2_mr", &launch_int8_gemv_v2_mr);
+  m.def("int6_gemv_mr", &launch_int6_gemv_mr);
+  m.def("int6_gemv_mr_v2", &launch_int6_gemv_mr_v2);
+  m.def("int6_gemv_mr_var", &launch_int6_gemv_mr_var);
+  m.def("int6_gemv_mr_short", &launch_int6_gemv_mr_short);
+  m.def("half_fdot2_mr", &launch_half_fdot2_mr);
+  m.def("df2_rmsnorm", &launch_df2_rmsnorm);
+  m.def("df2_qknorm_rope", &launch_df2_qknorm_rope);
+  m.def("df2_swiglu", &launch_df2_swiglu);
+  m.def("int8_gemv_v2_mr_v2", &launch_int8_gemv_v2_mr_v2);
+  m.def("quantize_rows_i8", &launch_quantize_rows_i8);
+  m.def("int8_fdot2_mr", &launch_int8_fdot2_mr);
+  m.def("int8_fdot2_mr_tiled", &launch_int8_fdot2_mr_tiled);
+  m.def("int8_fdot2_mr_v2", &launch_int8_fdot2_mr_v2);
+  m.def("df2_conv", &launch_df2_conv);
+  m.def("df2_attn", &launch_df2_attn);
+  m.def("int8_gemv_f32s_mr", &launch_int8_gemv_f32s_mr);
+  m.def("moe_reduce_rmsnorm_multi", &launch_moe_reduce_rmsnorm_multi);
+  m.def("ver_wide_read_rmsnorm", &launch_ver_wide_read_rmsnorm);
+  m.def("ver_wide_read_rmsnorm_pw", &launch_ver_wide_read_rmsnorm_pw);
+  m.def("ver_wide_read_rmsnorm2_pw", &launch_ver_wide_read_rmsnorm2_pw);
+  m.def("ver_wide_write_read_norm_pw", &launch_ver_wide_write_read_norm_pw);
   m.def("prewht_sign_gather", &launch_prewht_sign_gather);
   m.def("gdp_step_fused_pw", &launch_gdp_step_fused_pw);
   m.def("gdp_step_fused_opt", &launch_gdp_step_fused_opt);
   m.def("gdp_step_fused_opt_pw", &launch_gdp_step_fused_opt_pw);
   m.def("gdp_step_fused_opt512", &launch_gdp_step_fused_opt512);
+  m.def("gdp_step_fused_opt512_m", &launch_gdp_step_fused_opt512_m);
+  m.def("gdp_step_fused_opt512_m_io", &launch_gdp_step_fused_opt512_m_io);
   m.def("gdp_step_fused_opt512_pw", &launch_gdp_step_fused_opt512_pw);
   m.def("prefill_dequant_int8_T_f16", &launch_prefill_dequant_int8_T_f16);
   m.def("prefill_dequant_int6_T_f16", &launch_prefill_dequant_int6_T_f16);

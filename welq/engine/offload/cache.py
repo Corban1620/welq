@@ -52,7 +52,14 @@ class PerRateCache:
         rate_counts = np.zeros(self.nrates, dtype=np.int64)
         for r in range(self.nrates):
             rate_counts[r] = int((self.rates_of_layer == r).sum())
-        rate_total = np.array([rate_counts[r] * self.rate_geoms[r]['slot_bytes']
+        # Demand-aware pool sizing: higher-precision/higher-traffic rate groups
+        # receive more slots than their expert-count share (2.25/2.5 bpw experts
+        # carry ~30% of decode routing weight while being only 20%/8% of experts).
+        min_slot = min((self.rate_geoms[r]['slot_bytes'] for r in range(self.nrates)
+                        if rate_counts[r] > 0), default=1)
+        demand_w = np.array([(float(self.rate_geoms[r]['slot_bytes']) / float(min_slot)) ** 3
+                             for r in range(self.nrates)], dtype=np.float64)
+        rate_total = np.array([rate_counts[r] * demand_w[r] * self.rate_geoms[r]['slot_bytes']
                                for r in range(self.nrates)], dtype=np.float64)
         tot = float(rate_total.sum()) or 1.0
         self.n_slots = np.zeros(self.nrates, dtype=np.int64)
@@ -133,6 +140,7 @@ class PerRateCache:
         self._parity = 0
         self.decode_mode = True
         self._last_misses = []
+        self.reset_generation = 0
 
     # ---- offsets ----
     def gu_word_offset(self, r: int, slot: int) -> int:
@@ -277,6 +285,12 @@ class PerRateCache:
             dst_slot = -1
             can_swap = (self.adaptive and self.decode_mode and allow_swap and
                         self.n_slots[r] > len(used_slots[r]))
+            min_admit = float(getattr(self, 'min_admit_score', 0.0) or 0.0)
+            if can_swap and min_admit > 0.0:
+                # Require a prior (decayed) miss/hit score before admitting a
+                # newcomer, avoiding copy churn from one-off experts.
+                if float(self.scores[layer, eid]) - 1.0 < min_admit:
+                    can_swap = False
             if can_swap:
                 ns = int(self.n_slots[r])
                 if ns > len(used_slots[r]):
@@ -298,6 +312,7 @@ class PerRateCache:
                     old_L = int(self.slot_L[r][dst_slot]); old_E = int(self.slot_E[r][dst_slot])
                     if old_L >= 0:
                         self.owner_slot[old_L, old_E] = -1
+                        self.scores[old_L, old_E] = 0.0
                         self.stats['evicted'] += 1
                     self.owner_slot[layer, eid] = dst_slot
                     self.slot_L[r][dst_slot] = layer
@@ -363,6 +378,7 @@ class PerRateCache:
         self.ext.patch_i64(dn_t, int(layer), idx, vd, self.E)
 
     def reset_to_seed(self):
+        self.reset_generation = int(getattr(self, 'reset_generation', 0)) + 1
         self.owner_slot[:, :] = self._seed_owner
         self.scores[:, :] = self._seed_scores
         for r in range(self.nrates):
