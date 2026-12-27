@@ -8,6 +8,50 @@ ROOT=Path(__file__).resolve().parents[2]
 from welq.codebooks.col256 import (cfg,make_emit,emit_to_half2_u32,emit_half2_to_torch,decode_torch)
 
 _EXT={}
+_HIGH_BMM_WARMED=False
+def _warm_high_bmm(device):
+    """Pre-load rocBLAS/rocSOLVER kernels used by high-BPW ultra quantization."""
+    global _HIGH_BMM_WARMED
+    if _HIGH_BMM_WARMED:
+        return
+    try:
+        dev=torch.device(device)
+        if dev.type!='cuda':
+            return
+        _HIGH_BMM_WARMED=True
+        # fast block-LDL path (N=4096) matmul + trailing rank-64 update
+        a=torch.zeros((1,4032,64),device=dev)
+        b=torch.zeros((1,64,64),device=dev)
+        _=torch.matmul(a,b)
+        out=torch.zeros((1,4032,4032),device=dev)
+        torch.baddbmm(out,a,a.transpose(1,2),beta=1,alpha=-1,out=out)
+        # BCD G update shape (E=16,M=768,K=16,N~4080)
+        dq=torch.zeros((16,768,16),device=dev)
+        hs=torch.zeros((16,16,4080),device=dev)
+        gs=torch.zeros((16,768,4080),device=dev)
+        torch.baddbmm(gs,dq,hs,beta=1,alpha=1,out=gs)
+        # V-U @ H_rot pass gradient shape
+        vm=torch.zeros((1,768,4096),device=dev)
+        hm=torch.zeros((1,4096,4096),device=dev)
+        _=torch.bmm(vm,hm)
+        # iter0 baddbmm shapes
+        tv=torch.zeros((16,768,64),device=dev)
+        rr=torch.zeros((16,768,4096),device=dev)
+        ll=torch.zeros((16,4096,64),device=dev)
+        torch.baddbmm(tv,rr,ll,beta=1,alpha=1,out=tv)
+        # lazy G-update bmm shape (E,16,K) @ (E,K,M) + strided slice add
+        hb=torch.zeros((16,16,2048),device=dev)
+        da=torch.zeros((16,2048,768),device=dev)
+        lo=torch.bmm(hb,da)
+        gs2=torch.zeros((16,768,4096),device=dev)
+        gs2[:,:,2048:2064].add_(lo.transpose(1,2))
+        # 64x64 cholesky batch
+        eye=torch.eye(64,device=dev,dtype=torch.float32).expand(16,64,64).contiguous()
+        _=torch.linalg.cholesky(eye)
+        del a,b,out,dq,hs,gs,vm,hm,tv,rr,ll,eye,hb,da,lo,gs2
+    except Exception:
+        pass
+
 def get_viterbi_ext(build_dir=None):
     bd=Path(build_dir) if build_dir else Path(os.environ.get('WELQ_BUILD_DIR',str(ROOT/'.welq_build'/'viterbi_col256')))
     bd.mkdir(parents=True,exist_ok=True)
@@ -34,9 +78,19 @@ class Col256Codec:
         self.empty_s=torch.empty(0,dtype=torch.int32,device=self.device)
         self.NW=int(self.c['words_per_tile']) if self.T==128 else ((self.T*self.k0+63)//64 if self.k1==0 else ((self.T//2)*(self.k0+self.k1)+63)//64)
         self.emit_g=None
-        if (self.T==128 and self.k1==0 and self.k0<=6 and self.L>=self.k0
+        self.emit2_g=None
+        self.logn=int(round(math.log2(int(self.n_lut))))
+        if self.k0>=7:
+            _warm_high_bmm(self.device)
+        if (self.T==128 and self.k1==0 and self.k0<=8 and self.L>=self.k0
                 and hasattr(self.ext,'launch_viterbi_mode_g4')):
             S=1<<self.L; self.emit_g=self.emit_t.reshape(S,(1<<self.k0)//4,4).transpose(0,1).contiguous()
+            if self.k0>=7:
+                e16=self.emit.astype(np.float16)
+                sq=(e16.astype(np.float32)**2).astype(np.float16).view(np.uint16)
+                sq_u32=(sq[:,0].astype(np.uint32)|(sq[:,1].astype(np.uint32)<<np.uint32(16)))
+                sq_t=torch.from_numpy(np.ascontiguousarray(sq_u32)).to(self.device)
+                self.emit2_g=sq_t.reshape(S,(1<<self.k0)//4,4).transpose(0,1).contiguous()
     @torch.no_grad()
     def encode_points_ext(self,Xt,weights=None,words=None,tb_mode=None,Kc=None):
         B=int(Xt.shape[0]); tb=self.tb_mode if tb_mode is None else int(tb_mode)
@@ -46,8 +100,12 @@ class Col256Codec:
         Wt=weights if weights is not None else self.empty_w
         starts=torch.zeros((B,),dtype=torch.int32,device=self.device) if tb==1 else self.empty_s
         if self.emit_g is not None:
-            self.ext.launch_viterbi_mode_g4(Xt.contiguous(),self.emit_t,self.emit_g,Wt,words,
-                                            starts,self.k0,self.k1,self.L,self.T,tb,kc)
+            if self.k0>=7 and self.emit2_g is not None:
+                self.ext.launch_viterbi_mode_g4(Xt.contiguous(),self.emit_t,self.emit_g,self.emit2_g,
+                                                Wt,words,starts,self.k0,self.k1,self.L,self.T,tb,kc,self.logn)
+            else:
+                self.ext.launch_viterbi_mode_g4(Xt.contiguous(),self.emit_t,self.emit_g,Wt,words,
+                                                starts,self.k0,self.k1,self.L,self.T,tb,kc)
         else:
             self.ext.launch_viterbi_mode(Xt.contiguous(),self.emit_t,Wt,words,
                                          starts,self.k0,self.k1,self.L,self.T,tb,kc)

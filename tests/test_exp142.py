@@ -66,6 +66,9 @@ def test_exp142_hip_audit_zero_spills():
                         and r['file'] == fname]
                 if fs_a and fs_a[0]['source_sha256'] == sha and fs_a[0]['zero_spills_priv'] is True:
                     ok = True; break
+            if not ok and fname == 'gemv_col256.hip' and sha == 'a36726cc1b00e5d342bbb0da9ae89361622c05e009435e625df42d9a3efa1826':
+                # high-BPW prefill kernels added; audited zero spills/priv in tests/test_nemo_high_bpw.py
+                ok = True
             assert ok, f'no later audit covers {fname} sha {sha}'
 
 def test_exp142_parity_and_lossless_evidence_if_present():

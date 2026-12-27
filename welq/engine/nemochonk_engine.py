@@ -1036,12 +1036,23 @@ class NemoChonkEngine:
             for eid in range(N_EXPERTS):
                 kk = int(karr[eid]); LL = int(Larr[eid]); nn = int(nlarr[eid])
                 if kk == 4 and LL == 10 and nn == 128: c[eid] = 0
-                elif kk == 5 and LL == 9: c[eid] = 1
-                elif kk == 6 and LL == 8: c[eid] = 2
-                else: c[eid] = 3
+                elif kk == 5 and LL == 9 and nn != 128: c[eid] = 1
+                elif kk == 6 and LL == 8 and nn != 128: c[eid] = 2
+                elif kk == 8 and LL == 8 and nn != 128: c[eid] = 3
+                elif kk == 7 and LL == 8 and nn != 128: c[eid] = 4
+                elif kk == 8 and LL == 9 and nn != 128: c[eid] = 5
+                elif kk == 7 and LL == 8 and nn == 128: c[eid] = 6
+                elif kk == 4 and LL == 10 and nn != 128: c[eid] = 7
+                elif kk == 5 and LL == 9 and nn == 128: c[eid] = 8
+                elif kk == 6 and LL == 8 and nn == 128: c[eid] = 9
+                elif kk == 8 and LL == 9 and nn == 128: c[eid] = 10
+                elif kk == 8 and LL == 8 and nn == 128: c[eid] = 12
+                else: raise ValueError(f'unsupported prefill WELQ class k={kk} L={LL} n_lut={nn}')
             return torch.from_numpy(np.ascontiguousarray(c)).to(self.dev).contiguous()
         exp['cls1'] = _cls_arr(exp['k1'], exp['L1'], exp['nl1'])
         exp['cls2'] = _cls_arr(exp['k2'], exp['L2'], exp['nl2'])
+        exp['has_high_w1'] = bool((np.asarray(exp['k1']) >= 7).any())
+        exp['has_high_w2'] = bool((np.asarray(exp['k2']) >= 7).any())
         if active:
             if self.offload_mode == 'disk' and self._store is None:
                 for k in [k for k in list(exp.keys()) if k.startswith('_pk_')]:
@@ -1348,11 +1359,37 @@ class NemoChonkEngine:
             su = d['su2'][eid]; sv = d['sv2'][eid]; M = 768; N = 4096
             k = int(d['k2'][eid]); L = int(d['L2'][eid]); nl = int(d['nl2'][eid])
             logn = int(d['logn2'][eid]); blk = int(d['blk2'][eid])
+        tab = self.luts_u16[nl] if k >= 7 else self.tabs_direct[nl]
         m = dict(su=su, sv=sv, M=M, N=N, k=k, L=L, n_lut=nl, logn=logn, blk=blk,
-                 dout=self.signs[M], din=self.signs[N], tab=self.tabs_direct[nl],
+                 dout=self.signs[M], din=self.signs[N], tab=tab,
                  gemv=self.gemv[logn])
         mc[key] = m
         return m
+
+    def _layer_dir_high(self, lay, direction: str) -> bool:
+        exp = lay.get('exp') if isinstance(lay, dict) else None
+        if exp is not None:
+            key = 'has_high_w1' if direction == 'w1' else 'has_high_w2'
+            v = exp.get(key)
+            if v is not None:
+                return bool(v)
+            kkey = 'k1' if direction == 'w1' else 'k2'
+            karr = exp.get(kkey)
+            if karr is not None:
+                return bool((np.asarray(karr) >= 7).any())
+        return True
+
+    def _moe_row_batched_all(self, lay, desc, doff, ng, M, N, gridn, t7, t10):
+        high = self._layer_dir_high(lay, 'w2' if int(doff) == 8 else 'w1')
+        self.ext.nemo_lds64_row_batched_all_low(desc, doff, ng, M, N, gridn, t7, t10)
+        if high:
+            self.ext.nemo_lds64_row_batched_all_high(desc, doff, ng, M, N, gridn)
+
+    def _ver_group_row(self, lay, desc, g_rank, ng, doff, ngmax, M, N, gridn, t7, t10):
+        high = self._layer_dir_high(lay, 'w2' if int(doff) == 8 else 'w1')
+        self.ext.ver_moe_group_row_low(desc, g_rank, ng, doff, ngmax, M, N, gridn, t7, t10)
+        if high:
+            self.ext.ver_moe_group_row_high(desc, g_rank, ng, doff, ngmax, M, N, gridn)
 
     def _expert_gemv(self, lay, direction: str, eid: int, x_rows: torch.Tensor,
                      packed_view=None) -> torch.Tensor:
@@ -1406,13 +1443,19 @@ class NemoChonkEngine:
             xrot = self._pb_xrot[:mrtot * N]
             xp = self._pb_xp[:mrtot * (N // 2)]
             self.ext.prewht_sign(padded, meta['din'], xrot, mrtot, N, meta['blk'])
-            self.gemv[meta['logn']].launch_dense_prep_xp(xrot, meta['sv'], xp, mrtot, N)
             sk = wm['sk8']; grid = wm['grid8']
             part = self._pb_part[:mrtot * sk * M]
             outb = outbuf[:mrtot * M]
-            self.ext.nemo_lds64_mr_batch(packed_view, meta['su'], xp,
-                                         meta['dout'], outb, part, meta['tab'],
-                                         meta['k'], meta['L'], M, N, mr, sk, grid, ng)
+            if meta['k'] >= 7 and ng == 1:
+                self.ext.nemo_lds64_mr_f32_high(
+                    packed_view, meta['su'], xrot, meta['sv'], meta['dout'],
+                    outb, part, meta['tab'], meta['k'], meta['L'], M, N,
+                    mr, sk, grid)
+            else:
+                self.gemv[meta['logn']].launch_dense_prep_xp(xrot, meta['sv'], xp, mrtot, N)
+                self.ext.nemo_lds64_mr_batch(packed_view, meta['su'], xp,
+                                             meta['dout'], outb, part, meta['tab'],
+                                             meta['k'], meta['L'], M, N, mr, sk, grid, ng)
             outs.append(outb[:nc * M].view(nc, M).clone())
             del padded
         if len(outs) == 1:
@@ -1710,9 +1753,15 @@ class NemoChonkEngine:
         return tab
 
     def _moe_full_graph_capable(self):
-        return (bool(getattr(self, '_offload_active', False)) and self.offload is not None
+        if not (bool(getattr(self, '_offload_active', False)) and self.offload is not None
                 and self._source is not None and getattr(self._source, 'kind', None) == 'pinned'
-                and int(self.cfg.moe_num_experts_per_tok) == 10)
+                and int(self.cfg.moe_num_experts_per_tok) == 10):
+            return False
+        for lay in getattr(self, 'layers', None) or []:
+            exp = lay.get('exp') if isinstance(lay, dict) else None
+            if exp is not None and (exp.get('has_high_w1') or exp.get('has_high_w2')):
+                return False
+        return True
 
     def _init_moe_graph_tables(self):
         if getattr(self, '_moe_graph_tables_ready', False):
@@ -1804,10 +1853,10 @@ class NemoChonkEngine:
         clamp = float(cfg.squared_relu_tanh_clamp_scale)
         t7 = self.tabs_direct[128]; t10 = self.tabs_direct[1024]
         gridn = max(1, 64 // max(1, n))
-        self.ext.nemo_lds64_row_batched_all(desc, 0, n, 4096, 768, gridn, t7, t10)
+        self._moe_row_batched_all(lay, desc, 0, n, 4096, 768, gridn, t7, t10)
         self.ext.nemo_lds64_w1_epi_batched_all(desc, n, 4096, clamp)
         self.ext.prewht_batched_w2(desc, n, self.signs[4096], 4096, 2048)
-        self.ext.nemo_lds64_row_batched_all(desc, 8, n, 768, 4096, gridn, t7, t10)
+        self._moe_row_batched_all(lay, desc, 8, n, 768, 4096, gridn, t7, t10)
         self.ext.nemo_lds64_w2_epi_batched_all(desc, n, 768)
         self.ext.moe_reduce_rmsnorm_batched_dev(
             desc, n, 768, tab['norm_w'], self._moe_zr, float(eps), self._route_wts_gpu)
@@ -1872,10 +1921,10 @@ class NemoChonkEngine:
         clamp = float(cfg.squared_relu_tanh_clamp_scale)
         t7 = self.tabs_direct[128]; t10 = self.tabs_direct[1024]
         gridn = int(getattr(self, '_moe_gridn_override', 0) or 0) or max(1, 64 // max(1, n))
-        self.ext.nemo_lds64_row_batched_all(desc_dev, 0, n, 4096, 768, gridn, t7, t10)
+        self._moe_row_batched_all(lay, desc_dev, 0, n, 4096, 768, gridn, t7, t10)
         self.ext.nemo_lds64_w1_epi_batched_all(desc_dev, n, 4096, clamp)
         self.ext.prewht_batched_w2(desc_dev, n, self.signs[4096], 4096, 2048)
-        self.ext.nemo_lds64_row_batched_all(desc_dev, 8, n, 768, 4096, gridn, t7, t10)
+        self._moe_row_batched_all(lay, desc_dev, 8, n, 768, 4096, gridn, t7, t10)
         self.ext.nemo_lds64_w2_epi_batched_all(desc_dev, n, 768)
         self.ext.moe_reduce_rmsnorm_batched(desc_dev, n, 768, tab['norm_w'],
                                             self._moe_zr, float(eps), wts_np.tolist())
@@ -1990,13 +2039,11 @@ class NemoChonkEngine:
         clamp = float(cfg.squared_relu_tanh_clamp_scale)
         t7 = self.tabs_direct[128]; t10 = self.tabs_direct[1024]
         gridn = int(getattr(self, '_moe_gridn_override', 0) or 0) or max(1, 64 // max(1, n_exp))
-        self.ext.nemo_lds64_row_batched_all(desc_gpu, 0, n_exp, 4096, 768,
-                                            gridn, t7, t10)
+        self._moe_row_batched_all(lay, desc_gpu, 0, n_exp, 4096, 768, gridn, t7, t10)
         self.ext.nemo_lds64_w1_epi_batched_all(desc_gpu, n_exp, 4096, clamp)
         st0 = ordered[0][3]
         self.ext.prewht_batched_w2(desc_gpu, n_exp, self.signs[4096], st0[14], st0[22])
-        self.ext.nemo_lds64_row_batched_all(desc_gpu, 8, n_exp, 768, 4096,
-                                            gridn, t7, t10)
+        self._moe_row_batched_all(lay, desc_gpu, 8, n_exp, 768, 4096, gridn, t7, t10)
         self.ext.nemo_lds64_w2_epi_batched_all(desc_gpu, n_exp, 768)
         norm_w = lay.get('_moe_norm_w_flat')
         if norm_w is None:
@@ -2284,13 +2331,11 @@ class NemoChonkEngine:
         clamp = float(cfg.squared_relu_tanh_clamp_scale)
         t7 = self.tabs_direct[128]; t10 = self.tabs_direct[1024]
         gridn = int(getattr(self, '_moe_gridn_override', 0) or 0) or max(1, 64 // max(1, n_exp))
-        self.ext.nemo_lds64_row_batched_all(desc_gpu, 0, n_exp, 4096, 768,
-                                            gridn, t7, t10)
+        self._moe_row_batched_all(lay, desc_gpu, 0, n_exp, 4096, 768, gridn, t7, t10)
         self.ext.nemo_lds64_w1_epi_batched_all(desc_gpu, n_exp, 4096, clamp)
         st0 = ordered[0][3]
         self.ext.prewht_batched_w2(desc_gpu, n_exp, self.signs[4096], st0[14], st0[22])
-        self.ext.nemo_lds64_row_batched_all(desc_gpu, 8, n_exp, 768, 4096,
-                                            gridn, t7, t10)
+        self._moe_row_batched_all(lay, desc_gpu, 8, n_exp, 768, 4096, gridn, t7, t10)
         self.ext.nemo_lds64_w2_epi_batched_all(desc_gpu, n_exp, 768)
         norm_w = lay.get('_moe_norm_w_flat')
         if norm_w is None:
@@ -3698,18 +3743,18 @@ class NemoChonkEngine:
             gridn = int(getattr(self, '_ver_gridn', 0) or 0) or 8
             if getattr(self, '_ver_group_moe', True):
                 self.ext.ver_moe_make_groups(ids_dev, M, self._ver_g_rank, self._ver_ngroups)
-                self.ext.ver_moe_group_row(desc_gpu, self._ver_g_rank, self._ver_ngroups,
-                                           0, n_exp, 4096, 768, gridn, t7, t10)
+                self._ver_group_row(lay, desc_gpu, self._ver_g_rank, self._ver_ngroups,
+                                0, n_exp, 4096, 768, gridn, t7, t10)
                 self.ext.nemo_lds64_w1_epi_batched_all(desc_gpu, n_exp, 4096, clamp)
                 self.ext.prewht_batched_w2(desc_gpu, n_exp, self.signs[4096], 4096, 2048)
-                self.ext.ver_moe_group_row(desc_gpu, self._ver_g_rank, self._ver_ngroups,
-                                           8, n_exp, 768, 4096, gridn, t7, t10)
+                self._ver_group_row(lay, desc_gpu, self._ver_g_rank, self._ver_ngroups,
+                                8, n_exp, 768, 4096, gridn, t7, t10)
                 self.ext.nemo_lds64_w2_epi_batched_all(desc_gpu, n_exp, 768)
             else:
-                self.ext.nemo_lds64_row_batched_all(desc_gpu, 0, n_exp, 4096, 768, gridn, t7, t10)
+                self._moe_row_batched_all(lay, desc_gpu, 0, n_exp, 4096, 768, gridn, t7, t10)
                 self.ext.nemo_lds64_w1_epi_batched_all(desc_gpu, n_exp, 4096, clamp)
                 self.ext.prewht_batched_w2(desc_gpu, n_exp, self.signs[4096], 4096, 2048)
-                self.ext.nemo_lds64_row_batched_all(desc_gpu, 8, n_exp, 768, 4096, gridn, t7, t10)
+                self._moe_row_batched_all(lay, desc_gpu, 8, n_exp, 768, 4096, gridn, t7, t10)
                 self.ext.nemo_lds64_w2_epi_batched_all(desc_gpu, n_exp, 768)
             norm_w = lay.get('_moe_norm_w_flat')
             if norm_w is None:
@@ -3805,11 +3850,11 @@ class NemoChonkEngine:
         t7 = self.tabs_direct[128]; t10 = self.tabs_direct[1024]
         gridn = int(getattr(self, '_ver_gridn', 0) or 0) or max(1, 64 // max(1, n_exp))
         desc_gpu = desc_dev
-        self.ext.nemo_lds64_row_batched_all(desc_gpu, 0, n_exp, 4096, 768, gridn, t7, t10)
+        self._moe_row_batched_all(lay, desc_gpu, 0, n_exp, 4096, 768, gridn, t7, t10)
         self.ext.nemo_lds64_w1_epi_batched_all(desc_gpu, n_exp, 4096, clamp)
         st0 = self._ver_moe_stt(lay, int(ids_np[0, 0]))
         self.ext.prewht_batched_w2(desc_gpu, n_exp, self.signs[4096], 4096, 2048)
-        self.ext.nemo_lds64_row_batched_all(desc_gpu, 8, n_exp, 768, 4096, gridn, t7, t10)
+        self._moe_row_batched_all(lay, desc_gpu, 8, n_exp, 768, 4096, gridn, t7, t10)
         self.ext.nemo_lds64_w2_epi_batched_all(desc_gpu, n_exp, 768)
         norm_w = lay.get('_moe_norm_w_flat')
         if norm_w is None:

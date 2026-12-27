@@ -92,13 +92,13 @@ def had_cols_block(x: torch.Tensor, blk: int):
 
 
 def had_rows_block_mm(x: torch.Tensor, blk: int):
-    """Dense Sylvester Hadamard along M rows via cached matmul (fast fp32 decode path)."""
+    """Dense Sylvester Hadamard along M rows via cached matmul (no transpose copy)."""
     E, M, N = x.shape
     assert M % blk == 0
     H = Had(blk, x.device)
-    y = x.reshape(E, M // blk, blk, N).permute(0, 1, 3, 2).reshape(-1, blk)
-    y = torch.matmul(y, H)
-    return y.reshape(E, M // blk, N, blk).permute(0, 1, 3, 2).reshape(E, M, N)
+    xb = x.reshape(E, M // blk, blk, N)
+    y = torch.matmul(H, xb)
+    return y.reshape(E, M, N)
 
 
 def had_cols_block_mm(x: torch.Tensor, blk: int):
@@ -110,10 +110,46 @@ def had_cols_block_mm(x: torch.Tensor, blk: int):
     return y.reshape(E, M, N)
 
 
-def block_ldl_batch(H: torch.Tensor, b: int = 64):
+@torch.no_grad()
+def _block_ldl_fast(H: torch.Tensor, b: int = 64, ext=None):
+    """Blocked Cholesky -> unit-block-diagonal L, avoiding full-batch potrf."""
+    E, N, _ = H.shape
+    m = N // b
+    A = H.clone()
+    eye = torch.eye(b, device=A.device, dtype=A.dtype)
+    eye_b = eye.expand(E, b, b).contiguous()
+    use_tri_inv = (ext is not None and hasattr(ext, 'tri_inv_lower') and b == 64)
+    dinvs = []
+    for k in range(m):
+        s = slice(k * b, (k + 1) * b)
+        Ckk = torch.linalg.cholesky(A[:, s, s].contiguous())
+        A[:, s, s] = Ckk
+        if use_tri_inv:
+            dinv = ext.tri_inv_lower(Ckk)
+        else:
+            dinv = torch.linalg.solve_triangular(Ckk, eye_b, upper=False)
+        dinvs.append(dinv)
+        if k == m - 1:
+            break
+        st = (k + 1) * b
+        Lik = torch.matmul(A[:, st:, s], dinv.transpose(1, 2))
+        A[:, st:, s] = Lik
+        torch.baddbmm(A[:, st:, st:], Lik, Lik.transpose(1, 2),
+                      beta=1, alpha=-1, out=A[:, st:, st:])
+    L = torch.zeros_like(A)
+    for j in range(m):
+        s = slice(j * b, (j + 1) * b)
+        L[:, j * b:, s] = torch.matmul(A[:, j * b:, s], dinvs[j])
+        L[:, s, s] = eye
+    return L
+
+
+def block_ldl_batch(H: torch.Tensor, b: int = 64, ext=None, fast_ok: bool = True):
     """Batched block LDL factor L with identity diagonal blocks (b | N)."""
     E, N, _ = H.shape
     assert N % b == 0, (N, b)
+    if fast_ok and N >= 2048 and b == 64 and H.is_cuda:
+        return _block_ldl_fast(H, b, ext=ext)
     m = N // b
     L = torch.linalg.cholesky(H)
     # D_j = lower-triangular diagonal block of Cholesky
@@ -132,13 +168,16 @@ def block_ldl_batch(H: torch.Tensor, b: int = 64):
 
 @torch.no_grad()
 def build_ctx_batch(W: torch.Tensor, H: torch.Tensor, blk: int | None = None,
-                    blk_out: int = 128, mult: float = 1.08, sinkhorn: bool = True):
+                    blk_out: int = 128, mult: float = 1.08, sinkhorn: bool = True,
+                    ext=None):
     """Batched WELQ context. W [E,M,N], H [E,N,N] (symmetric PSD)."""
     E, M, N = W.shape
     assert H.shape == (E, N, N)
     assert M % 256 == 0 and M % blk_out == 0 and N % 256 == 0
     blk = choose_blk(N) if blk is None else int(blk)
     assert N % blk == 0
+    use_fwht = (ext is not None and hasattr(ext, 'fwht_lastdim_')
+                and hasattr(ext, 'fwht_rows_') and N % 4 == 0)
     dev = W.device
     din = deterministic_signs(N, device=dev)
     dout = deterministic_signs(M, device=dev)
@@ -146,8 +185,12 @@ def build_ctx_batch(W: torch.Tensor, H: torch.Tensor, blk: int | None = None,
     Hf = H.float()
     # W_rot0 = Had_out128( Had_in_blk( W * dout * din ) )
     y = Wf * dout[None, :, None] * din[None, None, :]
-    y = had_cols_block(y, blk)
-    y = had_rows_block(y, blk_out)
+    if use_fwht:
+        y = ext.fwht_lastdim_(y, blk)
+        y = ext.fwht_rows_(y, blk_out)
+    else:
+        y = had_cols_block_mm(y, blk)
+        y = had_rows_block_mm(y, blk_out)
     W_rot0 = y
     su0 = (W_rot0.square().mean(-1).sqrt() / CRMS).clamp_min(1e-6).half().float()
     if sinkhorn:
@@ -163,10 +206,16 @@ def build_ctx_batch(W: torch.Tensor, H: torch.Tensor, blk: int | None = None,
     U_star = W_rot / su[:, :, None]
     # H_rot = diag(sv) Had_blk diag(din) H diag(din) Had_blk diag(sv)
     X = Hf * din[None, None, :]
-    X = had_cols_block(X, blk)
+    if use_fwht:
+        X = ext.fwht_lastdim_(X, blk)
+    else:
+        X = had_cols_block_mm(X, blk)
     X = X * sv[:, None, :]
     X = X * din[None, :, None]
-    X = had_rows_block(X, blk)
+    if use_fwht:
+        X = ext.fwht_rows_(X, blk)
+    else:
+        X = had_rows_block_mm(X, blk)
     X = X * sv[:, :, None]
     H_rot = X.contiguous()
     # M_rms = T_in T_in^T = diag(sv^2) with Dc=1; store diagonal only
@@ -196,6 +245,21 @@ def rms_rel_batch(W_hat: torch.Tensor, W_ref: torch.Tensor, ext=None):
     num = (W_hat - W_ref).square().mean(dim=(1, 2)).sqrt()
     den = W_ref.square().mean(dim=(1, 2)).sqrt().clamp_min(1e-12)
     return num / den
+
+
+def rms_rel_u_batch(V: torch.Tensor, su: torch.Tensor, ctx: dict, ext=None):
+    """Exact RMS proxy: ||decode_U(V,su)-Wf|| / ||Wf|| via orthogonal invariance."""
+    den = ctx.get('rms_den')
+    if den is None:
+        den = ((ctx['W_rot'] * ctx['sv'][:, None, :]).square().sum(dim=(1, 2))).clamp_min(1e-12)
+        ctx['rms_den'] = den
+    if ext is not None and hasattr(ext, 'rms_rel_u_batch') and V.is_cuda and V.dtype == torch.float32:
+        part = ext.rms_rel_u_batch(V.contiguous(), su.contiguous(), ctx['W_rot'],
+                                   ctx['sv'].contiguous(), 8)
+        num = part.sum(dim=1)
+        return torch.sqrt(num / den)
+    W_hat = decode_U_batch(V, su, ctx)
+    return rms_rel_batch(W_hat, ctx['Wf'], ext=ext)
 
 
 def _codec_ext(codec):
@@ -234,11 +298,12 @@ def iter0_ldlq_batch(codec: Col256Codec, U: torch.Tensor, H_it: torch.Tensor,
     E, M, N = U.shape
     nt = M // 256
     su2 = su_eff.float().square()
-    L = block_ldl_batch(H_it, bsub)
+    ext = _codec_ext(codec)
+    is_high = getattr(codec, 'k', 0) >= 7
+    L = block_ldl_batch(H_it, bsub, ext=ext, fast_ok=is_high)
     V = torch.zeros_like(U)
     R = U.clone()
     wt_cache = {}
-    ext = _codec_ext(codec)
     use_fast = (ext is not None and hasattr(ext, 'iter0_prep_xt') and hasattr(ext, 'iter0_update')
                 and getattr(U, 'is_cuda', False) and U.dtype == torch.float32 and int(bsub) <= 64)
     NW = int(getattr(codec, 'NW', 0))
@@ -295,7 +360,7 @@ def iter0_ldlq_batch(codec: Col256Codec, U: torch.Tensor, H_it: torch.Tensor,
 def bcd_batch(codec: Col256Codec, U: torch.Tensor, ctx: dict, W_hf: torch.Tensor,
               Delta: torch.Tensor, V0: torch.Tensor, su_eff: torch.Tensor,
               gammas=GAM_R0, bpar: int = 16, rms_limit: torch.Tensor | None = None,
-              bsub: int = 64, words_store=None):
+              bsub: int = 64, words_store=None, rms_init: torch.Tensor | None = None):
     """P4aB16 full-H BCD, batched across experts. Returns (V, hist, seconds)."""
     t00 = time.time()
     E, M, N = U.shape
@@ -318,8 +383,21 @@ def bcd_batch(codec: Col256Codec, U: torch.Tensor, ctx: dict, W_hf: torch.Tensor
     dq_buf = torch.empty(E * M * 16, dtype=torch.float32, device=dev) if use_fast else None
     acc_buf = torch.empty((E, nt), dtype=torch.bool, device=dev) if use_fast else None
     NW = int(getattr(codec, 'NW', 0))
+    prev_rms = rms_init if rms_init is not None else rms_rel_batch(decode_U_batch(V, su_eff, ctx), W_hf, ext=rext)
+    is_high = getattr(codec, 'k', 0) >= 7
+    has_words_fused = (is_high and words_store is not None and ext is not None
+                       and hasattr(ext, 'bcd_row_update_words'))
+    has_prep_row_fused = (is_high and words_store is not None and ext is not None
+                          and hasattr(ext, 'bcd_prep_row_update'))
+    has_g_fused = (is_high and use_fast and ext is not None
+                   and hasattr(ext, 'bcd_g_update_fused'))
+    has_dj = (use_fast and words_store is not None and ext is not None
+              and hasattr(ext, 'bcd_prep_row_update_dj'))
+    use_lazy = bool(is_high and has_dj and has_prep_row_fused and N >= 1024)
+    DQacc = torch.empty((E, N, M), dtype=torch.float32, device=dev) if use_lazy else None
+    nsub_lazy = N // 16
+    dj_buf = torch.empty((nsub_lazy, E * nt), dtype=torch.float32, device=dev) if use_lazy else None
     for ps, gamma in enumerate(gammas):
-        prev_rms = rms_rel_batch(decode_U_batch(V, su_eff, ctx), W_hf, ext=rext)
         H_reg = ctx['H_rot'].clone()
         diagadd = gamma * ctx['hs'][:, None] * ctx['mrms_diag']
         H_reg[:, idxN, idxN] = H_reg[:, idxN, idxN] + diagadd
@@ -330,6 +408,8 @@ def bcd_batch(codec: Col256Codec, U: torch.Tensor, ctx: dict, W_hf: torch.Tensor
         J0 = ((V - U) * G).sum(dim=(1, 2))
         Vprev = V.clone()
         diagH = H_reg.diagonal(dim1=-2, dim2=-1).contiguous()
+        first_sub = True
+        sub_i = 0
         for b1 in range(N, 0, -bsub):
             b0 = max(0, b1 - bsub)
             for s1 in range(b1, b0, -bpar):
@@ -343,16 +423,41 @@ def bcd_batch(codec: Col256Codec, U: torch.Tensor, ctx: dict, W_hf: torch.Tensor
                     nbt = E * Bp * nt
                     xt_v = xt_buf[:nbt * 256].view(nbt, 256)
                     dq_v = dq_buf[:E * M * Bp].view(E, M, Bp)
-                    ext.bcd_prep_xt(V, G, diagH, Delta, xt_v, s0, Bp)
+                    if use_lazy:
+                        if s1 < N:
+                            out = torch.bmm(H_reg[:, s0:s1, s1:N], DQacc[:, s1:N, :])
+                            G[:, :, s0:s1].add_(out.transpose(1, 2))
+                            del out
+                        ext.bcd_prep_xt(V, G, diagH, Delta, xt_v, s0, Bp)
+                    elif (not has_g_fused) or first_sub:
+                        ext.bcd_prep_xt(V, G, diagH, Delta, xt_v, s0, Bp)
+                    first_sub = False
                     P, w = codec.encode_points(xt_v, Wt)
-                    ext.bcd_prep_dq(P, Delta, V, dq_v, s0, Bp)
-                    ext.bcd_row_update(dq_v, H_reg, G, V, active, acc_buf, s0, Bp)
-                    if words_store is not None:
-                        w_cur = w.reshape(E, Bp, nt, NW).permute(0, 2, 1, 3)
-                        words_store[:, :, s0:s1, :] = torch.where(
-                            acc_buf[:, :, None, None], w_cur, words_store[:, :, s0:s1, :])
-                    if s0 > 0:
-                        if E == 1:
+                    if use_lazy:
+                        ext.bcd_prep_row_update_dj(P, Delta, V, H_reg, G, active, acc_buf,
+                                                   dj_buf[sub_i], dq_v, words_store, w, s0, Bp)
+                    elif has_prep_row_fused:
+                        ext.bcd_prep_row_update(P, Delta, V, H_reg, G, active, acc_buf,
+                                                dq_v, words_store, w, s0, Bp)
+                    else:
+                        ext.bcd_prep_dq(P, Delta, V, dq_v, s0, Bp)
+                        if has_words_fused:
+                            ext.bcd_row_update_words(dq_v, H_reg, G, V, active, acc_buf,
+                                                     words_store, w, s0, Bp)
+                        else:
+                            ext.bcd_row_update(dq_v, H_reg, G, V, active, acc_buf, s0, Bp)
+                            if words_store is not None:
+                                w_cur = w.reshape(E, Bp, nt, NW).permute(0, 2, 1, 3)
+                                words_store[:, :, s0:s1, :] = torch.where(
+                                    acc_buf[:, :, None, None], w_cur, words_store[:, :, s0:s1, :])
+                    if use_lazy:
+                        DQacc[:, s0:s1, :] = dq_v.transpose(1, 2)
+                        sub_i += 1
+                    elif s0 > 0:
+                        if has_g_fused:
+                            ext.bcd_g_update_fused(dq_v, H_reg, G, V, diagH, Delta,
+                                                   xt_v, s0, Bp)
+                        elif E == 1:
                             G[0, :, :s0].addmm_(dq_v[0], H_reg[0, s0:s1, :s0])
                         else:
                             torch.baddbmm(G[:, :, :s0], dq_v, H_reg[:, s0:s1, :s0],
@@ -389,13 +494,23 @@ def bcd_batch(codec: Col256Codec, U: torch.Tensor, ctx: dict, W_hf: torch.Tensor
                                           beta=1, alpha=1, out=G[:, :, :s0])
                     del Xt, Pc, dQ, dQH, dJ, dch, w
                 del Wt
-        r_after = rms_rel_batch(decode_U_batch(V, su_eff, ctx), W_hf, ext=rext)
-        J1 = ((V - U) * G).sum(dim=(1, 2))
+        if is_high:
+            r_after = rms_rel_u_batch(V, su_eff, ctx, ext=rext)
+        else:
+            r_after = rms_rel_batch(decode_U_batch(V, su_eff, ctx), W_hf, ext=rext)
+        if use_lazy:
+            J1 = J0 + dj_buf.view(nsub_lazy, E, nt).sum(dim=(0, 2))
+        else:
+            J1 = ((V - U) * G).sum(dim=(1, 2))
         accept = (r_after <= torch.maximum(rms_limit, prev_rms) + 1e-9) & (J1 <= J0 * (1 + 1e-9) + 1e-6)
         if not accept.all():
             rej = ~accept
             V[rej] = Vprev[rej]
             active = active & accept
+        prev_rms = torch.where(accept, r_after, prev_rms)
+        pass_changed = True
+        if use_fast:
+            pass_changed = not torch.equal(V, Vprev)
         rec = dict(pass_=ps, gamma=float(gamma),
                    rms_after=[round(float(x), 4) for x in r_after.detach().cpu()],
                    prev_rms=[round(float(x), 4) for x in prev_rms.detach().cpu()],
@@ -403,8 +518,10 @@ def bcd_batch(codec: Col256Codec, U: torch.Tensor, ctx: dict, W_hf: torch.Tensor
                    J_mono=[bool(x) for x in (J1 <= J0 * (1 + 1e-9) + 1e-6).cpu()])
         hist.append(rec)
         del H_reg, G, Vprev, diagH
-        if not active.any():
+        if not active.any() or (use_fast and getattr(codec, 'k', 0) >= 7 and not pass_changed):
             break
+    if use_lazy:
+        del DQacc, dj_buf
     return V, hist, round(time.time() - t00, 2)
 
 
@@ -460,7 +577,7 @@ def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int
         H = spectral_balance_H_batched(H, p_bal)
     E, M, N = W.shape
     words_store = torch.empty((E, M // 256, N, NW), dtype=torch.int64, device=W.device)
-    ctx = build_ctx_batch(W, H, blk=blk, blk_out=blk_out, mult=mult)
+    ctx = build_ctx_batch(W, H, blk=blk, blk_out=blk_out, mult=mult, ext=rext)
     Delta = select_delta_batch(codec, ctx['U'])
     t_delta = time.time() - t_all
     # Iter0 with fixed damp; if any expert exceeds cap, retry at larger damp.
@@ -472,7 +589,10 @@ def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int
         H_it = ctx['H_rot'].clone()
         H_it[:, idxN, idxN] = H_it[:, idxN, idxN] + dtry * ctx['hs'][:, None] * ctx['mrms_diag']
         V0 = iter0_ldlq_batch(codec, ctx['U'], H_it, Delta, ctx['su_eff'], bsub=bsub, words_store=words_store)
-        it_rms = rms_rel_batch(decode_U_batch(V0, ctx['su_eff'], ctx), ctx['Wf'], ext=rext)
+        if getattr(codec, 'k', 0) >= 7:
+            it_rms = rms_rel_u_batch(V0, ctx['su_eff'], ctx, ext=rext)
+        else:
+            it_rms = rms_rel_batch(decode_U_batch(V0, ctx['su_eff'], ctx), ctx['Wf'], ext=rext)
         if (it_rms <= cap).all() or dtry == 0.50:
             chosen = V0
             damp_used = torch.where(it_rms <= cap, torch.full_like(damp_used, float(dtry)), damp_used)
@@ -484,10 +604,13 @@ def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int
     rlim = torch.maximum(torch.full_like(iter0_rms, rms_limit_floor),
                          torch.minimum(torch.full_like(iter0_rms, 0.348), iter0_rms + 0.005))
     V2, hist, bcd_sec = bcd_batch(codec, ctx['U'], ctx, ctx['Wf'], Delta, V0, ctx['su_eff'],
-                                  gammas=gammas, bpar=bpar, rms_limit=rlim, bsub=bsub, words_store=words_store)
+                                  gammas=gammas, bpar=bpar, rms_limit=rlim, bsub=bsub,
+                                  words_store=words_store, rms_init=iter0_rms)
     if verbose:
         print(f'  [welq_batch] E={E} M={M} N={N} bpw={bpw} delta={t_delta:.1f}s iter0={iter0_s:.1f}s bcd={bcd_sec:.1f}s', flush=True)
     fast_done = False
+    proxy_nq = proxy_nf = None
+    W_fast = None
     if su_mode == 'blend05' and return_su_modes is None:
         # bit-identical fast path: blend05 selected and no fallback needed for any expert
         Q = ctx['su_eff'][:, :, None] * V2
@@ -514,6 +637,9 @@ def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int
             W_def = W_rid = W_var = Hlast = None
             out_modes = None
             fast_done = True
+            W_fast = W_b05
+            proxy_nq = ((su_final / ctx['su_eff']).square() * E_q).sum(-1)
+            proxy_nf = E_t.sum(-1).clamp_min(1e-30)
         else:
             del W_b05
     if not fast_done:
@@ -630,7 +756,11 @@ def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int
             out_modes = mode_out
         else:
             out_modes = None
-    del W_def, W_rid, W_var, W_b05, Hlast
+        if not fast_done:
+            proxy_nq = ((su_final / ctx['su_eff']).square() * E_q).sum(-1)
+            proxy_nf = E_t.sum(-1).clamp_min(1e-30)
+    if not fast_done:
+        del W_def, W_rid, W_var, W_b05, Hlast
     # ---- pack stored words (final lattice re-encode is an exact identity on V2) ----
     words_all = words_store
     k2 = int(getattr(codec, 'k1', 0))
@@ -645,7 +775,11 @@ def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int
         else:
             packed = words_to_packed(words_flat, E * nt_all, N, codec.k).reshape(E, nt_all, N // 8, 32, codec.k)
     # final decoded bf16 weights (stats computed on GPU before the single CPU copy)
-    W_unp_gpu = decode_U_batch(V2, su_final, ctx).to(torch.bfloat16)
+    if W_fast is not None:
+        W_unp_gpu = W_fast.to(torch.bfloat16)
+        del W_fast
+    else:
+        W_unp_gpu = decode_U_batch(V2, su_final, ctx).to(torch.bfloat16)
     W_unp_f = W_unp_gpu.float()
     rms_final = rms_rel_batch(W_unp_f, ctx['Wf'], ext=rext).cpu()
     maxd = (W_unp_f - ctx['Wf']).abs().amax(dim=(1, 2)).cpu()
@@ -676,9 +810,13 @@ def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int
     stats['scale_bytes'] = scale_bytes
     # H-weighted output norm ratio sqrt(diag(W H W^T)/diag(Wbf H Wbf^T))
     try:
-        Whc = W_unp_f; Wfc = ctx['Wf']
-        nq = ((torch.bmm(Whc, ctx['Hf']) * Whc).sum(dim=(1,2))).clamp_min(1e-30)
-        nf = ((torch.bmm(Wfc, ctx['Hf']) * Wfc).sum(dim=(1,2))).clamp_min(1e-30)
+        if proxy_nq is not None:
+            nq = proxy_nq.clamp_min(1e-30)
+            nf = proxy_nf.clamp_min(1e-30)
+        else:
+            Whc = W_unp_f; Wfc = ctx['Wf']
+            nq = ((torch.bmm(Whc, ctx['Hf']) * Whc).sum(dim=(1,2))).clamp_min(1e-30)
+            nf = ((torch.bmm(Wfc, ctx['Hf']) * Wfc).sum(dim=(1,2))).clamp_min(1e-30)
         stats['norm_ratio_h'] = [round(float(x), 6) for x in torch.sqrt(nq/nf).cpu()]
     except Exception:
         stats['norm_ratio_h'] = [1.0]*E

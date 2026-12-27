@@ -3579,11 +3579,12 @@ void launch_dequant_col256_common(torch::Tensor packed, torch::Tensor outT,
   #define DQ(K_,L_,LOGN_,TB_) if(k==K_ && L==L_ && logn==LOGN_ && tb==TB_){ \
     if(fp16) { dequant_col256_dtype_kernel<K_,L_,LOGN_,TB_,true><<<grid,256,0,st>>>(pk,out,lut,M,N,eids,poffs); } \
     else { dequant_col256_dtype_kernel<K_,L_,LOGN_,TB_,false><<<grid,256,0,st>>>(pk,out,lut,M,N,eids,poffs); } return; }
-  DQ(8,8,10,0) DQ(8,8,10,2)
-  DQ(4,10,7,0) DQ(4,10,7,2)
-  DQ(5,9,10,0) DQ(5,9,10,2)
-  DQ(6,8,10,0) DQ(6,8,10,2)
-  DQ(7,8,10,0) DQ(7,8,10,2)
+  DQ(8,8,10,0) DQ(8,8,10,2) DQ(8,9,10,0) DQ(8,9,10,2)
+  DQ(8,8,7,0) DQ(8,8,7,2) DQ(8,9,7,0) DQ(8,9,7,2)
+  DQ(7,8,10,0) DQ(7,8,10,2) DQ(7,8,7,0) DQ(7,8,7,2)
+  DQ(4,10,7,0) DQ(4,10,7,2) DQ(4,10,10,0) DQ(4,10,10,2)
+  DQ(5,9,10,0) DQ(5,9,10,2) DQ(5,9,7,0) DQ(5,9,7,2)
+  DQ(6,8,10,0) DQ(6,8,10,2) DQ(6,8,7,0) DQ(6,8,7,2)
   #undef DQ
   TORCH_CHECK(false,"unsupported dequant_col256 config");
 }
@@ -6054,10 +6055,41 @@ __global__ void __launch_bounds__(256) prefill_dq_expert_kernel(
   uint16_t* out = outT + (size_t)bz * N * M;
   uint16_t* out_lo = PAIR ? (outT_lo + (size_t)bz * N * M) : nullptr;
   int cl = cls[e];
+  if(cl >= 4) return;
   if(cl == 0) prefill_dq_tile<4, 10, 7, LAYOUT, PAIR>(packed_e, su, sv, dout, out, out_lo, M, N, tr, cg, lane, mag7);
   else if(cl == 1) prefill_dq_tile<5, 9, 10, LAYOUT, PAIR>(packed_e, su, sv, dout, out, out_lo, M, N, tr, cg, lane, mag10);
   else if(cl == 2) prefill_dq_tile<6, 8, 10, LAYOUT, PAIR>(packed_e, su, sv, dout, out, out_lo, M, N, tr, cg, lane, mag10);
   else prefill_dq_tile<8, 8, 10, LAYOUT, PAIR>(packed_e, su, sv, dout, out, out_lo, M, N, tr, cg, lane, mag10);
+}
+template<int LAYOUT,bool PAIR>
+__global__ void __launch_bounds__(256) prefill_dq_expert_high_kernel(
+        const uint32_t* __restrict__ packed_base, const int64_t* __restrict__ word_offs,
+        const float* __restrict__ su_all, const float* __restrict__ sv_all,
+        const int64_t* __restrict__ eids, const int* __restrict__ cls,
+        const float* __restrict__ dout, uint16_t* __restrict__ outT,
+        uint16_t* __restrict__ outT_lo, int M, int N,
+        const uint16_t* __restrict__ mag7, const uint16_t* __restrict__ mag10) {
+  int bz = blockIdx.z;
+  int e = (int)eids[bz];
+  int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
+  int tr = blockIdx.x, ncg = N >> 3, cg = blockIdx.y * 8 + warp;
+  if(cg >= ncg) return;
+  int cl = cls[e];
+  if(cl < 4) return;
+  const uint32_t* packed_e = packed_base + (size_t)word_offs[bz];
+  const float* su = su_all + (size_t)e * M;
+  const float* sv = sv_all + (size_t)e * N;
+  uint16_t* out = outT + (size_t)bz * N * M;
+  uint16_t* out_lo = PAIR ? (outT_lo + (size_t)bz * N * M) : nullptr;
+  if(cl == 3 || cl == 11) prefill_dq_tile<8, 8, 10, LAYOUT, PAIR>(packed_e, su, sv, dout, out, out_lo, M, N, tr, cg, lane, mag10);
+  else if(cl == 4) prefill_dq_tile<7, 8, 10, LAYOUT, PAIR>(packed_e, su, sv, dout, out, out_lo, M, N, tr, cg, lane, mag10);
+  else if(cl == 5) prefill_dq_tile<8, 9, 10, LAYOUT, PAIR>(packed_e, su, sv, dout, out, out_lo, M, N, tr, cg, lane, mag10);
+  else if(cl == 6) prefill_dq_tile<7, 8, 7, LAYOUT, PAIR>(packed_e, su, sv, dout, out, out_lo, M, N, tr, cg, lane, mag7);
+  else if(cl == 7) prefill_dq_tile<4, 10, 10, LAYOUT, PAIR>(packed_e, su, sv, dout, out, out_lo, M, N, tr, cg, lane, mag10);
+  else if(cl == 8) prefill_dq_tile<5, 9, 7, LAYOUT, PAIR>(packed_e, su, sv, dout, out, out_lo, M, N, tr, cg, lane, mag7);
+  else if(cl == 9) prefill_dq_tile<6, 8, 7, LAYOUT, PAIR>(packed_e, su, sv, dout, out, out_lo, M, N, tr, cg, lane, mag7);
+  else if(cl == 10) prefill_dq_tile<8, 9, 7, LAYOUT, PAIR>(packed_e, su, sv, dout, out, out_lo, M, N, tr, cg, lane, mag7);
+  else if(cl == 12) prefill_dq_tile<8, 8, 7, LAYOUT, PAIR>(packed_e, su, sv, dout, out, out_lo, M, N, tr, cg, lane, mag7);
 }
 template<int K,int L,int LOGN>
 DEV_INLINE void prefill_dq_raw_tile(const uint32_t* __restrict__ packed_e,
@@ -6106,10 +6138,35 @@ __global__ void __launch_bounds__(256) prefill_dq_raw_expert_kernel(
   const uint32_t* packed_e = packed_base + (size_t)word_offs[bz];
   uint16_t* out = outT + (size_t)bz * N * M;
   int cl = cls[e];
+  if(cl >= 4 && cl != 3) return;
   if(cl == 0) prefill_dq_raw_tile<4, 10, 7>(packed_e, out, M, N, tr, cg, lane, mag7);
   else if(cl == 1) prefill_dq_raw_tile<5, 9, 10>(packed_e, out, M, N, tr, cg, lane, mag10);
   else if(cl == 2) prefill_dq_raw_tile<6, 8, 10>(packed_e, out, M, N, tr, cg, lane, mag10);
   else prefill_dq_raw_tile<8, 8, 10>(packed_e, out, M, N, tr, cg, lane, mag10);
+}
+template<int LAYOUT>
+__global__ void __launch_bounds__(256) prefill_dq_raw_expert_high_kernel(
+        const uint32_t* __restrict__ packed_base, const int64_t* __restrict__ word_offs,
+        const int64_t* __restrict__ eids, const int* __restrict__ cls,
+        uint16_t* __restrict__ outT, int M, int N,
+        const uint16_t* __restrict__ mag7, const uint16_t* __restrict__ mag10) {
+  int bz = blockIdx.z;
+  int e = (int)eids[bz];
+  int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
+  int tr = blockIdx.x, ncg = N >> 3, cg = blockIdx.y * 8 + warp;
+  if(cg >= ncg) return;
+  int cl = cls[e];
+  if(cl < 4) return;
+  const uint32_t* packed_e = packed_base + (size_t)word_offs[bz];
+  uint16_t* out = outT + (size_t)bz * N * M;
+  if(cl == 4) prefill_dq_raw_tile<7, 8, 10>(packed_e, out, M, N, tr, cg, lane, mag10);
+  else if(cl == 5) prefill_dq_raw_tile<8, 9, 10>(packed_e, out, M, N, tr, cg, lane, mag10);
+  else if(cl == 6) prefill_dq_raw_tile<7, 8, 7>(packed_e, out, M, N, tr, cg, lane, mag7);
+  else if(cl == 7) prefill_dq_raw_tile<4, 10, 10>(packed_e, out, M, N, tr, cg, lane, mag10);
+  else if(cl == 8) prefill_dq_raw_tile<5, 9, 7>(packed_e, out, M, N, tr, cg, lane, mag7);
+  else if(cl == 9) prefill_dq_raw_tile<6, 8, 7>(packed_e, out, M, N, tr, cg, lane, mag7);
+  else if(cl == 10) prefill_dq_raw_tile<8, 9, 7>(packed_e, out, M, N, tr, cg, lane, mag7);
+  else if(cl == 12) prefill_dq_raw_tile<8, 8, 7>(packed_e, out, M, N, tr, cg, lane, mag7);
 }
 void launch_prefill_dequant_experts_raw(torch::Tensor packed_base, torch::Tensor word_offs,
         torch::Tensor eids, torch::Tensor cls, torch::Tensor outT,
@@ -6117,6 +6174,10 @@ void launch_prefill_dequant_experts_raw(torch::Tensor packed_base, torch::Tensor
   int M = (int)M_, N = (int)N_, B = (int)B_;
   dim3 grid(M / 256, ((N / 8) + 7) / 8, B);
   prefill_dq_raw_expert_kernel<1><<<grid, 256, 0, at::cuda::getCurrentCUDAStream().stream()>>>(
+      (const uint32_t*)packed_base.data_ptr(), word_offs.data_ptr<int64_t>(),
+      eids.data_ptr<int64_t>(), cls.data_ptr<int>(), (uint16_t*)outT.data_ptr(),
+      M, N, (const uint16_t*)mag7.data_ptr(), (const uint16_t*)mag10.data_ptr());
+  prefill_dq_raw_expert_high_kernel<1><<<grid, 256, 0, at::cuda::getCurrentCUDAStream().stream()>>>(
       (const uint32_t*)packed_base.data_ptr(), word_offs.data_ptr<int64_t>(),
       eids.data_ptr<int64_t>(), cls.data_ptr<int>(), (uint16_t*)outT.data_ptr(),
       M, N, (const uint16_t*)mag7.data_ptr(), (const uint16_t*)mag10.data_ptr());
@@ -6136,7 +6197,8 @@ void launch_prefill_dequant_dense_impl(torch::Tensor packed, torch::Tensor su, t
       sv.data_ptr<float>(), dout.data_ptr<float>(), oh, ol, M, N, mp); } \
     else { prefill_dq_dense_kernel<KK, LL, LG, false><<<grid, 256, 0, st>>>(pk, su.data_ptr<float>(), \
       sv.data_ptr<float>(), dout.data_ptr<float>(), oh, oh, M, N, mp); } return; }
-  PDM(8, 8, 10) PDM(4, 10, 7) PDM(5, 9, 10) PDM(6, 8, 10)
+  PDM(8, 8, 10) PDM(8, 8, 7) PDM(8, 9, 10) PDM(8, 9, 7) PDM(7, 8, 10) PDM(7, 8, 7)
+  PDM(4, 10, 7) PDM(4, 10, 10) PDM(5, 9, 10) PDM(5, 9, 7) PDM(6, 8, 10) PDM(6, 8, 7)
   #undef PDM
   TORCH_CHECK(false, "unsupported prefill dequant dense config");
 }
@@ -6162,8 +6224,20 @@ void launch_prefill_dequant_experts(torch::Tensor packed_base, torch::Tensor wor
       su_all.data_ptr<float>(), sv_all.data_ptr<float>(), eids.data_ptr<int64_t>(),
       cls.data_ptr<int>(), dout.data_ptr<float>(), (uint16_t*)outT.data_ptr(),
       (uint16_t*)outT_lo.data_ptr(), M, N, (const uint16_t*)mag7.data_ptr(),
+      (const uint16_t*)mag10.data_ptr());
+    prefill_dq_expert_high_kernel<1, true><<<grid, 256, 0, st>>>(
+      (const uint32_t*)packed_base.data_ptr(), word_offs.data_ptr<int64_t>(),
+      su_all.data_ptr<float>(), sv_all.data_ptr<float>(), eids.data_ptr<int64_t>(),
+      cls.data_ptr<int>(), dout.data_ptr<float>(), (uint16_t*)outT.data_ptr(),
+      (uint16_t*)outT_lo.data_ptr(), M, N, (const uint16_t*)mag7.data_ptr(),
       (const uint16_t*)mag10.data_ptr()); }
   else { prefill_dq_expert_kernel<1, false><<<grid, 256, 0, st>>>(
+      (const uint32_t*)packed_base.data_ptr(), word_offs.data_ptr<int64_t>(),
+      su_all.data_ptr<float>(), sv_all.data_ptr<float>(), eids.data_ptr<int64_t>(),
+      cls.data_ptr<int>(), dout.data_ptr<float>(), (uint16_t*)outT.data_ptr(),
+      (uint16_t*)outT.data_ptr(), M, N, (const uint16_t*)mag7.data_ptr(),
+      (const uint16_t*)mag10.data_ptr());
+    prefill_dq_expert_high_kernel<1, false><<<grid, 256, 0, st>>>(
       (const uint32_t*)packed_base.data_ptr(), word_offs.data_ptr<int64_t>(),
       su_all.data_ptr<float>(), sv_all.data_ptr<float>(), eids.data_ptr<int64_t>(),
       cls.data_ptr<int>(), dout.data_ptr<float>(), (uint16_t*)outT.data_ptr(),

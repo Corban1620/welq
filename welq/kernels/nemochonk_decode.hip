@@ -49,6 +49,109 @@ __device__ __forceinline__ float softplus_f(float x) {
   return x > 20.0f ? x : log1pf(expf(x));
 }
 
+static inline int nemo_tab_logn(const torch::Tensor& tab) {
+  return (tab.numel() == 128) ? 7 : 10;
+}
+
+// exp157 high-BPW (3.5/4.0 bpw, k=7/8) magnitude LUTs for hash emit (2.25 KiB).
+// Values are bit-identical to welq.codebooks.col256.build_lut(128/1024).
+__device__ __constant__ uint16_t NEMO_MAG128[128] = {
+  0x1d03, 0x2385, 0x2644, 0x2863, 0x29a4, 0x2ae6, 0x2c13, 0x2cb4, 0x2d55, 0x2df6, 0x2e97, 0x2f39, 0x2fda, 0x303e, 0x308f, 0x30e0,
+  0x3131, 0x3183, 0x31d4, 0x3226, 0x3278, 0x32c9, 0x331c, 0x336e, 0x33c0, 0x340a, 0x3433, 0x345d, 0x3486, 0x34b0, 0x34da, 0x3504,
+  0x352e, 0x3559, 0x3583, 0x35ae, 0x35d9, 0x3603, 0x362f, 0x365a, 0x3685, 0x36b1, 0x36dd, 0x3709, 0x3735, 0x3762, 0x378f, 0x37bb,
+  0x37e9, 0x380b, 0x3822, 0x3839, 0x3850, 0x3867, 0x387f, 0x3896, 0x38ae, 0x38c6, 0x38de, 0x38f6, 0x390e, 0x3927, 0x3940, 0x3959,
+  0x3972, 0x398b, 0x39a5, 0x39bf, 0x39d9, 0x39f3, 0x3a0e, 0x3a29, 0x3a44, 0x3a5f, 0x3a7b, 0x3a97, 0x3ab3, 0x3ad0, 0x3aed, 0x3b0a,
+  0x3b28, 0x3b46, 0x3b64, 0x3b83, 0x3ba3, 0x3bc3, 0x3be3, 0x3c02, 0x3c13, 0x3c24, 0x3c35, 0x3c46, 0x3c58, 0x3c6b, 0x3c7d, 0x3c90,
+  0x3ca4, 0x3cb8, 0x3ccc, 0x3ce1, 0x3cf6, 0x3d0c, 0x3d23, 0x3d3a, 0x3d52, 0x3d6a, 0x3d84, 0x3d9e, 0x3dba, 0x3dd6, 0x3df4, 0x3e13,
+  0x3e33, 0x3e56, 0x3e7a, 0x3ea0, 0x3ec9, 0x3ef5, 0x3f24, 0x3f58, 0x3f91, 0x3fd0, 0x400c, 0x4037, 0x406a, 0x40ac, 0x410a, 0x41c5
+};
+__device__ __constant__ uint16_t NEMO_MAG1024[1024] = {
+  0x1103, 0x1785, 0x1a44, 0x1c63, 0x1da4, 0x1ee5, 0x2013, 0x20b3, 0x2154, 0x21f4, 0x2295, 0x2335, 0x23d5, 0x243b, 0x248b, 0x24db,
+  0x252c, 0x257c, 0x25cc, 0x261c, 0x266d, 0x26bd, 0x270d, 0x275d, 0x27ad, 0x27fe, 0x2827, 0x284f, 0x2877, 0x289f, 0x28c8, 0x28f0,
+  0x2918, 0x2940, 0x2968, 0x2990, 0x29b8, 0x29e1, 0x2a09, 0x2a31, 0x2a59, 0x2a81, 0x2aa9, 0x2ad1, 0x2afa, 0x2b22, 0x2b4a, 0x2b72,
+  0x2b9a, 0x2bc2, 0x2beb, 0x2c09, 0x2c1e, 0x2c32, 0x2c46, 0x2c5a, 0x2c6e, 0x2c82, 0x2c96, 0x2caa, 0x2cbe, 0x2cd2, 0x2ce7, 0x2cfb,
+  0x2d0f, 0x2d23, 0x2d37, 0x2d4b, 0x2d5f, 0x2d73, 0x2d87, 0x2d9c, 0x2db0, 0x2dc4, 0x2dd8, 0x2dec, 0x2e00, 0x2e14, 0x2e29, 0x2e3d,
+  0x2e51, 0x2e65, 0x2e79, 0x2e8d, 0x2ea2, 0x2eb6, 0x2eca, 0x2ede, 0x2ef2, 0x2f06, 0x2f1b, 0x2f2f, 0x2f43, 0x2f57, 0x2f6b, 0x2f7f,
+  0x2f94, 0x2fa8, 0x2fbc, 0x2fd0, 0x2fe4, 0x2ff9, 0x3006, 0x3011, 0x301b, 0x3025, 0x302f, 0x3039, 0x3043, 0x304d, 0x3057, 0x3061,
+  0x306c, 0x3076, 0x3080, 0x308a, 0x3094, 0x309e, 0x30a8, 0x30b2, 0x30bd, 0x30c7, 0x30d1, 0x30db, 0x30e5, 0x30ef, 0x30f9, 0x3104,
+  0x310e, 0x3118, 0x3122, 0x312c, 0x3136, 0x3141, 0x314b, 0x3155, 0x315f, 0x3169, 0x3173, 0x317e, 0x3188, 0x3192, 0x319c, 0x31a6,
+  0x31b0, 0x31bb, 0x31c5, 0x31cf, 0x31d9, 0x31e3, 0x31ee, 0x31f8, 0x3202, 0x320c, 0x3216, 0x3221, 0x322b, 0x3235, 0x323f, 0x324a,
+  0x3254, 0x325e, 0x3268, 0x3272, 0x327d, 0x3287, 0x3291, 0x329b, 0x32a6, 0x32b0, 0x32ba, 0x32c4, 0x32cf, 0x32d9, 0x32e3, 0x32ed,
+  0x32f8, 0x3302, 0x330c, 0x3316, 0x3321, 0x332b, 0x3335, 0x3340, 0x334a, 0x3354, 0x335e, 0x3369, 0x3373, 0x337d, 0x3388, 0x3392,
+  0x339c, 0x33a7, 0x33b1, 0x33bb, 0x33c6, 0x33d0, 0x33da, 0x33e5, 0x33ef, 0x33f9, 0x3402, 0x3407, 0x340c, 0x3411, 0x3417, 0x341c,
+  0x3421, 0x3426, 0x342b, 0x3430, 0x3436, 0x343b, 0x3440, 0x3445, 0x344a, 0x3450, 0x3455, 0x345a, 0x345f, 0x3464, 0x346a, 0x346f,
+  0x3474, 0x3479, 0x347e, 0x3484, 0x3489, 0x348e, 0x3493, 0x3499, 0x349e, 0x34a3, 0x34a8, 0x34ad, 0x34b3, 0x34b8, 0x34bd, 0x34c2,
+  0x34c8, 0x34cd, 0x34d2, 0x34d7, 0x34dd, 0x34e2, 0x34e7, 0x34ec, 0x34f2, 0x34f7, 0x34fc, 0x3501, 0x3507, 0x350c, 0x3511, 0x3517,
+  0x351c, 0x3521, 0x3526, 0x352c, 0x3531, 0x3536, 0x353b, 0x3541, 0x3546, 0x354b, 0x3551, 0x3556, 0x355b, 0x3561, 0x3566, 0x356b,
+  0x3570, 0x3576, 0x357b, 0x3580, 0x3586, 0x358b, 0x3590, 0x3596, 0x359b, 0x35a0, 0x35a6, 0x35ab, 0x35b0, 0x35b6, 0x35bb, 0x35c0,
+  0x35c6, 0x35cb, 0x35d0, 0x35d6, 0x35db, 0x35e1, 0x35e6, 0x35eb, 0x35f1, 0x35f6, 0x35fb, 0x3601, 0x3606, 0x360c, 0x3611, 0x3616,
+  0x361c, 0x3621, 0x3626, 0x362c, 0x3631, 0x3637, 0x363c, 0x3642, 0x3647, 0x364c, 0x3652, 0x3657, 0x365d, 0x3662, 0x3667, 0x366d,
+  0x3672, 0x3678, 0x367d, 0x3683, 0x3688, 0x368e, 0x3693, 0x3698, 0x369e, 0x36a3, 0x36a9, 0x36ae, 0x36b4, 0x36b9, 0x36bf, 0x36c4,
+  0x36ca, 0x36cf, 0x36d5, 0x36da, 0x36e0, 0x36e5, 0x36eb, 0x36f0, 0x36f6, 0x36fb, 0x3701, 0x3706, 0x370c, 0x3711, 0x3717, 0x371c,
+  0x3722, 0x3727, 0x372d, 0x3733, 0x3738, 0x373e, 0x3743, 0x3749, 0x374e, 0x3754, 0x3759, 0x375f, 0x3765, 0x376a, 0x3770, 0x3775,
+  0x377b, 0x3781, 0x3786, 0x378c, 0x3791, 0x3797, 0x379d, 0x37a2, 0x37a8, 0x37ad, 0x37b3, 0x37b9, 0x37be, 0x37c4, 0x37ca, 0x37cf,
+  0x37d5, 0x37db, 0x37e0, 0x37e6, 0x37eb, 0x37f1, 0x37f7, 0x37fd, 0x3801, 0x3804, 0x3807, 0x380a, 0x380c, 0x380f, 0x3812, 0x3815,
+  0x3818, 0x381b, 0x381e, 0x3820, 0x3823, 0x3826, 0x3829, 0x382c, 0x382f, 0x3832, 0x3835, 0x3837, 0x383a, 0x383d, 0x3840, 0x3843,
+  0x3846, 0x3849, 0x384c, 0x384f, 0x3851, 0x3854, 0x3857, 0x385a, 0x385d, 0x3860, 0x3863, 0x3866, 0x3869, 0x386c, 0x386f, 0x3871,
+  0x3874, 0x3877, 0x387a, 0x387d, 0x3880, 0x3883, 0x3886, 0x3889, 0x388c, 0x388f, 0x3892, 0x3895, 0x3898, 0x389b, 0x389e, 0x38a1,
+  0x38a4, 0x38a7, 0x38a9, 0x38ac, 0x38af, 0x38b2, 0x38b5, 0x38b8, 0x38bb, 0x38be, 0x38c1, 0x38c4, 0x38c7, 0x38ca, 0x38cd, 0x38d0,
+  0x38d3, 0x38d6, 0x38d9, 0x38dc, 0x38df, 0x38e2, 0x38e5, 0x38e8, 0x38eb, 0x38ee, 0x38f2, 0x38f5, 0x38f8, 0x38fb, 0x38fe, 0x3901,
+  0x3904, 0x3907, 0x390a, 0x390d, 0x3910, 0x3913, 0x3916, 0x3919, 0x391c, 0x391f, 0x3922, 0x3926, 0x3929, 0x392c, 0x392f, 0x3932,
+  0x3935, 0x3938, 0x393b, 0x393e, 0x3941, 0x3944, 0x3948, 0x394b, 0x394e, 0x3951, 0x3954, 0x3957, 0x395a, 0x395d, 0x3961, 0x3964,
+  0x3967, 0x396a, 0x396d, 0x3970, 0x3974, 0x3977, 0x397a, 0x397d, 0x3980, 0x3983, 0x3987, 0x398a, 0x398d, 0x3990, 0x3993, 0x3997,
+  0x399a, 0x399d, 0x39a0, 0x39a3, 0x39a7, 0x39aa, 0x39ad, 0x39b0, 0x39b3, 0x39b7, 0x39ba, 0x39bd, 0x39c0, 0x39c4, 0x39c7, 0x39ca,
+  0x39cd, 0x39d1, 0x39d4, 0x39d7, 0x39db, 0x39de, 0x39e1, 0x39e4, 0x39e8, 0x39eb, 0x39ee, 0x39f2, 0x39f5, 0x39f8, 0x39fb, 0x39ff,
+  0x3a02, 0x3a05, 0x3a09, 0x3a0c, 0x3a0f, 0x3a13, 0x3a16, 0x3a19, 0x3a1d, 0x3a20, 0x3a24, 0x3a27, 0x3a2a, 0x3a2e, 0x3a31, 0x3a34,
+  0x3a38, 0x3a3b, 0x3a3f, 0x3a42, 0x3a45, 0x3a49, 0x3a4c, 0x3a50, 0x3a53, 0x3a57, 0x3a5a, 0x3a5d, 0x3a61, 0x3a64, 0x3a68, 0x3a6b,
+  0x3a6f, 0x3a72, 0x3a76, 0x3a79, 0x3a7d, 0x3a80, 0x3a83, 0x3a87, 0x3a8a, 0x3a8e, 0x3a91, 0x3a95, 0x3a99, 0x3a9c, 0x3aa0, 0x3aa3,
+  0x3aa7, 0x3aaa, 0x3aae, 0x3ab1, 0x3ab5, 0x3ab8, 0x3abc, 0x3ac0, 0x3ac3, 0x3ac7, 0x3aca, 0x3ace, 0x3ad2, 0x3ad5, 0x3ad9, 0x3adc,
+  0x3ae0, 0x3ae4, 0x3ae7, 0x3aeb, 0x3aef, 0x3af2, 0x3af6, 0x3afa, 0x3afd, 0x3b01, 0x3b05, 0x3b08, 0x3b0c, 0x3b10, 0x3b13, 0x3b17,
+  0x3b1b, 0x3b1e, 0x3b22, 0x3b26, 0x3b2a, 0x3b2d, 0x3b31, 0x3b35, 0x3b39, 0x3b3c, 0x3b40, 0x3b44, 0x3b48, 0x3b4c, 0x3b4f, 0x3b53,
+  0x3b57, 0x3b5b, 0x3b5f, 0x3b63, 0x3b66, 0x3b6a, 0x3b6e, 0x3b72, 0x3b76, 0x3b7a, 0x3b7e, 0x3b81, 0x3b85, 0x3b89, 0x3b8d, 0x3b91,
+  0x3b95, 0x3b99, 0x3b9d, 0x3ba1, 0x3ba5, 0x3ba9, 0x3bad, 0x3bb1, 0x3bb5, 0x3bb9, 0x3bbd, 0x3bc1, 0x3bc5, 0x3bc9, 0x3bcd, 0x3bd1,
+  0x3bd5, 0x3bd9, 0x3bdd, 0x3be1, 0x3be5, 0x3be9, 0x3bed, 0x3bf1, 0x3bf5, 0x3bfa, 0x3bfe, 0x3c01, 0x3c03, 0x3c05, 0x3c07, 0x3c09,
+  0x3c0b, 0x3c0d, 0x3c0f, 0x3c12, 0x3c14, 0x3c16, 0x3c18, 0x3c1a, 0x3c1c, 0x3c1e, 0x3c20, 0x3c23, 0x3c25, 0x3c27, 0x3c29, 0x3c2b,
+  0x3c2d, 0x3c2f, 0x3c32, 0x3c34, 0x3c36, 0x3c38, 0x3c3a, 0x3c3d, 0x3c3f, 0x3c41, 0x3c43, 0x3c45, 0x3c48, 0x3c4a, 0x3c4c, 0x3c4e,
+  0x3c50, 0x3c53, 0x3c55, 0x3c57, 0x3c5a, 0x3c5c, 0x3c5e, 0x3c60, 0x3c63, 0x3c65, 0x3c67, 0x3c69, 0x3c6c, 0x3c6e, 0x3c70, 0x3c73,
+  0x3c75, 0x3c77, 0x3c7a, 0x3c7c, 0x3c7e, 0x3c81, 0x3c83, 0x3c86, 0x3c88, 0x3c8a, 0x3c8d, 0x3c8f, 0x3c91, 0x3c94, 0x3c96, 0x3c99,
+  0x3c9b, 0x3c9e, 0x3ca0, 0x3ca2, 0x3ca5, 0x3ca7, 0x3caa, 0x3cac, 0x3caf, 0x3cb1, 0x3cb4, 0x3cb6, 0x3cb9, 0x3cbb, 0x3cbe, 0x3cc0,
+  0x3cc3, 0x3cc6, 0x3cc8, 0x3ccb, 0x3ccd, 0x3cd0, 0x3cd2, 0x3cd5, 0x3cd8, 0x3cda, 0x3cdd, 0x3cdf, 0x3ce2, 0x3ce5, 0x3ce7, 0x3cea,
+  0x3ced, 0x3cef, 0x3cf2, 0x3cf5, 0x3cf7, 0x3cfa, 0x3cfd, 0x3d00, 0x3d02, 0x3d05, 0x3d08, 0x3d0b, 0x3d0d, 0x3d10, 0x3d13, 0x3d16,
+  0x3d19, 0x3d1b, 0x3d1e, 0x3d21, 0x3d24, 0x3d27, 0x3d2a, 0x3d2d, 0x3d30, 0x3d32, 0x3d35, 0x3d38, 0x3d3b, 0x3d3e, 0x3d41, 0x3d44,
+  0x3d47, 0x3d4a, 0x3d4d, 0x3d50, 0x3d53, 0x3d56, 0x3d59, 0x3d5c, 0x3d5f, 0x3d63, 0x3d66, 0x3d69, 0x3d6c, 0x3d6f, 0x3d72, 0x3d75,
+  0x3d79, 0x3d7c, 0x3d7f, 0x3d82, 0x3d85, 0x3d89, 0x3d8c, 0x3d8f, 0x3d93, 0x3d96, 0x3d99, 0x3d9d, 0x3da0, 0x3da3, 0x3da7, 0x3daa,
+  0x3dae, 0x3db1, 0x3db4, 0x3db8, 0x3dbb, 0x3dbf, 0x3dc2, 0x3dc6, 0x3dca, 0x3dcd, 0x3dd1, 0x3dd4, 0x3dd8, 0x3ddc, 0x3ddf, 0x3de3,
+  0x3de7, 0x3dea, 0x3dee, 0x3df2, 0x3df6, 0x3dfa, 0x3dfd, 0x3e01, 0x3e05, 0x3e09, 0x3e0d, 0x3e11, 0x3e15, 0x3e19, 0x3e1d, 0x3e21,
+  0x3e25, 0x3e29, 0x3e2d, 0x3e31, 0x3e35, 0x3e3a, 0x3e3e, 0x3e42, 0x3e46, 0x3e4b, 0x3e4f, 0x3e53, 0x3e58, 0x3e5c, 0x3e61, 0x3e65,
+  0x3e6a, 0x3e6e, 0x3e73, 0x3e77, 0x3e7c, 0x3e81, 0x3e85, 0x3e8a, 0x3e8f, 0x3e94, 0x3e99, 0x3e9e, 0x3ea3, 0x3ea8, 0x3ead, 0x3eb2,
+  0x3eb7, 0x3ebc, 0x3ec1, 0x3ec6, 0x3ecc, 0x3ed1, 0x3ed6, 0x3edc, 0x3ee1, 0x3ee7, 0x3eec, 0x3ef2, 0x3ef8, 0x3efd, 0x3f03, 0x3f09,
+  0x3f0f, 0x3f15, 0x3f1b, 0x3f21, 0x3f27, 0x3f2d, 0x3f34, 0x3f3a, 0x3f41, 0x3f47, 0x3f4e, 0x3f54, 0x3f5b, 0x3f62, 0x3f69, 0x3f70,
+  0x3f77, 0x3f7e, 0x3f85, 0x3f8d, 0x3f94, 0x3f9c, 0x3fa4, 0x3fac, 0x3fb3, 0x3fbc, 0x3fc4, 0x3fcc, 0x3fd4, 0x3fdd, 0x3fe6, 0x3fef,
+  0x3ff8, 0x4000, 0x4005, 0x400a, 0x400f, 0x4014, 0x4019, 0x401e, 0x4023, 0x4029, 0x402e, 0x4034, 0x4039, 0x403f, 0x4045, 0x404c,
+  0x4052, 0x4059, 0x405f, 0x4066, 0x406d, 0x4075, 0x407c, 0x4084, 0x408c, 0x4095, 0x409e, 0x40a7, 0x40b0, 0x40ba, 0x40c5, 0x40d0,
+  0x40dc, 0x40e8, 0x40f5, 0x4103, 0x4112, 0x4122, 0x4134, 0x4147, 0x415d, 0x4175, 0x4191, 0x41b2, 0x41db, 0x4210, 0x425d, 0x42f9
+};
+
+template<int LOGN>
+__device__ __forceinline__ uint32_t nemo_hash_emit(uint32_t W) {
+  uint32_t h = W * 0x2C1B3C6Du;
+  h ^= h >> 16;
+  uint32_t b0 = h >> 24, b1 = (h >> 16) & 255u;
+  uint32_t m0, m1;
+  if constexpr (LOGN == 7) {
+    m0 = b0 & 127u; m1 = b1 & 127u;
+  } else {
+    constexpr int EX = LOGN - 7;
+    constexpr uint32_t EXM = (1u << EX) - 1u;
+    m0 = ((b0 & 127u) << EX) | ((h >> (16 - EX)) & EXM);
+    m1 = ((b1 & 127u) << EX) | ((h >> (16 - 2 * EX)) & EXM);
+  }
+  const uint16_t* mag = (LOGN == 7) ? NEMO_MAG128 : NEMO_MAG1024;
+  uint32_t v0 = (uint32_t)mag[m0] ^ ((b0 & 128u) ? 0x8000u : 0u);
+  uint32_t v1 = (uint32_t)mag[m1] ^ ((b1 & 128u) ? 0x8000u : 0u);
+  return v0 | (v1 << 16);
+}
+
 // ---------------------------------------------------------------------------
 // Block-Hadamard + deterministic signs on rows: out[t] = H_blk(din * x[t])
 // x/out: float32 [MR, N]; signs: float32 [N]; N % blk == 0; blk in {128,512,2048}
@@ -789,6 +892,14 @@ __global__ void __launch_bounds__(256) nemo_lds64_mr_batch_kernel(
 }
 
 template<int MR> __global__ void __launch_bounds__(128) nemo_lds64_epi_kernel(const float*, const float*, const float*, float*, int, int);
+template<int K, int L, int LOGN>
+void nemo_lds64_row_high_t(torch::Tensor packed, torch::Tensor su, torch::Tensor xrot,
+    torch::Tensor svec, torch::Tensor dout, torch::Tensor y, torch::Tensor part,
+    torch::Tensor tab, int M, int N, int sk, int gridn);
+template<int K, int L, int MR, bool BATCH, int LOGN>
+void nemo_lds64_mr_high_t(torch::Tensor packed, torch::Tensor su, torch::Tensor xp,
+    torch::Tensor dout, torch::Tensor y, torch::Tensor part, torch::Tensor tab,
+    int M, int N, int sk, int gridn, int ng);
 template<int K, int L, int MR>
 void nemo_lds64_mr_batch_t(torch::Tensor packed, torch::Tensor su, torch::Tensor xp,
     torch::Tensor dout, torch::Tensor y, torch::Tensor part, torch::Tensor tab,
@@ -809,11 +920,17 @@ void launch_nemo_lds64_mr_batch(torch::Tensor packed, torch::Tensor su, torch::T
     int64_t k_, int64_t L_, int64_t M_, int64_t N_, int64_t MR_, int64_t sk_, int64_t gridn,
     int64_t ng_) {
   int M = (int)M_, N = (int)N_, sk = (int)sk_, ng = (int)ng_;
+  int logn = nemo_tab_logn(tab);
   #define NLDSB(KK, LL, RR) if (k_ == KK && L_ == LL && MR_ == RR) return nemo_lds64_mr_batch_t<KK, LL, RR>(packed, su, xp, dout, y, part, tab, M, N, sk, (int)gridn, ng);
   #define NLDSB2(KK, LL) NLDSB(KK, LL, 2) NLDSB(KK, LL, 4) NLDSB(KK, LL, 8)
   NLDSB2(4, 10) NLDSB2(5, 9) NLDSB2(6, 8)
   #undef NLDSB2
   #undef NLDSB
+  #define NLDSBH(KK, LL, RR) if (k_ == KK && L_ == LL && MR_ == RR) { if (logn == 7) return nemo_lds64_mr_high_t<KK, LL, RR, true, 7>(packed, su, xp, dout, y, part, tab, M, N, sk, (int)gridn, ng); else return nemo_lds64_mr_high_t<KK, LL, RR, true, 10>(packed, su, xp, dout, y, part, tab, M, N, sk, (int)gridn, ng); }
+  #define NLDSB2H(KK, LL) NLDSBH(KK, LL, 2) NLDSBH(KK, LL, 4) NLDSBH(KK, LL, 8)
+  NLDSB2H(7, 8) NLDSB2H(8, 8) NLDSB2H(8, 9)
+  #undef NLDSB2H
+  #undef NLDSBH
   TORCH_CHECK(false, "nemo_lds64_mr_batch unsupported k/L/MR");
 }
 
@@ -934,6 +1051,290 @@ __global__ void __launch_bounds__(128) nemo_lds64_epi_kernel(
   if (row < M) y[(size_t)t * M + row] = v * 0.08838834764831845f * dout[row];
 }
 
+// ---- exp157 high-BPW (3.5/4.0 bpw, k=7/k=8) direct-row kernels ----
+// Uses uint64 bit windows and hash+LUT codebook emission; exact codebook values,
+// no 64KiB pair table (Wd needs 15/16 bits for L=8,k=7/8).
+template<int K, int L, int LOGN>
+__global__ void __launch_bounds__(256) nemo_lds64_row_high_kernel(
+    const uint32_t* __restrict__ packed, const float* __restrict__ xrot,
+    const float* __restrict__ svec, float* __restrict__ part,
+    int M, int N, int sk, int total_work, const uint32_t* __restrict__ tab) {
+  (void)tab;
+  int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
+  constexpr int BP = 4 * K;
+  constexpr uint32_t WMASK = (1u << (L + K)) - 1u;
+  constexpr uint32_t MASKBP = (BP == 32) ? 0xFFFFFFFFu : ((uint32_t)((1ULL << BP) - 1ULL));
+  int ncg = N >> 3;
+  for (int work = blockIdx.x * 8 + warp; work < total_work; work += gridDim.x * 8) {
+    int tr = work / sk, seg = work - tr * sk;
+    const uint32_t* prow = packed + (size_t)tr * ncg * K * 32;
+    float acc[8];
+    #pragma unroll
+    for (int i = 0; i < 8; i++) acc[i] = 0.f;
+    int base = ncg / sk, rem = ncg - base * sk;
+    int cg0 = seg * base + (seg < rem ? seg : rem);
+    int cg1 = cg0 + base + (seg < rem ? 1 : 0);
+    for (int cg = cg0; cg < cg1; cg++) {
+      const uint32_t* p = prow + (size_t)cg * K * 32 + lane;
+      uint32_t w[K], pw[K];
+      #pragma unroll
+      for (int j = 0; j < K; j++) w[j] = p[j * 32];
+      #pragma unroll
+      for (int j = 0; j < K; j++) pw[j] = nemo_prev_lane(w[j], lane);
+      #pragma unroll
+      for (int c = 0; c < 8; c++) {
+        int bit = c * BP, wi = bit >> 5, off = bit & 31;
+        uint32_t segv = w[wi] >> off;
+        if (off && wi + 1 < K) segv |= w[wi + 1] << (32 - off);
+        segv &= MASKBP;
+        uint32_t prev = pw[wi] >> off;
+        if (off && wi + 1 < K) prev |= pw[wi + 1] << (32 - off);
+        prev &= MASKBP;
+        uint64_t bits64 = ((uint64_t)segv << L) | ((uint64_t)prev >> (BP - L));
+        float xe = xrot[cg * 8 + c] * svec[cg * 8 + c];
+        #pragma unroll
+        for (int sl = 0; sl < 4; sl++) {
+          uint32_t Wd = (uint32_t)((bits64 >> (sl * K)) & (uint64_t)WMASK);
+          uint32_t wb = nemo_hash_emit<LOGN>(Wd);
+          __half2 hv = *reinterpret_cast<const __half2*>(&wb);
+          float2 f = __half22float2(hv);
+          acc[sl * 2 + 0] = fmaf(f.x, xe, acc[sl * 2 + 0]);
+          acc[sl * 2 + 1] = fmaf(f.y, xe, acc[sl * 2 + 1]);
+        }
+      }
+    }
+    int row0 = tr * 256 + lane * 8;
+    float* po = part + (size_t)seg * M + row0;
+    #pragma unroll
+    for (int i = 0; i < 8; i++) po[i] = acc[i];
+  }
+}
+
+template<int K, int L, int MR, bool BATCH, int LOGN>
+__global__ void __launch_bounds__(256) nemo_lds64_mr_high_kernel(
+    const uint32_t* __restrict__ packed, const uint32_t* __restrict__ xp,
+    float* __restrict__ part, int M, int N, int sk, int total_work,
+    const uint32_t* __restrict__ tab) {
+  (void)tab;
+  int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
+  int tg = BATCH ? blockIdx.z : 0;
+  int MRtot = BATCH ? (int)gridDim.z * MR : MR;
+  constexpr int BP = 4 * K;
+  constexpr uint32_t WMASK = (1u << (L + K)) - 1u;
+  constexpr uint32_t MASKBP = (BP == 32) ? 0xFFFFFFFFu : ((uint32_t)((1ULL << BP) - 1ULL));
+  int ncg = N >> 3;
+  for (int work = blockIdx.x * 8 + warp; work < total_work; work += gridDim.x * 8) {
+    int tr = work / sk, seg = work - tr * sk;
+    const uint32_t* prow = packed + (size_t)tr * ncg * K * 32;
+    float acc[MR][8];
+    #pragma unroll
+    for (int t = 0; t < MR; t++) for (int i = 0; i < 8; i++) acc[t][i] = 0.f;
+    int base = ncg / sk, rem = ncg - base * sk;
+    int cg0 = seg * base + (seg < rem ? seg : rem);
+    int cg1 = cg0 + base + (seg < rem ? 1 : 0);
+    for (int cg = cg0; cg < cg1; cg++) {
+      const uint32_t* p = prow + (size_t)cg * K * 32 + lane;
+      uint32_t w[K], pw[K];
+      #pragma unroll
+      for (int j = 0; j < K; j++) w[j] = p[j * 32];
+      #pragma unroll
+      for (int j = 0; j < K; j++) pw[j] = nemo_prev_lane(w[j], lane);
+      uint64_t segv[8];
+      #pragma unroll
+      for (int c = 0; c < 8; c++) {
+        int bit = c * BP, wi = bit >> 5, off = bit & 31;
+        uint32_t a = w[wi] >> off;
+        if (off && wi + 1 < K) a |= w[wi + 1] << (32 - off);
+        a &= MASKBP;
+        uint32_t b = pw[wi] >> off;
+        if (off && wi + 1 < K) b |= pw[wi + 1] << (32 - off);
+        b &= MASKBP;
+        segv[c] = ((uint64_t)a << L) | ((uint64_t)b >> (BP - L));
+      }
+      #pragma unroll
+      for (int cp = 0; cp < 4; cp++) {
+        uint64_t bits0 = segv[cp * 2], bits1 = segv[cp * 2 + 1];
+        uint32_t xr[MR];
+        const uint32_t* xpp = xp + (size_t)(cg * 4 + cp) * MRtot + tg * MR;
+        if constexpr (MR == 8) {
+          uint4 v0 = *reinterpret_cast<const uint4*>(xpp);
+          uint4 v1 = *reinterpret_cast<const uint4*>(xpp + 4);
+          xr[0]=v0.x; xr[1]=v0.y; xr[2]=v0.z; xr[3]=v0.w;
+          xr[4]=v1.x; xr[5]=v1.y; xr[6]=v1.z; xr[7]=v1.w;
+        } else if constexpr (MR == 4) {
+          uint4 v0 = *reinterpret_cast<const uint4*>(xpp);
+          xr[0]=v0.x; xr[1]=v0.y; xr[2]=v0.z; xr[3]=v0.w;
+        } else {
+          #pragma unroll
+          for (int t = 0; t < MR; t++) xr[t] = xpp[t];
+        }
+        #pragma unroll
+        for (int sl = 0; sl < 4; sl++) {
+          uint32_t Wd0 = (uint32_t)((bits0 >> (sl * K)) & (uint64_t)WMASK);
+          uint32_t Wd1 = (uint32_t)((bits1 >> (sl * K)) & (uint64_t)WMASK);
+          uint32_t b0 = nemo_hash_emit<LOGN>(Wd0), b1 = nemo_hash_emit<LOGN>(Wd1);
+          uint32_t e_raw = (b0 & 0xFFFFu) | (b1 << 16);
+          uint32_t o_raw = (b0 >> 16) | (b1 & 0xFFFF0000u);
+          __half2 eh = *reinterpret_cast<const __half2*>(&e_raw);
+          __half2 oh = *reinterpret_cast<const __half2*>(&o_raw);
+          #pragma unroll
+          for (int t = 0; t < MR; t++) {
+            __half2 xh = *reinterpret_cast<const __half2*>(&xr[t]);
+            acc[t][sl * 2 + 0] = amd_mixed_dot(eh, xh, acc[t][sl * 2 + 0], false);
+            acc[t][sl * 2 + 1] = amd_mixed_dot(oh, xh, acc[t][sl * 2 + 1], false);
+          }
+        }
+      }
+    }
+    int row0 = tr * 256 + lane * 8;
+    #pragma unroll
+    for (int t = 0; t < MR; t++) {
+      float* po;
+      if constexpr (BATCH) po = part + ((size_t)(tg * MR + t) * sk + seg) * M + row0;
+      else po = part + ((size_t)t * sk + seg) * M + row0;
+      #pragma unroll
+      for (int i = 0; i < 8; i++) po[i] = acc[t][i];
+    }
+  }
+}
+
+template<int K, int L, int LOGN>
+void nemo_lds64_row_high_t(torch::Tensor packed, torch::Tensor su, torch::Tensor xrot,
+    torch::Tensor svec, torch::Tensor dout, torch::Tensor y, torch::Tensor part,
+    torch::Tensor tab, int M, int N, int sk, int gridn) {
+  int total = (M / 256) * sk;
+  hipStream_t st = cur_stream();
+  nemo_lds64_row_high_kernel<K, L, LOGN><<<gridn, 256, 0, st>>>(
+      (const uint32_t*)packed.data_ptr(), xrot.data_ptr<float>(), svec.data_ptr<float>(),
+      part.data_ptr<float>(), M, N, sk, total, (const uint32_t*)tab.data_ptr());
+  dim3 eg((M + 127) / 128, 1);
+  nemo_lds64_epi_kernel<1><<<eg, 128, 0, st>>>(part.data_ptr<float>(), su.data_ptr<float>(),
+      dout.data_ptr<float>(), y.data_ptr<float>(), M, sk);
+}
+
+template<int K, int L, int MR, bool BATCH, int LOGN>
+void nemo_lds64_mr_high_t(torch::Tensor packed, torch::Tensor su, torch::Tensor xp,
+    torch::Tensor dout, torch::Tensor y, torch::Tensor part, torch::Tensor tab,
+    int M, int N, int sk, int gridn, int ng) {
+  int total = (M / 256) * sk;
+  hipStream_t st = cur_stream();
+  if constexpr (BATCH) {
+    dim3 gr(gridn, 1, ng);
+    nemo_lds64_mr_high_kernel<K, L, MR, true, LOGN><<<gr, 256, 0, st>>>(
+        (const uint32_t*)packed.data_ptr(), (const uint32_t*)xp.data_ptr(),
+        part.data_ptr<float>(), M, N, sk, total, (const uint32_t*)tab.data_ptr());
+    dim3 eg((M + 127) / 128, ng * MR);
+    nemo_lds64_epi_kernel<MR><<<eg, 128, 0, st>>>(part.data_ptr<float>(), su.data_ptr<float>(),
+        dout.data_ptr<float>(), y.data_ptr<float>(), M, sk);
+  } else {
+    nemo_lds64_mr_high_kernel<K, L, MR, false, LOGN><<<gridn, 256, 0, st>>>(
+        (const uint32_t*)packed.data_ptr(), (const uint32_t*)xp.data_ptr(),
+        part.data_ptr<float>(), M, N, sk, total, (const uint32_t*)tab.data_ptr());
+    dim3 eg((M + 127) / 128, MR);
+    nemo_lds64_epi_kernel<MR><<<eg, 128, 0, st>>>(part.data_ptr<float>(), su.data_ptr<float>(),
+        dout.data_ptr<float>(), y.data_ptr<float>(), M, sk);
+  }
+}
+
+// High-precision MR verify path: fp32 x/sv accumulation matching the M=1 row
+// kernel operation order (used by engine _expert_gemv for M=2..8 on k>=7).
+template<int K, int L, int MR, int LOGN>
+__global__ void __launch_bounds__(256) nemo_lds64_mr_f32_high_kernel(
+    const uint32_t* __restrict__ packed, const float* __restrict__ xrot,
+    const float* __restrict__ svec, float* __restrict__ part,
+    int M, int N, int sk, int total_work) {
+  int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
+  constexpr int BP = 4 * K;
+  constexpr uint32_t WMASK = (1u << (L + K)) - 1u;
+  constexpr uint32_t MASKBP = (uint32_t)((1ULL << BP) - 1ULL);
+  int ncg = N >> 3;
+  for (int work = blockIdx.x * 8 + warp; work < total_work; work += gridDim.x * 8) {
+    int tr = work / sk, seg = work - tr * sk;
+    const uint32_t* prow = packed + (size_t)tr * ncg * K * 32;
+    float acc[MR][8];
+    #pragma unroll
+    for (int t = 0; t < MR; t++)
+      #pragma unroll
+      for (int i = 0; i < 8; i++) acc[t][i] = 0.f;
+    int base = ncg / sk, rem = ncg - base * sk;
+    int cg0 = seg * base + (seg < rem ? seg : rem);
+    int cg1 = cg0 + base + (seg < rem ? 1 : 0);
+    for (int cg = cg0; cg < cg1; cg++) {
+      const uint32_t* p = prow + (size_t)cg * K * 32 + lane;
+      uint32_t w[K], pw[K];
+      #pragma unroll
+      for (int j = 0; j < K; j++) w[j] = p[j * 32];
+      #pragma unroll
+      for (int j = 0; j < K; j++) pw[j] = nemo_prev_lane(w[j], lane);
+      #pragma unroll
+      for (int c = 0; c < 8; c++) {
+        int bit = c * BP, wi = bit >> 5, off = bit & 31;
+        uint32_t segv = w[wi] >> off;
+        if (off && wi + 1 < K) segv |= w[wi + 1] << (32 - off);
+        segv &= MASKBP;
+        uint32_t prev = pw[wi] >> off;
+        if (off && wi + 1 < K) prev |= pw[wi + 1] << (32 - off);
+        prev &= MASKBP;
+        uint64_t bits64 = ((uint64_t)segv << L) | ((uint64_t)prev >> (BP - L));
+        int idx = cg * 8 + c;
+        float sv = svec[idx];
+        float xe[MR];
+        #pragma unroll
+        for (int t = 0; t < MR; t++) xe[t] = xrot[(size_t)t * N + idx] * sv;
+        #pragma unroll
+        for (int sl = 0; sl < 4; sl++) {
+          uint32_t Wd = (uint32_t)((bits64 >> (sl * K)) & (uint64_t)WMASK);
+          uint32_t wb = nemo_hash_emit<LOGN>(Wd);
+          __half2 hv = *reinterpret_cast<const __half2*>(&wb);
+          float2 f = __half22float2(hv);
+          #pragma unroll
+          for (int t = 0; t < MR; t++) {
+            acc[t][sl * 2 + 0] = fmaf(f.x, xe[t], acc[t][sl * 2 + 0]);
+            acc[t][sl * 2 + 1] = fmaf(f.y, xe[t], acc[t][sl * 2 + 1]);
+          }
+        }
+      }
+    }
+    int row0 = tr * 256 + lane * 8;
+    #pragma unroll
+    for (int t = 0; t < MR; t++) {
+      float* po = part + ((size_t)t * sk + seg) * M + row0;
+      #pragma unroll
+      for (int i = 0; i < 8; i++) po[i] = acc[t][i];
+    }
+  }
+}
+
+template<int K, int L, int MR, int LOGN>
+void nemo_lds64_mr_f32_high_t(torch::Tensor packed, torch::Tensor su, torch::Tensor xrot,
+    torch::Tensor svec, torch::Tensor dout, torch::Tensor y, torch::Tensor part,
+    int M, int N, int sk, int gridn) {
+  int total = (M / 256) * sk;
+  hipStream_t st = cur_stream();
+  nemo_lds64_mr_f32_high_kernel<K, L, MR, LOGN><<<gridn, 256, 0, st>>>(
+      (const uint32_t*)packed.data_ptr(), xrot.data_ptr<float>(), svec.data_ptr<float>(),
+      part.data_ptr<float>(), M, N, sk, total);
+  dim3 eg((M + 127) / 128, MR);
+  nemo_lds64_epi_kernel<MR><<<eg, 128, 0, st>>>(part.data_ptr<float>(), su.data_ptr<float>(),
+      dout.data_ptr<float>(), y.data_ptr<float>(), M, sk);
+}
+
+void launch_nemo_lds64_mr_f32_high(torch::Tensor packed, torch::Tensor su, torch::Tensor xrot,
+    torch::Tensor svec, torch::Tensor dout, torch::Tensor y, torch::Tensor part,
+    torch::Tensor tab, int64_t k_, int64_t L_, int64_t M_, int64_t N_, int64_t MR_,
+    int64_t sk_, int64_t gridn) {
+  int M=(int)M_, N=(int)N_, sk=(int)sk_;
+  int logn = nemo_tab_logn(tab);
+  #define HIF(KK,LL,RR,LG) if(k_==KK && L_==LL && MR_==RR && logn==LG) return nemo_lds64_mr_f32_high_t<KK,LL,RR,LG>(packed,su,xrot,svec,dout,y,part,M,N,sk,(int)gridn);
+  #define HIAL(KK,LL,RR) HIF(KK,LL,RR,7) HIF(KK,LL,RR,10)
+  #define HIK(KK,LL) HIAL(KK,LL,2) HIAL(KK,LL,4) HIAL(KK,LL,8)
+  HIK(7,8) HIK(8,8) HIK(8,9)
+  #undef HIK
+  #undef HIAL
+  #undef HIF
+  TORCH_CHECK(false, "nemo_lds64_mr_f32_high unsupported k/L/MR/logn");
+}
+
 template<int K, int L>
 void nemo_lds64_row_t(torch::Tensor packed, torch::Tensor su, torch::Tensor xrot,
     torch::Tensor svec, torch::Tensor dout, torch::Tensor y, torch::Tensor part,
@@ -966,9 +1367,13 @@ void launch_nemo_lds64(torch::Tensor packed, torch::Tensor su, torch::Tensor xro
     torch::Tensor svec, torch::Tensor dout, torch::Tensor y, torch::Tensor part,
     torch::Tensor tab, int64_t k_, int64_t L_, int64_t M_, int64_t N_, int64_t sk_, int64_t gridn) {
   int M = (int)M_, N = (int)N_, sk = (int)sk_;
+  int logn = nemo_tab_logn(tab);
   #define NLDS1(KK, LL) if (k_ == KK && L_ == LL) return nemo_lds64_row_t<KK, LL>(packed, su, xrot, svec, dout, y, part, tab, M, N, sk, (int)gridn);
   NLDS1(4, 10) NLDS1(5, 9) NLDS1(6, 8)
   #undef NLDS1
+  #define NLDS1H(KK, LL) if (k_ == KK && L_ == LL) { if (logn == 7) return nemo_lds64_row_high_t<KK, LL, 7>(packed, su, xrot, svec, dout, y, part, tab, M, N, sk, (int)gridn); else return nemo_lds64_row_high_t<KK, LL, 10>(packed, su, xrot, svec, dout, y, part, tab, M, N, sk, (int)gridn); }
+  NLDS1H(7, 8) NLDS1H(8, 8) NLDS1H(8, 9)
+  #undef NLDS1H
   TORCH_CHECK(false, "nemo_lds64 unsupported k/L");
 }
 
@@ -976,11 +1381,17 @@ void launch_nemo_lds64_mr(torch::Tensor packed, torch::Tensor su, torch::Tensor 
     torch::Tensor dout, torch::Tensor y, torch::Tensor part, torch::Tensor tab,
     int64_t k_, int64_t L_, int64_t M_, int64_t N_, int64_t MR_, int64_t sk_, int64_t gridn) {
   int M = (int)M_, N = (int)N_, sk = (int)sk_;
+  int logn = nemo_tab_logn(tab);
   #define NLDSM(KK, LL, RR) if (k_ == KK && L_ == LL && MR_ == RR) return nemo_lds64_mr_t<KK, LL, RR>(packed, su, xp, dout, y, part, tab, M, N, sk, (int)gridn);
   #define NLDSK(KK, LL) NLDSM(KK, LL, 2) NLDSM(KK, LL, 4) NLDSM(KK, LL, 8)
   NLDSK(4, 10) NLDSK(5, 9) NLDSK(6, 8)
   #undef NLDSK
   #undef NLDSM
+  #define NLDSMH(KK, LL, RR) if (k_ == KK && L_ == LL && MR_ == RR) { if (logn == 7) return nemo_lds64_mr_high_t<KK, LL, RR, false, 7>(packed, su, xp, dout, y, part, tab, M, N, sk, (int)gridn, 1); else return nemo_lds64_mr_high_t<KK, LL, RR, false, 10>(packed, su, xp, dout, y, part, tab, M, N, sk, (int)gridn, 1); }
+  #define NLDSKH(KK, LL) NLDSMH(KK, LL, 2) NLDSMH(KK, LL, 4) NLDSMH(KK, LL, 8)
+  NLDSKH(7, 8) NLDSKH(8, 8) NLDSKH(8, 9)
+  #undef NLDSKH
+  #undef NLDSMH
   TORCH_CHECK(false, "nemo_lds64_mr unsupported k/L/MR");
 }
 
@@ -1124,14 +1535,20 @@ void launch_wide_write(torch::Tensor streams, torch::Tensor update, torch::Tenso
       (int)N, (float)max_forget);
 }
 
-template<int K, int L>
+template<int K, int L, int LOGN>
 void nemo_lds64_w1_act_t(torch::Tensor packed, torch::Tensor su, torch::Tensor xrot,
     torch::Tensor svec, torch::Tensor dout, torch::Tensor y, torch::Tensor part,
     torch::Tensor tab, int M, int N, int sk, int gridn, float clamp_scale) {
   int total = (M / 256) * sk; hipStream_t st = cur_stream();
-  nemo_lds64_row_kernel<K, L><<<gridn, 256, 0, st>>>(
-      (const uint32_t*)packed.data_ptr(), xrot.data_ptr<float>(), svec.data_ptr<float>(),
-      part.data_ptr<float>(), M, N, sk, total, (const uint32_t*)tab.data_ptr());
+  if constexpr (K >= 7) {
+    nemo_lds64_row_high_kernel<K, L, LOGN><<<gridn, 256, 0, st>>>(
+        (const uint32_t*)packed.data_ptr(), xrot.data_ptr<float>(), svec.data_ptr<float>(),
+        part.data_ptr<float>(), M, N, sk, total, (const uint32_t*)tab.data_ptr());
+  } else {
+    nemo_lds64_row_kernel<K, L><<<gridn, 256, 0, st>>>(
+        (const uint32_t*)packed.data_ptr(), xrot.data_ptr<float>(), svec.data_ptr<float>(),
+        part.data_ptr<float>(), M, N, sk, total, (const uint32_t*)tab.data_ptr());
+  }
   dim3 eg((M + 127) / 128, 1);
   nemo_lds64_epi_relu2_kernel<<<eg, 128, 0, st>>>(part.data_ptr<float>(), su.data_ptr<float>(),
       dout.data_ptr<float>(), y.data_ptr<float>(), M, sk, clamp_scale);
@@ -1141,19 +1558,29 @@ void launch_nemo_lds64_w1_act(torch::Tensor packed, torch::Tensor su, torch::Ten
     torch::Tensor tab, int64_t k_, int64_t L_, int64_t M_, int64_t N_, int64_t sk_,
     int64_t gridn, double clamp_scale) {
   int M=(int)M_, N=(int)N_, sk=(int)sk_;
-  #define NW1(KK,LL) if(k_==KK && L_==LL) return nemo_lds64_w1_act_t<KK,LL>(packed,su,xrot,svec,dout,y,part,tab,M,N,sk,(int)gridn,(float)clamp_scale);
+  int logn = nemo_tab_logn(tab);
+  #define NW1(KK,LL) if(k_==KK && L_==LL) return nemo_lds64_w1_act_t<KK,LL,0>(packed,su,xrot,svec,dout,y,part,tab,M,N,sk,(int)gridn,(float)clamp_scale);
+  #define NW1H(KK,LL) if(k_==KK && L_==LL) { if(logn==7) return nemo_lds64_w1_act_t<KK,LL,7>(packed,su,xrot,svec,dout,y,part,tab,M,N,sk,(int)gridn,(float)clamp_scale); else return nemo_lds64_w1_act_t<KK,LL,10>(packed,su,xrot,svec,dout,y,part,tab,M,N,sk,(int)gridn,(float)clamp_scale); }
   NW1(4,10) NW1(5,9) NW1(6,8)
   #undef NW1
+  NW1H(7,8) NW1H(8,8) NW1H(8,9)
+  #undef NW1H
   TORCH_CHECK(false, "nemo_lds64_w1_act unsupported k/L");
 }
-template<int K, int L>
+template<int K, int L, int LOGN>
 void nemo_lds64_w2_acc_t(torch::Tensor packed, torch::Tensor su, torch::Tensor xrot,
     torch::Tensor svec, torch::Tensor dout, torch::Tensor zacc, torch::Tensor part,
     torch::Tensor tab, int M, int N, int sk, int gridn, float alpha, int add_flag) {
   int total = (M / 256) * sk; hipStream_t st = cur_stream();
-  nemo_lds64_row_kernel<K, L><<<gridn, 256, 0, st>>>(
-      (const uint32_t*)packed.data_ptr(), xrot.data_ptr<float>(), svec.data_ptr<float>(),
-      part.data_ptr<float>(), M, N, sk, total, (const uint32_t*)tab.data_ptr());
+  if constexpr (K >= 7) {
+    nemo_lds64_row_high_kernel<K, L, LOGN><<<gridn, 256, 0, st>>>(
+        (const uint32_t*)packed.data_ptr(), xrot.data_ptr<float>(), svec.data_ptr<float>(),
+        part.data_ptr<float>(), M, N, sk, total, (const uint32_t*)tab.data_ptr());
+  } else {
+    nemo_lds64_row_kernel<K, L><<<gridn, 256, 0, st>>>(
+        (const uint32_t*)packed.data_ptr(), xrot.data_ptr<float>(), svec.data_ptr<float>(),
+        part.data_ptr<float>(), M, N, sk, total, (const uint32_t*)tab.data_ptr());
+  }
   dim3 eg((M + 127) / 128, 1);
   nemo_lds64_epi_acc_kernel<<<eg, 128, 0, st>>>(part.data_ptr<float>(), su.data_ptr<float>(),
       dout.data_ptr<float>(), zacc.data_ptr<float>(), M, sk, alpha, add_flag);
@@ -1163,9 +1590,13 @@ void launch_nemo_lds64_w2_acc(torch::Tensor packed, torch::Tensor su, torch::Ten
     torch::Tensor tab, int64_t k_, int64_t L_, int64_t M_, int64_t N_, int64_t sk_,
     int64_t gridn, double alpha, int64_t add_flag) {
   int M=(int)M_, N=(int)N_, sk=(int)sk_;
-  #define NW2(KK,LL) if(k_==KK && L_==LL) return nemo_lds64_w2_acc_t<KK,LL>(packed,su,xrot,svec,dout,zacc,part,tab,M,N,sk,(int)gridn,(float)alpha,(int)add_flag);
+  int logn = nemo_tab_logn(tab);
+  #define NW2(KK,LL) if(k_==KK && L_==LL) return nemo_lds64_w2_acc_t<KK,LL,0>(packed,su,xrot,svec,dout,zacc,part,tab,M,N,sk,(int)gridn,(float)alpha,(int)add_flag);
+  #define NW2H(KK,LL) if(k_==KK && L_==LL) { if(logn==7) return nemo_lds64_w2_acc_t<KK,LL,7>(packed,su,xrot,svec,dout,zacc,part,tab,M,N,sk,(int)gridn,(float)alpha,(int)add_flag); else return nemo_lds64_w2_acc_t<KK,LL,10>(packed,su,xrot,svec,dout,zacc,part,tab,M,N,sk,(int)gridn,(float)alpha,(int)add_flag); }
   NW2(4,10) NW2(5,9) NW2(6,8)
   #undef NW2
+  NW2H(7,8) NW2H(8,8) NW2H(8,9)
+  #undef NW2H
   TORCH_CHECK(false, "nemo_lds64_w2_acc unsupported k/L");
 }
 
@@ -1179,6 +1610,66 @@ __device__ __forceinline__ const float* desc_f(const int64_t* d, int idx) {
 }
 __device__ __forceinline__ float* desc_fw(const int64_t* d, int idx) {
   return reinterpret_cast<float*>((uintptr_t)d[idx]);
+}
+
+template<int K, int L, int LOGN>
+__global__ void __launch_bounds__(256) nemo_lds64_row_batched_high_kernel(
+    const int64_t* __restrict__ desc, int zoff, int doff,
+    int M, int N, int sk, int total_work, const uint32_t* __restrict__ tab) {
+  (void)tab;
+  int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
+  const int64_t* d = desc + (zoff + blockIdx.z) * NEMO_DESC_STRIDE;
+  const uint32_t* packed = reinterpret_cast<const uint32_t*>((uintptr_t)d[doff + 0]);
+  const float* svec = desc_f(d, doff + 1);
+  const float* xrot = desc_f(d, doff + 2);
+  float* part = desc_fw(d, doff + 3);
+  constexpr int BP = 4 * K;
+  constexpr uint32_t WMASK = (1u << (L + K)) - 1u;
+  constexpr uint32_t MASKBP = (BP == 32) ? 0xFFFFFFFFu : ((uint32_t)((1ULL << BP) - 1ULL));
+  int ncg = N >> 3;
+  for (int work = blockIdx.x * 8 + warp; work < total_work; work += gridDim.x * 8) {
+    int tr = work / sk, seg = work - tr * sk;
+    const uint32_t* prow = packed + (size_t)tr * ncg * K * 32;
+    float acc[8];
+    #pragma unroll
+    for (int i = 0; i < 8; i++) acc[i] = 0.f;
+    int base = ncg / sk, rem = ncg - base * sk;
+    int cg0 = seg * base + (seg < rem ? seg : rem);
+    int cg1 = cg0 + base + (seg < rem ? 1 : 0);
+    for (int cg = cg0; cg < cg1; cg++) {
+      const uint32_t* p = prow + (size_t)cg * K * 32 + lane;
+      uint32_t w[K], pw[K];
+      #pragma unroll
+      for (int j = 0; j < K; j++) w[j] = p[j * 32];
+      #pragma unroll
+      for (int j = 0; j < K; j++) pw[j] = nemo_prev_lane(w[j], lane);
+      #pragma unroll
+      for (int c = 0; c < 8; c++) {
+        int bit = c * BP, wi = bit >> 5, off = bit & 31;
+        uint32_t segv = w[wi] >> off;
+        if (off && wi + 1 < K) segv |= w[wi + 1] << (32 - off);
+        segv &= MASKBP;
+        uint32_t prev = pw[wi] >> off;
+        if (off && wi + 1 < K) prev |= pw[wi + 1] << (32 - off);
+        prev &= MASKBP;
+        uint64_t bits64 = ((uint64_t)segv << L) | ((uint64_t)prev >> (BP - L));
+        float xe = xrot[cg * 8 + c] * svec[cg * 8 + c];
+        #pragma unroll
+        for (int sl = 0; sl < 4; sl++) {
+          uint32_t Wd = (uint32_t)((bits64 >> (sl * K)) & (uint64_t)WMASK);
+          uint32_t wb = nemo_hash_emit<LOGN>(Wd);
+          __half2 hv = *reinterpret_cast<const __half2*>(&wb);
+          float2 f = __half22float2(hv);
+          acc[sl * 2 + 0] = fmaf(f.x, xe, acc[sl * 2 + 0]);
+          acc[sl * 2 + 1] = fmaf(f.y, xe, acc[sl * 2 + 1]);
+        }
+      }
+    }
+    int row0 = tr * 256 + lane * 8;
+    float* po = part + (size_t)seg * M + row0;
+    #pragma unroll
+    for (int i = 0; i < 8; i++) po[i] = acc[i];
+  }
 }
 
 template<int K, int L>
@@ -1350,12 +1841,25 @@ void nemo_lds64_row_batched_t(torch::Tensor desc, int zoff, int doff, int ng, in
       (const int64_t*)desc.data_ptr(), zoff, doff, M, N, sk, total,
       (const uint32_t*)tab.data_ptr());
 }
+template<int K, int L, int LOGN>
+void nemo_lds64_row_batched_high_t(torch::Tensor desc, int zoff, int doff, int ng, int M, int N,
+    int sk, int gridn, torch::Tensor tab) {
+  int total = (M / 256) * sk;
+  dim3 g((unsigned)gridn, 1, (unsigned)ng);
+  nemo_lds64_row_batched_high_kernel<K, L, LOGN><<<g, 256, 0, cur_stream()>>>(
+      (const int64_t*)desc.data_ptr(), zoff, doff, M, N, sk, total,
+      (const uint32_t*)tab.data_ptr());
+}
 void launch_nemo_lds64_row_batched(torch::Tensor desc, int64_t zoff, int64_t doff, int64_t ng,
     int64_t k_, int64_t L_, int64_t M_, int64_t N_, int64_t sk_, int64_t gridn, torch::Tensor tab) {
   int M=(int)M_, N=(int)N_, sk=(int)sk_;
+  int logn = nemo_tab_logn(tab);
   #define NRB(KK,LL) if(k_==KK && L_==LL) return nemo_lds64_row_batched_t<KK,LL>(desc,(int)zoff,(int)doff,(int)ng,M,N,sk,(int)gridn,tab);
   NRB(4,10) NRB(5,9) NRB(6,8)
   #undef NRB
+  #define NRBH(KK,LL) if(k_==KK && L_==LL) { if(logn==7) return nemo_lds64_row_batched_high_t<KK,LL,7>(desc,(int)zoff,(int)doff,(int)ng,M,N,sk,(int)gridn,tab); else return nemo_lds64_row_batched_high_t<KK,LL,10>(desc,(int)zoff,(int)doff,(int)ng,M,N,sk,(int)gridn,tab); }
+  NRBH(7,8) NRBH(8,8) NRBH(8,9)
+  #undef NRBH
   TORCH_CHECK(false, "row_batched unsupported k/L");
 }
 void launch_nemo_lds64_w1_epi_batched(torch::Tensor desc, int64_t zoff, int64_t ng,
@@ -2223,6 +2727,7 @@ __global__ void __launch_bounds__(256) nemo_lds64_row_batched_all_kernel(
   int L = (int)((meta >> 4) & 15u);
   int logn = (int)((meta >> 8) & 15u);
   int sk = (int)((meta >> 16) & 255u);
+  if (K > 6) return;
   int total = (M / 256) * sk;
   if ((int)blockIdx.x * 8 >= total) return;
   __shared__ __align__(16) uint32_t s_tab[16384];
@@ -2284,6 +2789,71 @@ __global__ void __launch_bounds__(256) nemo_lds64_row_batched_all_kernel(
 #undef NEMO_ROW_ALL_BODY
 }
 
+__global__ void __launch_bounds__(256) nemo_lds64_row_batched_all_high_kernel(
+    const int64_t* __restrict__ desc, int doff, int ng, int M, int N) {
+  int z = (int)blockIdx.z;
+  if (z >= ng) return;
+  const int64_t* d = desc + (size_t)z * NEMO_DESC_STRIDE;
+  uint32_t meta = (uint32_t)d[7 + doff];
+  int K = (int)(meta & 15u), L = (int)((meta >> 4) & 15u);
+  int logn = (int)((meta >> 8) & 15u), sk = (int)((meta >> 16) & 255u);
+  if (K < 7) return;
+  int total = (M / 256) * sk;
+  if ((int)blockIdx.x * 8 >= total) return;
+  const uint32_t* packed = reinterpret_cast<const uint32_t*>((uintptr_t)d[doff + 0]);
+  const float* svec = desc_f(d, doff + 1);
+  const float* xrot = desc_f(d, doff + 2);
+  float* part = desc_fw(d, doff + 3);
+  int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
+  int ncg = N >> 3;
+#define NEMO_ROW_ALL_HIGH(KK, LL, LG) do { \
+  constexpr int BP = 4 * KK; \
+  constexpr uint32_t WMASK = (1u << (LL + KK)) - 1u; \
+  constexpr uint32_t MASKBP = (BP == 32) ? 0xFFFFFFFFu : ((uint32_t)((1ULL << BP) - 1ULL)); \
+  for (int work = (int)blockIdx.x * 8 + warp; work < total; work += (int)gridDim.x * 8) { \
+    int tr = work / sk, seg = work - tr * sk; \
+    const uint32_t* prow = packed + (size_t)tr * ncg * KK * 32; \
+    float acc[8]; \
+    _Pragma("unroll") for (int i = 0; i < 8; i++) acc[i] = 0.f; \
+    int base = ncg / sk, rem = ncg - base * sk; \
+    int cg0 = seg * base + (seg < rem ? seg : rem); \
+    int cg1 = cg0 + base + (seg < rem ? 1 : 0); \
+    for (int cg = cg0; cg < cg1; cg++) { \
+      const uint32_t* p = prow + (size_t)cg * KK * 32 + lane; \
+      uint32_t w[KK], pw[KK]; \
+      _Pragma("unroll") for (int j = 0; j < KK; j++) w[j] = p[j * 32]; \
+      _Pragma("unroll") for (int j = 0; j < KK; j++) pw[j] = nemo_prev_lane(w[j], lane); \
+      _Pragma("unroll") for (int c = 0; c < 8; c++) { \
+        int bit = c * BP, wi = bit >> 5, off = bit & 31; \
+        uint32_t segv = w[wi] >> off; \
+        if (off && wi + 1 < KK) segv |= w[wi + 1] << (32 - off); \
+        segv &= MASKBP; \
+        uint32_t prev = pw[wi] >> off; \
+        if (off && wi + 1 < KK) prev |= pw[wi + 1] << (32 - off); \
+        prev &= MASKBP; \
+        uint64_t bits64 = ((uint64_t)segv << LL) | ((uint64_t)prev >> (BP - LL)); \
+        float xe = xrot[cg * 8 + c] * svec[cg * 8 + c]; \
+        _Pragma("unroll") for (int sl = 0; sl < 4; sl++) { \
+          uint32_t Wd = (uint32_t)((bits64 >> (sl * KK)) & (uint64_t)WMASK); \
+          uint32_t wb = nemo_hash_emit<LG>(Wd); \
+          __half2 hv = *reinterpret_cast<const __half2*>(&wb); \
+          float2 f = __half22float2(hv); \
+          acc[sl * 2 + 0] = fmaf(f.x, xe, acc[sl * 2 + 0]); \
+          acc[sl * 2 + 1] = fmaf(f.y, xe, acc[sl * 2 + 1]); \
+        } \
+      } \
+    } \
+    int row0 = tr * 256 + lane * 8; \
+    float* po = part + (size_t)seg * M + row0; \
+    _Pragma("unroll") for (int i = 0; i < 8; i++) po[i] = acc[i]; \
+  } \
+} while(0)
+  if (K == 7 && L == 8) { if (logn == 7) { NEMO_ROW_ALL_HIGH(7, 8, 7); } else { NEMO_ROW_ALL_HIGH(7, 8, 10); } }
+  else if (K == 8 && L == 8) { if (logn == 7) { NEMO_ROW_ALL_HIGH(8, 8, 7); } else { NEMO_ROW_ALL_HIGH(8, 8, 10); } }
+  else if (K == 8 && L == 9) { if (logn == 7) { NEMO_ROW_ALL_HIGH(8, 9, 7); } else { NEMO_ROW_ALL_HIGH(8, 9, 10); } }
+#undef NEMO_ROW_ALL_HIGH
+}
+
 __global__ void __launch_bounds__(128) nemo_lds64_w1_epi_batched_all_kernel(
     const int64_t* __restrict__ desc, int ng, int M, float clamp_scale) {
   if ((int)blockIdx.z >= ng) return;
@@ -2343,12 +2913,23 @@ __global__ void __launch_bounds__(128) nemo_lds64_w2_epi_batched_all_kernel(
   if (row < M) y[row] = v * 0.08838834764831845f * dout[row];
 }
 
-void launch_nemo_lds64_row_batched_all(torch::Tensor desc, int64_t doff, int64_t ng,
+void launch_nemo_lds64_row_batched_all_low(torch::Tensor desc, int64_t doff, int64_t ng,
     int64_t M_, int64_t N_, int64_t gridn, torch::Tensor tab7, torch::Tensor tab10) {
   dim3 g((unsigned)gridn, 1, (unsigned)ng);
   nemo_lds64_row_batched_all_kernel<<<g, 256, 0, cur_stream()>>>(
       (const int64_t*)desc.data_ptr(), (int)doff, (int)ng, (int)M_, (int)N_,
       (const uint32_t*)tab7.data_ptr(), (const uint32_t*)tab10.data_ptr());
+}
+void launch_nemo_lds64_row_batched_all_high(torch::Tensor desc, int64_t doff, int64_t ng,
+    int64_t M_, int64_t N_, int64_t gridn) {
+  dim3 g((unsigned)gridn, 1, (unsigned)ng);
+  nemo_lds64_row_batched_all_high_kernel<<<g, 256, 0, cur_stream()>>>(
+      (const int64_t*)desc.data_ptr(), (int)doff, (int)ng, (int)M_, (int)N_);
+}
+void launch_nemo_lds64_row_batched_all(torch::Tensor desc, int64_t doff, int64_t ng,
+    int64_t M_, int64_t N_, int64_t gridn, torch::Tensor tab7, torch::Tensor tab10) {
+  launch_nemo_lds64_row_batched_all_low(desc,doff,ng,M_,N_,gridn,tab7,tab10);
+  launch_nemo_lds64_row_batched_all_high(desc,doff,ng,M_,N_,gridn);
 }
 void launch_nemo_lds64_w1_epi_batched_all(torch::Tensor desc, int64_t ng,
     int64_t M_, double clamp_scale) {
@@ -5197,6 +5778,127 @@ __device__ __forceinline__ void ver_moe_group_body(
   }
 }
 
+__device__ __forceinline__ void ver_moe_group_body_high(
+    const int64_t* __restrict__ desc, const int* __restrict__ g_rank,
+    int g, int p0, int doff, int M, int N, int tr, int seg,
+    const uint32_t* __restrict__ packed, const float* __restrict__ svec,
+    int lane, int cg0, int cg1, int KK, int LL, int LG, int NT) {
+  // compiled per (KK,LL,NT,LG) below through templates; this wrapper unused
+  (void)desc;(void)g_rank;(void)g;(void)p0;(void)doff;(void)M;(void)N;(void)tr;(void)seg;
+  (void)packed;(void)svec;(void)lane;(void)cg0;(void)cg1;(void)KK;(void)LL;(void)LG;(void)NT;
+}
+template<int KK, int LL, int NT, int LG>
+__device__ __forceinline__ void ver_moe_group_body_h(
+    const int64_t* __restrict__ desc, const int* __restrict__ g_rank,
+    int g, int p0, int doff, int M, int N, int tr, int seg,
+    const uint32_t* __restrict__ packed, const float* __restrict__ svec,
+    int lane, int cg0, int cg1) {
+  constexpr int BP = 4 * KK;
+  constexpr uint32_t WMASK = (1u << (LL + KK)) - 1u;
+  constexpr uint32_t MASKBP = (BP == 32) ? 0xFFFFFFFFu : ((uint32_t)((1ULL << BP) - 1ULL));
+  const float* xr[NT];
+  float* pr[NT];
+#pragma unroll
+  for (int t = 0; t < NT; t++) {
+    int rk = g_rank[g * 8 + p0 + t];
+    const int64_t* dk = desc + (size_t)rk * NEMO_DESC_STRIDE;
+    xr[t] = desc_f(dk, doff + 2);
+    pr[t] = desc_fw(dk, doff + 3);
+  }
+  int ncg = N >> 3;
+  const uint32_t* prow = packed + (size_t)tr * ncg * KK * 32;
+  float acc[NT][8];
+#pragma unroll
+  for (int t = 0; t < NT; t++)
+#pragma unroll
+    for (int i = 0; i < 8; i++) acc[t][i] = 0.f;
+  for (int cg = cg0; cg < cg1; cg++) {
+    const uint32_t* p = prow + (size_t)cg * KK * 32 + lane;
+    uint32_t w[KK], pw[KK];
+#pragma unroll
+    for (int j = 0; j < KK; j++) w[j] = p[j * 32];
+#pragma unroll
+    for (int j = 0; j < KK; j++) pw[j] = nemo_prev_lane(w[j], lane);
+#pragma unroll
+    for (int c = 0; c < 8; c++) {
+      int bit = c * BP, wi = bit >> 5, off = bit & 31;
+      uint32_t segv = w[wi] >> off;
+      if (off && wi + 1 < KK) segv |= w[wi + 1] << (32 - off);
+      segv &= MASKBP;
+      uint32_t prev = pw[wi] >> off;
+      if (off && wi + 1 < KK) prev |= pw[wi + 1] << (32 - off);
+      prev &= MASKBP;
+      uint64_t bits64 = ((uint64_t)segv << LL) | ((uint64_t)prev >> (BP - LL));
+      int idx = cg * 8 + c;
+      float sv = svec[idx];
+      float xe[NT];
+#pragma unroll
+      for (int t = 0; t < NT; t++) xe[t] = xr[t][idx] * sv;
+#pragma unroll
+      for (int sl = 0; sl < 4; sl++) {
+        uint32_t Wd = (uint32_t)((bits64 >> (sl * KK)) & (uint64_t)WMASK);
+        uint32_t wb = nemo_hash_emit<LG>(Wd);
+        __half2 hv = *reinterpret_cast<const __half2*>(&wb);
+        float2 f = __half22float2(hv);
+#pragma unroll
+        for (int t = 0; t < NT; t++) {
+          acc[t][sl * 2 + 0] = fmaf(f.x, xe[t], acc[t][sl * 2 + 0]);
+          acc[t][sl * 2 + 1] = fmaf(f.y, xe[t], acc[t][sl * 2 + 1]);
+        }
+      }
+    }
+  }
+  int row0 = tr * 256 + lane * 8;
+#pragma unroll
+  for (int t = 0; t < NT; t++) {
+    float* po = pr[t] + (size_t)seg * M + row0;
+#pragma unroll
+    for (int i = 0; i < 8; i++) po[i] = acc[t][i];
+  }
+}
+
+__global__ void __launch_bounds__(512) ver_moe_group_row_high_kernel(
+    const int64_t* __restrict__ desc, const int* __restrict__ g_rank,
+    const int* __restrict__ ngp, int doff, int M, int N) {
+  int g = blockIdx.z;
+  if (g >= ngp[0]) return;
+  int nk = 0;
+  while (nk < 8 && g_rank[g * 8 + nk] >= 0) nk++;
+  if (nk <= 0) return;
+  int r0 = g_rank[g * 8];
+  const int64_t* d0 = desc + (size_t)r0 * NEMO_DESC_STRIDE;
+  uint32_t meta = (uint32_t)d0[7 + doff];
+  int K = (int)(meta & 15u), L = (int)((meta >> 4) & 15u), logn = (int)((meta >> 8) & 15u);
+  int sk = (int)((meta >> 16) & 255u);
+  if (K < 7) return;
+  int total = (M / 256) * sk;
+  if ((int)blockIdx.x * 16 >= total) return;
+  const uint32_t* packed = reinterpret_cast<const uint32_t*>((uintptr_t)d0[doff + 0]);
+  const float* svec = desc_f(d0, doff + 1);
+  int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
+  int ncg = N >> 3;
+  int base = ncg / sk, rem = ncg - base * sk;
+  for (int work = (int)blockIdx.x * 16 + warp; work < total; work += (int)gridDim.x * 16) {
+    int tr = work / sk, seg = work - tr * sk;
+    int cg0 = seg * base + (seg < rem ? seg : rem);
+    int cg1 = cg0 + base + (seg < rem ? 1 : 0);
+    for (int p0 = 0; p0 < nk; p0 += 4) {
+      int nt = nk - p0; if (nt > 4) nt = 4;
+#define VER_GRP_HIGH_CALL(KK, LL, LG) \
+      switch (nt) { \
+        case 1: ver_moe_group_body_h<KK, LL, 1, LG>(desc, g_rank, g, p0, doff, M, N, tr, seg, packed, svec, lane, cg0, cg1); break; \
+        case 2: ver_moe_group_body_h<KK, LL, 2, LG>(desc, g_rank, g, p0, doff, M, N, tr, seg, packed, svec, lane, cg0, cg1); break; \
+        case 3: ver_moe_group_body_h<KK, LL, 3, LG>(desc, g_rank, g, p0, doff, M, N, tr, seg, packed, svec, lane, cg0, cg1); break; \
+        default: ver_moe_group_body_h<KK, LL, 4, LG>(desc, g_rank, g, p0, doff, M, N, tr, seg, packed, svec, lane, cg0, cg1); break; \
+      }
+      if (K == 7 && L == 8) { if (logn == 7) { VER_GRP_HIGH_CALL(7, 8, 7); } else { VER_GRP_HIGH_CALL(7, 8, 10); } }
+      else if (K == 8 && L == 8) { if (logn == 7) { VER_GRP_HIGH_CALL(8, 8, 7); } else { VER_GRP_HIGH_CALL(8, 8, 10); } }
+      else if (K == 8 && L == 9) { if (logn == 7) { VER_GRP_HIGH_CALL(8, 9, 7); } else { VER_GRP_HIGH_CALL(8, 9, 10); } }
+#undef VER_GRP_HIGH_CALL
+    }
+  }
+}
+
 __global__ void __launch_bounds__(512) ver_moe_group_row_kernel(
     const int64_t* __restrict__ desc, const int* __restrict__ g_rank,
     const int* __restrict__ ngp, int doff, int M, int N,
@@ -5211,6 +5913,7 @@ __global__ void __launch_bounds__(512) ver_moe_group_row_kernel(
   uint32_t meta = (uint32_t)d0[7 + doff];
   int K = (int)(meta & 15u), L = (int)((meta >> 4) & 15u), logn = (int)((meta >> 8) & 15u);
   int sk = (int)((meta >> 16) & 255u);
+  if (K > 6) return;
   int total = (M / 256) * sk;
   if ((int)blockIdx.x * 16 >= total) return;
   __shared__ __align__(16) uint32_t s_tab[16384];
@@ -5243,7 +5946,7 @@ __global__ void __launch_bounds__(512) ver_moe_group_row_kernel(
     }
   }
 }
-void launch_ver_moe_group_row(torch::Tensor desc, torch::Tensor g_rank, torch::Tensor ng,
+void launch_ver_moe_group_row_low(torch::Tensor desc, torch::Tensor g_rank, torch::Tensor ng,
     int64_t doff_, int64_t ngmax_, int64_t M_, int64_t N_, int64_t gridn_,
     torch::Tensor tab7, torch::Tensor tab10) {
   dim3 g((unsigned)gridn_, 1, (unsigned)ngmax_);
@@ -5251,6 +5954,19 @@ void launch_ver_moe_group_row(torch::Tensor desc, torch::Tensor g_rank, torch::T
       (const int64_t*)desc.data_ptr(), (const int*)g_rank.data_ptr(),
       (const int*)ng.data_ptr(), (int)doff_, (int)M_, (int)N_,
       (const uint32_t*)tab7.data_ptr(), (const uint32_t*)tab10.data_ptr());
+}
+void launch_ver_moe_group_row_high(torch::Tensor desc, torch::Tensor g_rank, torch::Tensor ng,
+    int64_t doff_, int64_t ngmax_, int64_t M_, int64_t N_, int64_t gridn_) {
+  dim3 g((unsigned)gridn_, 1, (unsigned)ngmax_);
+  ver_moe_group_row_high_kernel<<<g, 512, 0, cur_stream()>>>(
+      (const int64_t*)desc.data_ptr(), (const int*)g_rank.data_ptr(),
+      (const int*)ng.data_ptr(), (int)doff_, (int)M_, (int)N_);
+}
+void launch_ver_moe_group_row(torch::Tensor desc, torch::Tensor g_rank, torch::Tensor ng,
+    int64_t doff_, int64_t ngmax_, int64_t M_, int64_t N_, int64_t gridn_,
+    torch::Tensor tab7, torch::Tensor tab10) {
+  launch_ver_moe_group_row_low(desc,g_rank,ng,doff_,ngmax_,M_,N_,gridn_,tab7,tab10);
+  launch_ver_moe_group_row_high(desc,g_rank,ng,doff_,ngmax_,M_,N_,gridn_);
 }
 // exp157 tiled MR linear kernels: 32 output rows per block share x via LDS (bit-identical order).
 template<int MR>
@@ -6832,6 +7548,8 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   m.def("int8_gemv_f32s_mr_tiled", &launch_int8_gemv_f32s_mr_tiled);
   m.def("ver_moe_make_groups", &launch_ver_moe_make_groups);
   m.def("ver_moe_group_row", &launch_ver_moe_group_row);
+  m.def("ver_moe_group_row_low", &launch_ver_moe_group_row_low);
+  m.def("ver_moe_group_row_high", &launch_ver_moe_group_row_high);
   m.def("raw_gemv_mr", &launch_raw_gemv_mr);
   m.def("router_topk10_m", &launch_router_topk10_m);
   m.def("ver_moe_gather_desc", &launch_ver_moe_gather_desc);
@@ -6846,6 +7564,7 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   m.def("nemo_lds64", &launch_nemo_lds64);
   m.def("nemo_lds64_mr", &launch_nemo_lds64_mr);
   m.def("nemo_lds64_mr_batch", &launch_nemo_lds64_mr_batch);
+  m.def("nemo_lds64_mr_f32_high", &launch_nemo_lds64_mr_f32_high);
   m.def("rmsnorm_vec", &launch_rmsnorm_vec);
   m.def("clamped_relu2", &launch_clamped_relu2);
   m.def("wide_read", &launch_wide_read);
@@ -6870,6 +7589,8 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   m.def("sparse_mqa_attn_dyn", &launch_sparse_mqa_attn_dyn);
   m.def("wide_write2", &launch_wide_write2);
   m.def("nemo_lds64_row_batched_all", &launch_nemo_lds64_row_batched_all);
+  m.def("nemo_lds64_row_batched_all_low", &launch_nemo_lds64_row_batched_all_low);
+  m.def("nemo_lds64_row_batched_all_high", &launch_nemo_lds64_row_batched_all_high);
   m.def("nemo_lds64_w1_epi_batched_all", &launch_nemo_lds64_w1_epi_batched_all);
   m.def("nemo_lds64_w2_epi_batched_all", &launch_nemo_lds64_w2_epi_batched_all);
   m.def("int8_gemv_v2", &launch_int8_gemv_v2);
