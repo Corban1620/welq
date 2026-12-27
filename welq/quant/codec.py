@@ -33,6 +33,10 @@ class Col256Codec:
         self.empty_w=torch.empty(0,dtype=torch.float32,device=self.device)
         self.empty_s=torch.empty(0,dtype=torch.int32,device=self.device)
         self.NW=int(self.c['words_per_tile']) if self.T==128 else ((self.T*self.k0+63)//64 if self.k1==0 else ((self.T//2)*(self.k0+self.k1)+63)//64)
+        self.emit_g=None
+        if (self.T==128 and self.k1==0 and self.k0<=6 and self.L>=self.k0
+                and hasattr(self.ext,'launch_viterbi_mode_g4')):
+            S=1<<self.L; self.emit_g=self.emit_t.reshape(S,(1<<self.k0)//4,4).transpose(0,1).contiguous()
     @torch.no_grad()
     def encode_points_ext(self,Xt,weights=None,words=None,tb_mode=None,Kc=None):
         B=int(Xt.shape[0]); tb=self.tb_mode if tb_mode is None else int(tb_mode)
@@ -41,8 +45,12 @@ class Col256Codec:
             words=torch.empty((B,self.NW),dtype=torch.int64,device=self.device)
         Wt=weights if weights is not None else self.empty_w
         starts=torch.zeros((B,),dtype=torch.int32,device=self.device) if tb==1 else self.empty_s
-        self.ext.launch_viterbi_mode(Xt.contiguous(),self.emit_t,Wt,words,
-                                     starts,self.k0,self.k1,self.L,self.T,tb,kc)
+        if self.emit_g is not None:
+            self.ext.launch_viterbi_mode_g4(Xt.contiguous(),self.emit_t,self.emit_g,Wt,words,
+                                            starts,self.k0,self.k1,self.L,self.T,tb,kc)
+        else:
+            self.ext.launch_viterbi_mode(Xt.contiguous(),self.emit_t,Wt,words,
+                                         starts,self.k0,self.k1,self.L,self.T,tb,kc)
         P=self.decode_words(words,start_states=starts if tb==1 else None,tb_mode=tb)
         return P,words,starts
     @torch.no_grad()
@@ -57,6 +65,18 @@ class Col256Codec:
         self.ext.launch_decode_multi2(words.contiguous(),self.emit_t,P,st,
                                       self.k0,self.k1,self.L,self.T,tb)
         return P
+    @torch.no_grad()
+    def pack_words_gpu(self,words_flat):
+        """Pack codec words [B, N, 2k] on GPU -> uint32 [B, N/8, 32, k]."""
+        return self.ext.pack_col256_words(words_flat.contiguous(),self.k0,int(words_flat.shape[1]))
+
+    @torch.no_grad()
+    def rms_rel_batch(self,W_hat,W_ref):
+        return self.ext.rms_rel_batch(W_hat.contiguous(),W_ref.contiguous())
+
+    def has_quant_helpers(self):
+        return all(hasattr(self.ext,n) for n in ('pack_col256_words','rms_rel_batch','bcd_prep_xt','bcd_prep_dq','bcd_row_update','iter0_prep_xt','iter0_update'))
+
     @torch.no_grad()
     def encode_tiles(self,Xt,Delta,weights=None):
         P,w=self.encode_points((Xt/Delta).contiguous(),weights)

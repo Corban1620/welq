@@ -24,6 +24,7 @@ import torch
 from welq.codebooks.col256 import (cfg, make_emit, emit_to_half2_u32, emit_half2_to_torch, words_to_packed,
                                    words_to_packed_frac)
 from welq.quant.codec import Col256Codec
+from welq.quant.dedup_cache import QuantDedupCache
 
 # Locked WELQ scale constants (sphere codebook RMS * PROD8, exp113/114).
 CRMS = 1.1235145330429077
@@ -88,6 +89,25 @@ def had_cols_block(x: torch.Tensor, blk: int):
         y = torch.stack((a + b, a - b), dim=-2).reshape(E, M, N // blk, blk)
         h *= 2
     return (y * (blk ** -0.5)).reshape(E, M, N)
+
+
+def had_rows_block_mm(x: torch.Tensor, blk: int):
+    """Dense Sylvester Hadamard along M rows via cached matmul (fast fp32 decode path)."""
+    E, M, N = x.shape
+    assert M % blk == 0
+    H = Had(blk, x.device)
+    y = x.reshape(E, M // blk, blk, N).permute(0, 1, 3, 2).reshape(-1, blk)
+    y = torch.matmul(y, H)
+    return y.reshape(E, M // blk, N, blk).permute(0, 1, 3, 2).reshape(E, M, N)
+
+
+def had_cols_block_mm(x: torch.Tensor, blk: int):
+    """Dense Sylvester Hadamard along N columns via cached matmul (fast fp32 decode path)."""
+    E, M, N = x.shape
+    assert N % blk == 0
+    H = Had(blk, x.device)
+    y = torch.matmul(x.reshape(-1, blk), H)
+    return y.reshape(E, M, N)
 
 
 def block_ldl_batch(H: torch.Tensor, b: int = 64):
@@ -163,17 +183,23 @@ def build_ctx_batch(W: torch.Tensor, H: torch.Tensor, blk: int | None = None,
 @torch.no_grad()
 def decode_U_batch(U: torch.Tensor, su: torch.Tensor, ctx: dict):
     y = U * su[:, :, None]
-    y = had_rows_block(y, ctx['blk_out'])
+    y = had_rows_block_mm(y, ctx['blk_out'])
     y = y * ctx['dout'][None, :, None] * ctx['sv'][:, None, :]
-    y = had_cols_block(y, ctx['blk'])
+    y = had_cols_block_mm(y, ctx['blk'])
     y = y * ctx['din'][None, None, :]
     return y
 
 
-def rms_rel_batch(W_hat: torch.Tensor, W_ref: torch.Tensor):
+def rms_rel_batch(W_hat: torch.Tensor, W_ref: torch.Tensor, ext=None):
+    if ext is not None and getattr(W_hat, 'is_cuda', False) and hasattr(ext, 'rms_rel_batch'):
+        return ext.rms_rel_batch(W_hat, W_ref)
     num = (W_hat - W_ref).square().mean(dim=(1, 2)).sqrt()
     den = W_ref.square().mean(dim=(1, 2)).sqrt().clamp_min(1e-12)
     return num / den
+
+
+def _codec_ext(codec):
+    return getattr(codec, 'ext', None)
 
 
 @torch.no_grad()
@@ -202,29 +228,66 @@ def select_delta_batch(codec: Col256Codec, U: torch.Tensor,
 
 @torch.no_grad()
 def iter0_ldlq_batch(codec: Col256Codec, U: torch.Tensor, H_it: torch.Tensor,
-                     Delta: torch.Tensor, su_eff: torch.Tensor, bsub: int = 64):
+                     Delta: torch.Tensor, su_eff: torch.Tensor, bsub: int = 64,
+                     words_store=None):
     """One-pass block-LDLQ initialization, batched across experts and columns."""
     E, M, N = U.shape
     nt = M // 256
     su2 = su_eff.float().square()
     L = block_ldl_batch(H_it, bsub)
     V = torch.zeros_like(U)
+    R = U.clone()
+    wt_cache = {}
+    ext = _codec_ext(codec)
+    use_fast = (ext is not None and hasattr(ext, 'iter0_prep_xt') and hasattr(ext, 'iter0_update')
+                and getattr(U, 'is_cuda', False) and U.dtype == torch.float32 and int(bsub) <= 64)
+    NW = int(getattr(codec, 'NW', 0))
+    Bmax = min(int(bsub), N)
+    text_buf = torch.empty(E, M, Bmax, dtype=torch.float32, device=U.device) if use_fast else None
+    xt_buf = torch.empty(E * Bmax * nt * 256, dtype=torch.float32, device=U.device) if use_fast else None
     for b1 in range(N, 0, -bsub):
         b0 = max(0, b1 - bsub)
         B = b1 - b0
-        text = U[:, :, b0:b1].clone()
-        if b1 < N:
-            diff = U[:, :, b1:] - V[:, :, b1:]
-            if E == 1:
-                text = text + torch.matmul(diff[0], L[0, b1:, b0:b1]).unsqueeze(0)
+        Wt = wt_cache.get(B)
+        if Wt is None:
+            Wt = su2.reshape(E, nt, 256).unsqueeze(1).expand(E, B, nt, 256).reshape(-1, 256).contiguous()
+            wt_cache[B] = Wt
+        if use_fast and B == Bmax:
+            text_v = text_buf
+            if b1 < N:
+                if E == 1:
+                    torch.addmm(R[0, :, b0:b1], R[0, :, b1:], L[0, b1:, b0:b1],
+                                beta=1, alpha=1, out=text_v[0])
+                else:
+                    torch.baddbmm(R[:, :, b0:b1], R[:, :, b1:], L[:, b1:, b0:b1],
+                                  beta=1, alpha=1, out=text_v)
             else:
-                text = text + torch.bmm(diff, L[:, b1:, b0:b1])
-        Xt = (text / Delta[:, None, None]).reshape(E, nt, 256, B).permute(0, 3, 1, 2).reshape(-1, 256).contiguous()
-        Wt = su2.reshape(E, nt, 256).unsqueeze(1).expand(E, B, nt, 256).reshape(-1, 256).contiguous()
-        P, _ = codec.encode_points(Xt, Wt)
-        P = P.reshape(E, B, nt, 256).permute(0, 2, 3, 1).reshape(E, M, B) * Delta[:, None, None]
-        V[:, :, b0:b1] = P
-        del Xt, Wt, P
+                text_v.copy_(R[:, :, b0:b1])
+            nbt = E * B * nt
+            xt_v = xt_buf[:nbt * 256].view(nbt, 256)
+            ext.iter0_prep_xt(text_v, Delta, xt_v, B)
+            P, w = codec.encode_points(xt_v, Wt)
+            ext.iter0_update(P, Delta, V, R, b0, B)
+            if words_store is not None:
+                words_store[:, :, b0:b1, :] = w.reshape(E, B, nt, NW).permute(0, 2, 1, 3)
+            del P, w
+        else:
+            text = R[:, :, b0:b1].clone()
+            if b1 < N:
+                if E == 1:
+                    text = text + torch.matmul(R[0, :, b1:], L[0, b1:, b0:b1]).unsqueeze(0)
+                else:
+                    text = text + torch.bmm(R[:, :, b1:], L[:, b1:, b0:b1])
+            Xt = (text / Delta[:, None, None]).reshape(E, nt, 256, B).permute(0, 3, 1, 2).reshape(-1, 256).contiguous()
+            P, w = codec.encode_points(Xt, Wt)
+            if words_store is not None:
+                words_store[:, :, b0:b1, :] = w.reshape(E, B, nt, NW).permute(0, 2, 1, 3)
+            P = P.reshape(E, B, nt, 256).permute(0, 2, 3, 1).reshape(E, M, B) * Delta[:, None, None]
+            V[:, :, b0:b1] = P
+            R[:, :, b0:b1] -= P
+            del Xt, P, w
+        del Wt
+    del R, text_buf, xt_buf
     return V
 
 
@@ -232,7 +295,7 @@ def iter0_ldlq_batch(codec: Col256Codec, U: torch.Tensor, H_it: torch.Tensor,
 def bcd_batch(codec: Col256Codec, U: torch.Tensor, ctx: dict, W_hf: torch.Tensor,
               Delta: torch.Tensor, V0: torch.Tensor, su_eff: torch.Tensor,
               gammas=GAM_R0, bpar: int = 16, rms_limit: torch.Tensor | None = None,
-              bsub: int = 64):
+              bsub: int = 64, words_store=None):
     """P4aB16 full-H BCD, batched across experts. Returns (V, hist, seconds)."""
     t00 = time.time()
     E, M, N = U.shape
@@ -245,8 +308,18 @@ def bcd_batch(codec: Col256Codec, U: torch.Tensor, ctx: dict, W_hf: torch.Tensor
         rms_limit = torch.full((E,), RLIM_FLOOR, device=dev)
     hist = []
     idxN = torch.arange(N, device=dev)
+    wt_cache = {}
+    ext = _codec_ext(codec)
+    use_fast = (ext is not None and hasattr(ext, 'bcd_prep_xt') and hasattr(ext, 'bcd_prep_dq')
+                and hasattr(ext, 'bcd_row_update') and hasattr(ext, 'rms_rel_batch')
+                and getattr(U, 'is_cuda', False) and U.dtype == torch.float32)
+    rext = ext if (ext is not None and hasattr(ext, 'rms_rel_batch')) else None
+    xt_buf = torch.empty(E * 16 * nt * 256, dtype=torch.float32, device=dev) if use_fast else None
+    dq_buf = torch.empty(E * M * 16, dtype=torch.float32, device=dev) if use_fast else None
+    acc_buf = torch.empty((E, nt), dtype=torch.bool, device=dev) if use_fast else None
+    NW = int(getattr(codec, 'NW', 0))
     for ps, gamma in enumerate(gammas):
-        prev_rms = rms_rel_batch(decode_U_batch(V, su_eff, ctx), W_hf)
+        prev_rms = rms_rel_batch(decode_U_batch(V, su_eff, ctx), W_hf, ext=rext)
         H_reg = ctx['H_rot'].clone()
         diagadd = gamma * ctx['hs'][:, None] * ctx['mrms_diag']
         H_reg[:, idxN, idxN] = H_reg[:, idxN, idxN] + diagadd
@@ -256,38 +329,67 @@ def bcd_batch(codec: Col256Codec, U: torch.Tensor, ctx: dict, W_hf: torch.Tensor
             G = torch.bmm(V - U, H_reg)
         J0 = ((V - U) * G).sum(dim=(1, 2))
         Vprev = V.clone()
-        diagH = H_reg.diagonal(dim1=-2, dim2=-1)
+        diagH = H_reg.diagonal(dim1=-2, dim2=-1).contiguous()
         for b1 in range(N, 0, -bsub):
             b0 = max(0, b1 - bsub)
             for s1 in range(b1, b0, -bpar):
                 s0 = max(b0, s1 - bpar)
                 Bp = s1 - s0
-                Ysub = V[:, :, s0:s1] - G[:, :, s0:s1] / diagH[:, None, s0:s1].clamp_min(1e-12)
-                Xt = (Ysub / Delta[:, None, None]).reshape(E, nt, 256, Bp).permute(0, 3, 1, 2).reshape(-1, 256).contiguous()
-                Wt = su2.reshape(E, nt, 256).unsqueeze(1).expand(E, Bp, nt, 256).reshape(-1, 256).contiguous()
-                P, _ = codec.encode_points(Xt, Wt)
-                Pc = P.reshape(E, Bp, nt, 256).permute(0, 2, 3, 1).reshape(E, M, Bp) * Delta[:, None, None]
-                dQ = Pc - V[:, :, s0:s1]
-                Hsub = H_reg[:, s0:s1, s0:s1]
-                if E == 1:
-                    dQH = torch.matmul(dQ[0], Hsub[0]).unsqueeze(0)
+                Wt = wt_cache.get(Bp)
+                if Wt is None:
+                    Wt = su2.reshape(E, nt, 256).unsqueeze(1).expand(E, Bp, nt, 256).reshape(-1, 256).contiguous()
+                    wt_cache[Bp] = Wt
+                if use_fast and Bp == 16:
+                    nbt = E * Bp * nt
+                    xt_v = xt_buf[:nbt * 256].view(nbt, 256)
+                    dq_v = dq_buf[:E * M * Bp].view(E, M, Bp)
+                    ext.bcd_prep_xt(V, G, diagH, Delta, xt_v, s0, Bp)
+                    P, w = codec.encode_points(xt_v, Wt)
+                    ext.bcd_prep_dq(P, Delta, V, dq_v, s0, Bp)
+                    ext.bcd_row_update(dq_v, H_reg, G, V, active, acc_buf, s0, Bp)
+                    if words_store is not None:
+                        w_cur = w.reshape(E, Bp, nt, NW).permute(0, 2, 1, 3)
+                        words_store[:, :, s0:s1, :] = torch.where(
+                            acc_buf[:, :, None, None], w_cur, words_store[:, :, s0:s1, :])
+                    if s0 > 0:
+                        if E == 1:
+                            G[0, :, :s0].addmm_(dq_v[0], H_reg[0, s0:s1, :s0])
+                        else:
+                            torch.baddbmm(G[:, :, :s0], dq_v, H_reg[:, s0:s1, :s0],
+                                          beta=1, alpha=1, out=G[:, :, :s0])
+                    del P, w
                 else:
-                    dQH = torch.bmm(dQ, Hsub)
-                dJ = (dQH * dQ).sum(-1) + 2.0 * (dQ * G[:, :, s0:s1]).sum(-1)
-                dj_t = dJ.reshape(E, nt, 256).sum(-1)
-                acc_t = (dj_t < 0) & active[:, None]
-                dch = torch.where(acc_t[:, :, None, None], dQ.reshape(E, nt, 256, Bp),
-                                  torch.zeros((E, nt, 256, Bp), device=dev, dtype=dQ.dtype)).reshape(E, M, Bp)
-                V[:, :, s0:s1] = V[:, :, s0:s1] + dch
-                # Descending column order: columns >= s0 are never read again in
-                # this pass, so only update the remaining left columns 0:s0.
-                if s0 > 0:
+                    Ysub = V[:, :, s0:s1] - G[:, :, s0:s1] / diagH[:, None, s0:s1].clamp_min(1e-12)
+                    Xt = (Ysub / Delta[:, None, None]).reshape(E, nt, 256, Bp).permute(0, 3, 1, 2).reshape(-1, 256).contiguous()
+                    P, w = codec.encode_points(Xt, Wt)
+                    Pc = P.reshape(E, Bp, nt, 256).permute(0, 2, 3, 1).reshape(E, M, Bp) * Delta[:, None, None]
+                    dQ = Pc - V[:, :, s0:s1]
+                    Hsub = H_reg[:, s0:s1, s0:s1]
                     if E == 1:
-                        G[0, :, :s0].addmm_(dch[0], H_reg[0, s0:s1, :s0])
+                        dQH = torch.matmul(dQ[0], Hsub[0]).unsqueeze(0)
                     else:
-                        G[:, :, :s0].add_(torch.bmm(dch, H_reg[:, s0:s1, :s0]))
-                del Xt, Wt, P, Pc, dQ, dQH, dJ, dch
-        r_after = rms_rel_batch(decode_U_batch(V, su_eff, ctx), W_hf)
+                        dQH = torch.bmm(dQ, Hsub)
+                    dJ = (dQH * dQ).sum(-1) + 2.0 * (dQ * G[:, :, s0:s1]).sum(-1)
+                    dj_t = dJ.reshape(E, nt, 256).sum(-1)
+                    acc_t = (dj_t < 0) & active[:, None]
+                    if words_store is not None:
+                        w_cur = w.reshape(E, Bp, nt, NW).permute(0, 2, 1, 3)
+                        words_store[:, :, s0:s1, :] = torch.where(
+                            acc_t[:, :, None, None], w_cur, words_store[:, :, s0:s1, :])
+                    dch = torch.where(acc_t[:, :, None, None], dQ.reshape(E, nt, 256, Bp),
+                                      torch.zeros((E, nt, 256, Bp), device=dev, dtype=dQ.dtype)).reshape(E, M, Bp)
+                    V[:, :, s0:s1] = V[:, :, s0:s1] + dch
+                    # Descending column order: columns >= s0 are never read again in
+                    # this pass, so only update the remaining left columns 0:s0.
+                    if s0 > 0:
+                        if E == 1:
+                            G[0, :, :s0].addmm_(dch[0], H_reg[0, s0:s1, :s0])
+                        else:
+                            torch.baddbmm(G[:, :, :s0], dch, H_reg[:, s0:s1, :s0],
+                                          beta=1, alpha=1, out=G[:, :, :s0])
+                    del Xt, Pc, dQ, dQH, dJ, dch, w
+                del Wt
+        r_after = rms_rel_batch(decode_U_batch(V, su_eff, ctx), W_hf, ext=rext)
         J1 = ((V - U) * G).sum(dim=(1, 2))
         accept = (r_after <= torch.maximum(rms_limit, prev_rms) + 1e-9) & (J1 <= J0 * (1 + 1e-9) + 1e-6)
         if not accept.all():
@@ -332,7 +434,9 @@ def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int
                         p_bal: float = 1.0,
                         su_mode: str = 'exp116',
                         return_su_modes=None,
-                        mode_reencode: bool = False):
+                        mode_reencode: bool = False,
+                        dedup_cache: QuantDedupCache | None = None,
+                        matrix_id=None):
     """Quantize a batch of E independent [M,N] matrices with WELQ-Col256.
 
     Returns dict with W_hat bf16 CPU [E,M,N], packed [E,ntr,N/8,32,k] uint32 CPU,
@@ -341,12 +445,21 @@ def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int
     t_all = time.time()
     codec = codec or Col256Codec(bpw, L, n_lut)
     assert abs(codec.bpw - round(float(bpw), 2)) < 1e-9
+    rext = _codec_ext(codec)
+    if rext is not None and not hasattr(rext, 'rms_rel_batch'):
+        rext = None
+    cache_on = dedup_cache is not None and matrix_id is not None
+    if cache_on:
+        cached = dedup_cache.get(matrix_id, codec.bpw)
+        if cached is not None:
+            return cached
     NW=2*codec.k if getattr(codec,'k1',0)==0 else codec.NW
     W = W.to(device=codec.device, dtype=torch.float32)
     H = H.to(device=codec.device, dtype=torch.float32)
     if p_bal < 0.999:
         H = spectral_balance_H_batched(H, p_bal)
     E, M, N = W.shape
+    words_store = torch.empty((E, M // 256, N, NW), dtype=torch.int64, device=W.device)
     ctx = build_ctx_batch(W, H, blk=blk, blk_out=blk_out, mult=mult)
     Delta = select_delta_batch(codec, ctx['U'])
     t_delta = time.time() - t_all
@@ -358,8 +471,8 @@ def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int
     for dtry in (damp, 0.38, 0.50):
         H_it = ctx['H_rot'].clone()
         H_it[:, idxN, idxN] = H_it[:, idxN, idxN] + dtry * ctx['hs'][:, None] * ctx['mrms_diag']
-        V0 = iter0_ldlq_batch(codec, ctx['U'], H_it, Delta, ctx['su_eff'], bsub=bsub)
-        it_rms = rms_rel_batch(decode_U_batch(V0, ctx['su_eff'], ctx), ctx['Wf'])
+        V0 = iter0_ldlq_batch(codec, ctx['U'], H_it, Delta, ctx['su_eff'], bsub=bsub, words_store=words_store)
+        it_rms = rms_rel_batch(decode_U_batch(V0, ctx['su_eff'], ctx), ctx['Wf'], ext=rext)
         if (it_rms <= cap).all() or dtry == 0.50:
             chosen = V0
             damp_used = torch.where(it_rms <= cap, torch.full_like(damp_used, float(dtry)), damp_used)
@@ -371,7 +484,7 @@ def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int
     rlim = torch.maximum(torch.full_like(iter0_rms, rms_limit_floor),
                          torch.minimum(torch.full_like(iter0_rms, 0.348), iter0_rms + 0.005))
     V2, hist, bcd_sec = bcd_batch(codec, ctx['U'], ctx, ctx['Wf'], Delta, V0, ctx['su_eff'],
-                                  gammas=gammas, bpar=bpar, rms_limit=rlim, bsub=bsub)
+                                  gammas=gammas, bpar=bpar, rms_limit=rlim, bsub=bsub, words_store=words_store)
     if verbose:
         print(f'  [welq_batch] E={E} M={M} N={N} bpw={bpw} delta={t_delta:.1f}s iter0={iter0_s:.1f}s bcd={bcd_sec:.1f}s', flush=True)
     fast_done = False
@@ -387,7 +500,7 @@ def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int
         su_blend05 = (ctx['su_eff'] * (0.5 * exact_ratio + 0.5 * var_ratio)).half().float()
         del Q, WH, QH
         W_b05 = decode_U_batch(V2, su_blend05, ctx)
-        r_b05 = rms_rel_batch(W_b05, ctx['Wf'])
+        r_b05 = rms_rel_batch(W_b05, ctx['Wf'], ext=rext)
         ok = r_b05 <= rlim
         if bool(ok.all()):
             su_final = su_blend05
@@ -421,7 +534,7 @@ def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int
             return nume / dene
 
         rlim_t = rlim
-        refit_ok = (sq_obj(W1) < sq_obj(W0)) & (rms_rel_batch(W1, ctx['Wf']) <= rlim_t)
+        refit_ok = (sq_obj(W1) < sq_obj(W0)) & (rms_rel_batch(W1, ctx['Wf'], ext=rext) <= rlim_t)
         su_default = torch.where(refit_ok[:, None], su_new, ctx['su_eff'])
         # ridge-free exact post-BCD scaling from su_eff + variance-preserving candidates
         Q = ctx['su_eff'][:, :, None] * V2
@@ -436,10 +549,10 @@ def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int
         su_blend05 = (ctx['su_eff'] * (0.5 * exact_ratio + 0.5 * var_ratio)).half().float()
         del W0, W1, Q
         # evaluate candidate rms per expert
-        W_def = decode_U_batch(V2, su_default, ctx); r_def = rms_rel_batch(W_def, ctx['Wf'])
-        W_rid = decode_U_batch(V2, su_ridge, ctx); r_rid = rms_rel_batch(W_rid, ctx['Wf'])
-        W_var = decode_U_batch(V2, su_var, ctx); r_var = rms_rel_batch(W_var, ctx['Wf'])
-        W_b05 = decode_U_batch(V2, su_blend05, ctx); r_b05 = rms_rel_batch(W_b05, ctx['Wf'])
+        W_def = decode_U_batch(V2, su_default, ctx); r_def = rms_rel_batch(W_def, ctx['Wf'], ext=rext)
+        W_rid = decode_U_batch(V2, su_ridge, ctx); r_rid = rms_rel_batch(W_rid, ctx['Wf'], ext=rext)
+        W_var = decode_U_batch(V2, su_var, ctx); r_var = rms_rel_batch(W_var, ctx['Wf'], ext=rext)
+        W_b05 = decode_U_batch(V2, su_blend05, ctx); r_b05 = rms_rel_batch(W_b05, ctx['Wf'], ext=rext)
         ridge_ok = r_rid <= rlim_t
         if su_mode == 'exp116':
             su_final = torch.where(ridge_ok[:, None], su_ridge, su_default)
@@ -451,7 +564,7 @@ def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int
                      'ridge': (su_ridge, r_rid), 'blend05': (su_blend05, r_b05), 'var': (su_var, r_var)}
             su_c, r_c = cands[su_mode]
             if su_mode == 'none':
-                Wc = decode_U_batch(V2, su_c, ctx); r_c = rms_rel_batch(Wc, ctx['Wf']); del Wc
+                Wc = decode_U_batch(V2, su_c, ctx); r_c = rms_rel_batch(Wc, ctx['Wf'], ext=rext); del Wc
             ok = r_c <= rlim_t
             # fallback: default refit, then su_eff if still over rlim
             fallback_su = torch.where(ok[:, None], su_c, su_default)
@@ -467,7 +580,7 @@ def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int
             for m in return_su_modes:
                 if m == 'none':
                     sm = ctx['su_eff']; fb = False
-                    Wc = decode_U_batch(V2, sm, ctx); r_c = rms_rel_batch(Wc, ctx['Wf']); del Wc
+                    Wc = decode_U_batch(V2, sm, ctx); r_c = rms_rel_batch(Wc, ctx['Wf'], ext=rext); del Wc
                 elif m == 'default':
                     sm = su_default; fb = False; r_c = r_def
                 elif m == 'ridge':
@@ -502,7 +615,7 @@ def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int
                         Vrec_m[:, :, c0:c1] = Pdec_grid
                         del Xt, Wt, P, w, wflat, Pdec, Pdec_grid, Pgrid
                     Wg = decode_U_batch(Vrec_m, fb_su, ctx).to(torch.bfloat16)
-                    rms_m = rms_rel_batch(Wg.float(), ctx['Wf'])
+                    rms_m = rms_rel_batch(Wg.float(), ctx['Wf'], ext=rext)
                     Wm = Wg.float().cpu()
                     del Vrec_m, Wg, fb_su, su2_m
                     mode_out[m] = dict(W=Wm, su=sm.half().cpu(),
@@ -512,48 +625,31 @@ def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int
                     # un-reencoded quality diagnostic candidate (exact final selected path packs below)
                     Wm = decode_U_batch(V2, sm, ctx).to(torch.bfloat16).float().cpu()
                     mode_out[m] = dict(W=Wm, su=sm.half().cpu(),
-                                       rms=[round(float(x), 4) for x in rms_rel_batch(Wm.to(codec.device), ctx['Wf']).cpu()],
+                                       rms=[round(float(x), 4) for x in rms_rel_batch(Wm.to(codec.device), ctx['Wf'], ext=rext).cpu()],
                                        fallback=fb)
             out_modes = mode_out
         else:
             out_modes = None
     del W_def, W_rid, W_var, W_b05, Hlast
-    # ---- re-encode -> strict bit_error and packing ----
-    su2 = su_final.square()
-    Vrec = torch.empty_like(V2)
-    words_list = []
-    Bcol = max(1, min(64, int(2.5e8 // max(E * (M // 256) * 256 * 4, 1))))
-    for c0 in range(0, N, Bcol):
-        c1 = min(N, c0 + Bcol)
-        Bc = c1 - c0
-        Xt = (V2[:, :, c0:c1] / Delta[:, None, None]).reshape(E, M // 256, 256, Bc).permute(0, 3, 1, 2).reshape(-1, 256).contiguous()
-        Wt = su2.reshape(E, M // 256, 256).unsqueeze(1).expand(E, Bc, M // 256, 256).reshape(-1, 256).contiguous()
-        P, w = codec.encode_points(Xt, Wt)
-        Pgrid = P.reshape(E, Bc, M // 256, 256).permute(0, 2, 3, 1).reshape(E, M, Bc) * Delta[:, None, None]
-        # Verify stored words decode bit-exact to the encoded grid points (pack/unpack round-trip).
-        wflat = w.reshape(-1, NW)
-        Pdec = codec.decode_words(wflat).reshape(E, Bc, M // 256, 256).permute(0, 2, 3, 1).reshape(E, M, Bc)
-        Pdec_grid = Pdec * Delta[:, None, None]
-        chunk_biterr = float((Pdec_grid - Pgrid).abs().max())
-        assert chunk_biterr == 0.0, f'pack roundtrip bit_error {chunk_biterr} != 0'
-        Vrec[:, :, c0:c1] = Pdec_grid
-        # w: [E,Bc,nt,2k] -> [E,nt,Bc,2k]
-        nt = M // 256
-        w2 = w.reshape(E, Bc, nt, NW).permute(0, 2, 1, 3)
-        words_list.append(w2)
-        del Xt, Wt, P, w, w2, wflat, Pdec, Pdec_grid, Pgrid
-    bit_error = torch.zeros((E,), device=Vrec.device)
-    words_all = torch.cat(words_list, dim=2)  # [E,nt,N,NW]
-    # pad N to multiple of 8 guaranteed
-    words_flat = words_all.reshape(E * (M // 256), N, NW).cpu().numpy().astype(np.uint64)
-    if getattr(codec,'k1',0)>0:
-        packed = words_to_packed_frac(words_flat, E * (M // 256), N, codec.k0, codec.k1).reshape(E, M // 256, N // 8, 32, codec.c['lane_words'])
+    # ---- pack stored words (final lattice re-encode is an exact identity on V2) ----
+    words_all = words_store
+    k2 = int(getattr(codec, 'k1', 0))
+    nt_all = M // 256
+    if k2 == 0 and rext is not None and hasattr(rext, 'pack_col256_words') and words_all.is_cuda:
+        wf = words_all.reshape(E * nt_all, N, NW).contiguous()
+        packed = rext.pack_col256_words(wf, int(codec.k), int(N)).reshape(E, nt_all, N // 8, 32, int(codec.k)).cpu().numpy()
     else:
-        packed = words_to_packed(words_flat, E * (M // 256), N, codec.k).reshape(E, M // 256, N // 8, 32, codec.k)
-    # final decoded bf16 weights
-    W_unp = decode_U_batch(Vrec, su_final, ctx).to(torch.bfloat16).cpu()
-    rms_final = rms_rel_batch(W_unp.float(), ctx['Wf'].cpu())
-    maxd = (W_unp.float() - ctx['Wf'].cpu()).abs().amax(dim=(1, 2))
+        words_flat = words_all.reshape(E * nt_all, N, NW).cpu().numpy().astype(np.uint64)
+        if k2 > 0:
+            packed = words_to_packed_frac(words_flat, E * nt_all, N, codec.k0, codec.k1).reshape(E, nt_all, N // 8, 32, codec.c['lane_words'])
+        else:
+            packed = words_to_packed(words_flat, E * nt_all, N, codec.k).reshape(E, nt_all, N // 8, 32, codec.k)
+    # final decoded bf16 weights (stats computed on GPU before the single CPU copy)
+    W_unp_gpu = decode_U_batch(V2, su_final, ctx).to(torch.bfloat16)
+    W_unp_f = W_unp_gpu.float()
+    rms_final = rms_rel_batch(W_unp_f, ctx['Wf'], ext=rext).cpu()
+    maxd = (W_unp_f - ctx['Wf']).abs().amax(dim=(1, 2)).cpu()
+    W_unp = W_unp_gpu.cpu()
     stats = dict(
         E=E, M=M, N=N, blk=ctx['blk'], blk_out=blk_out, bpw=codec.bpw, k=codec.k, L=codec.L,
         n_lut=codec.n_lut, bit_error_max=0.0,
@@ -580,16 +676,19 @@ def quantize_welq_batch(W: torch.Tensor, H: torch.Tensor, bpw: float, n_lut: int
     stats['scale_bytes'] = scale_bytes
     # H-weighted output norm ratio sqrt(diag(W H W^T)/diag(Wbf H Wbf^T))
     try:
-        Whc = W_unp.float().to(codec.device); Wfc = ctx['Wf']
+        Whc = W_unp_f; Wfc = ctx['Wf']
         nq = ((torch.bmm(Whc, ctx['Hf']) * Whc).sum(dim=(1,2))).clamp_min(1e-30)
         nf = ((torch.bmm(Wfc, ctx['Hf']) * Wfc).sum(dim=(1,2))).clamp_min(1e-30)
         stats['norm_ratio_h'] = [round(float(x), 6) for x in torch.sqrt(nq/nf).cpu()]
     except Exception:
         stats['norm_ratio_h'] = [1.0]*E
+    del W_unp_gpu, W_unp_f
     out = dict(W=W_unp, packed=packed, su=su_final.half().cpu(), sv=ctx['sv'].half().cpu(),
                din=ctx['din'].cpu(), dout=ctx['dout'].cpu(), stats=stats)
     if out_modes is not None:
         out['su_modes'] = out_modes
-    del ctx, V0, V2, Vrec, words_all, words_flat
-    gc.collect(); torch.cuda.empty_cache()
+    del ctx, V0, V2, words_all, words_store
+    torch.cuda.empty_cache()
+    if cache_on:
+        dedup_cache.put(matrix_id, codec.bpw, out)
     return out

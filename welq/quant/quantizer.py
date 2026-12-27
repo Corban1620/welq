@@ -275,7 +275,7 @@ def decode_layer_obj(obj: dict, device='cuda:0', build_dir=None, out_dtype=torch
 
 @torch.no_grad()
 def quantize_one_matrix(W: torch.Tensor, H: torch.Tensor, rate: float, block_mode: str,
-                        cfg: QuantConfig, build_dir=None):
+                        cfg: QuantConfig, build_dir=None, dedup_cache=None, matrix_id=None):
     dev = 'cuda:0'
     H = H.float().to(dev)
     H = 0.5 * (H + H.T)
@@ -289,7 +289,8 @@ def quantize_one_matrix(W: torch.Tensor, H: torch.Tensor, rate: float, block_mod
                                   n_lut=cfg.n_lut, codec=codec, blk=None, blk_out=cfg.blk_out,
                                   mult=cfg.mult, p_bal=1.0, su_mode=cfg.su_mode,
                                   gammas=tuple(cfg.gammas), bpar=16, verbose=False,
-                                  return_su_modes=None)
+                                  return_su_modes=None, dedup_cache=dedup_cache,
+                                  matrix_id=matrix_id)
         pk_np = np.ascontiguousarray(r['packed'][0])
         assert pk_np.dtype in (np.uint16, np.uint32), pk_np.dtype
         packed = torch.from_numpy(pk_np).to(torch.uint16 if pk_np.dtype == np.uint16 else torch.uint32).contiguous()
