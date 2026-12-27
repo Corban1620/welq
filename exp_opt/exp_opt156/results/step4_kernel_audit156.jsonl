@@ -1,0 +1,5 @@
+{"bad": [], "compile_rc": 0, "file": "gemv_col256.hip", "kind": "resource156", "n_functions": 466, "source_sha256": "c4f192133a71f4393fe306068bd35078a698f0f5c5a21d76b83682a0a888eedf", "zero_spills_priv": true}
+{"compile_rc": 0, "file": "gemv_col256.hip", "kind": "resource_file_summary156", "n_functions": 466, "source_sha256": "c4f192133a71f4393fe306068bd35078a698f0f5c5a21d76b83682a0a888eedf", "zero_spills_priv": true}
+{"bad": [], "compile_rc": 0, "file": "nemochonk_decode.hip", "kind": "resource156", "n_functions": 215, "source_sha256": "da1c1d1ed0eb6986feb876d56836b3f144c1d14f49f68675432ccfa0875af967", "zero_spills_priv": true}
+{"compile_rc": 0, "file": "nemochonk_decode.hip", "kind": "resource_file_summary156", "n_functions": 215, "source_sha256": "da1c1d1ed0eb6986feb876d56836b3f144c1d14f49f68675432ccfa0875af967", "zero_spills_priv": true}
+{"all_ok": true, "kind": "resource_global_summary156", "n_functions": 681, "total_functions": 681, "zero_spills_priv": true}
