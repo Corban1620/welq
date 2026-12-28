@@ -323,6 +323,7 @@ class NemoChonkDFlashSession:
         snap = self.eng.snapshot_recurrent()
         tv = time.perf_counter()
         rows = self.eng.verify_tokens(inputs, pos0, return_all=True, capture_taps=True)
+        torch.cuda.synchronize()
         verify_ms = (time.perf_counter() - tv) * 1000.0
         targ = [int(x) for x in rows.argmax(dim=-1).tolist()]
         acc = 0
@@ -368,6 +369,7 @@ class NemoChonkDFlashSession:
         snap = self.eng.snapshot_recurrent()
         tv = time.perf_counter()
         rows = self.eng.verify_tokens(inputs, pos0, return_all=True, capture_taps=True)
+        torch.cuda.synchronize()
         verify_ms = (time.perf_counter() - tv) * 1000.0
         tsample = time.perf_counter()
         p = _filtered_probs_rows(rows, temperature, top_p, top_k, min_p)

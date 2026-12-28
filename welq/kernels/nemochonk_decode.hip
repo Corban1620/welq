@@ -2859,6 +2859,97 @@ void launch_sparse_mqa_attn_idx_dyn(torch::Tensor q, torch::Tensor kc, torch::Te
     TORCH_CHECK(false, "sparse_mqa_attn_idx_dyn supports kv_mode 0 and 3");
   }
 }
+template<int KVMODE>
+__global__ void __launch_bounds__(256) sparse_mqa_attn_batch_kernel(
+    const float* __restrict__ q, const void* __restrict__ kc,
+    const void* __restrict__ vc, const float* __restrict__ kscale,
+    const float* __restrict__ vscale, const uint8_t* __restrict__ keep,
+    float* __restrict__ out, const int* __restrict__ pos_rows) {
+  constexpr int NW = 8;
+  __shared__ float s_m[NW];
+  __shared__ float s_l[NW];
+  __shared__ float s_acc[NW][256];
+  int tok = blockIdx.y;
+  int kv_len = pos_rows[tok] + 1;
+  int h = blockIdx.x;
+  int tid = threadIdx.x;
+  int warp = tid >> 5;
+  int lane = tid & 31;
+  const float scale = 0.0625f;
+  int d0 = lane * 8;
+  const float* qb = q + (size_t)tok * 4096 + h * 256;
+  float qv[8];
+  float acc[8];
+  #pragma unroll
+  for (int i = 0; i < 8; ++i) { qv[i] = qb[d0 + i]; acc[i] = 0.0f; }
+  float m = -1e30f;
+  float l = 0.0f;
+  for (int t = warp; t < kv_len; t += NW) {
+    if (keep != nullptr && keep[t] == 0) continue;
+    float kk[8], vv[8];
+    float dot = 0.0f;
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) {
+      load_kv_pair<KVMODE>(kc, vc, kscale, vscale, t, d0 + i, kk[i], vv[i]);
+      dot = fmaf(qv[i], kk[i], dot);
+    }
+    #pragma unroll
+    for (int off = 16; off > 0; off >>= 1) dot += __shfl_xor(dot, off);
+    float sc = dot * scale;
+    float mn = fmaxf(m, sc);
+    float alpha = expf(m - mn);
+    float p = expf(sc - mn);
+    l = l * alpha + p;
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) acc[i] = fmaf(p, vv[i], acc[i] * alpha);
+    m = mn;
+  }
+  if (lane == 0) { s_m[warp] = m; s_l[warp] = l; }
+  #pragma unroll
+  for (int i = 0; i < 8; ++i) s_acc[warp][d0 + i] = acc[i];
+  __syncthreads();
+  if (warp == 0) {
+    float mmax = s_m[0];
+    #pragma unroll
+    for (int w = 1; w < NW; ++w) mmax = fmaxf(mmax, s_m[w]);
+    float lsum = 0.0f;
+    #pragma unroll
+    for (int w = 0; w < NW; ++w) lsum += s_l[w] * expf(s_m[w] - mmax);
+    float inv = 1.0f / (lsum + 1e-20f);
+    float* ob = out + (size_t)tok * 4096 + h * 256;
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) {
+      float v = 0.0f;
+      #pragma unroll
+      for (int w = 0; w < NW; ++w) {
+        float e = expf(s_m[w] - mmax);
+        v += s_acc[w][d0 + i] * e;
+      }
+      ob[d0 + i] = v * inv;
+    }
+  }
+}
+void launch_sparse_mqa_attn_batch(torch::Tensor q, torch::Tensor kc, torch::Tensor vc,
+    torch::Tensor kscale, torch::Tensor vscale, torch::Tensor keep,
+    torch::Tensor out, torch::Tensor pos_rows, int64_t M_, int64_t kv_mode) {
+  const uint8_t* kp = keep.numel() > 0 ? (const uint8_t*)keep.data_ptr() : nullptr;
+  const float* ks = kscale.numel() > 0 ? kscale.data_ptr<float>() : nullptr;
+  const float* vs = vscale.numel() > 0 ? vscale.data_ptr<float>() : nullptr;
+  const int* pr = (const int*)pos_rows.data_ptr();
+  hipStream_t st = cur_stream();
+  dim3 grid(16, (unsigned)M_);
+  if (kv_mode == 0) {
+    sparse_mqa_attn_batch_kernel<0><<<grid, 256, 0, st>>>(q.data_ptr<float>(),
+        (const void*)kc.data_ptr(), (const void*)vc.data_ptr(), ks, vs, kp,
+        out.data_ptr<float>(), pr);
+  } else if (kv_mode == 3) {
+    sparse_mqa_attn_batch_kernel<3><<<grid, 256, 0, st>>>(q.data_ptr<float>(),
+        (const void*)kc.data_ptr(), (const void*)vc.data_ptr(), ks, vs, kp,
+        out.data_ptr<float>(), pr);
+  } else {
+    TORCH_CHECK(false, "sparse_mqa_attn_batch supports kv_mode 0 and 3");
+  }
+}
 void launch_sparse_mqa_attn_dyn(torch::Tensor q, torch::Tensor kc, torch::Tensor vc,
     torch::Tensor kscale, torch::Tensor vscale, torch::Tensor keep,
     torch::Tensor out, torch::Tensor pos_buf, int64_t kv_mode) {
@@ -7762,6 +7853,7 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   m.def("dsa_topk_index_dyn", &launch_dsa_topk_index_dyn);
   m.def("sparse_mqa_attn_idx_dyn", &launch_sparse_mqa_attn_idx_dyn);
   m.def("sparse_mqa_attn_dyn", &launch_sparse_mqa_attn_dyn);
+  m.def("sparse_mqa_attn_batch", &launch_sparse_mqa_attn_batch);
   m.def("wide_write2", &launch_wide_write2);
   m.def("nemo_lds64_row_batched_all", &launch_nemo_lds64_row_batched_all);
   m.def("nemo_lds64_row_batched_all_low", &launch_nemo_lds64_row_batched_all_low);

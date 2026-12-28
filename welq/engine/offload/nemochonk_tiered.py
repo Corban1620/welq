@@ -61,13 +61,13 @@ def load_expert_freq(path, moe_Ls, n_layers=None, n_experts=512, verbose=False):
     return z
 
 
-def build_tier_partition(scan, cache, freq, ram_budget_bytes, align=4096):
-    """Assign T1 (cache.owner_slot>=0), T2 (pinned fill by freq), T3 (rest)."""
+def build_tier_partition(scan, cache, freq, ram_budget_bytes, align=4096, owner_slot=None):
+    """Assign T1 (owner_slot>=0), T2 (pinned fill by freq), T3 (rest)."""
     L, E = int(cache.L), int(cache.E)
     rates = scan['rates_of_layer']
     combos = scan['combos']
     tier = np.full((L, E), TIER_T3, dtype=np.int8)
-    owner = cache.owner_slot
+    owner = cache.owner_slot if owner_slot is None else owner_slot
     tier[owner >= 0] = TIER_T1
     rem = []
     pair_bytes = np.zeros((L, E), dtype=np.int64)
@@ -172,12 +172,216 @@ def write_tiered_pack_meta(path: Path, layout, tier_of):
                                     format='nemochonk-tier3-sparse-v1'), sort_keys=True))
 
 
+class RangeAllocator:
+    """Best-fit free-range allocator with coalescing (byte offsets)."""
+    def __init__(self):
+        self.free = []
+
+    def add(self, start, size):
+        start = int(start); size = int(size)
+        if size <= 0:
+            return
+        self.free.append([start, size])
+        self.free.sort(key=lambda z: z[0])
+        merged = []
+        for s, n in self.free:
+            if merged and merged[-1][0] + merged[-1][1] >= s:
+                end = max(merged[-1][0] + merged[-1][1], s + n)
+                merged[-1][1] = end - merged[-1][0]
+            else:
+                merged.append([s, n])
+        self.free = merged
+
+    def alloc_best(self, size):
+        size = int(size)
+        best = None
+        for i, (s, n) in enumerate(self.free):
+            if n >= size and (best is None or n < best[2]):
+                best = (i, s, n)
+        if best is None:
+            return None
+        i, s, n = best
+        self.free.pop(i)
+        if n > size:
+            self.free.insert(i, [s + size, n - size])
+        return s
+
+    def alloc_first(self, size):
+        size = int(size)
+        for i, (s, n) in enumerate(self.free):
+            if n >= size:
+                self.free.pop(i)
+                if n > size:
+                    self.free.insert(i, [s + size, n - size])
+                return s
+        return None
+
+    def total_free(self):
+        return int(sum(n for _, n in self.free))
+
+    def snapshot(self):
+        return [[int(s), int(n)] for s, n in self.free]
+
+
+def plan_flat_tier(scan, freq, main_bytes, extra_bytes, ram_budget_bytes, align=16):
+    """Plan an exclusive flat T1 (two GPU slabs) / T2 pinned / T3 SSD partition.
+
+    T1 capacity is split across expert-rate classes in proportion to each
+    class's byte share of the model (an even expert fraction from every rate),
+    then the hottest calibration experts inside each class fill the slots.
+    Prompt-time reseeding later swaps same-size experts within each class, so
+    the layout never fragments and no slab resize is needed."""
+    rates = scan['rates_of_layer']
+    combos = scan['combos']
+    L, E = int(rates.shape[0]), int(rates.shape[1])
+    pair = np.zeros((L, E), dtype=np.int64)
+    for li in range(L):
+        for eid in range(E):
+            g = combos[int(rates[li, eid])]
+            pair[li, eid] = int(g['gu_bytes']) + int(g['dn_bytes'])
+    ft = np.asarray(freq, dtype=np.float64)
+    if ft.shape != (L, E):
+        raise ValueError(f'freq shape {ft.shape} != {(L, E)}')
+    caps = [int(main_bytes), int(extra_bytes)]
+    cap_total = caps[0] + caps[1]
+    total_bytes = int(pair.sum())
+    max_pair = int(pair.max()) if pair.size else 0
+    usable = max(0, cap_total - 2 * max_pair)
+    frac = usable / max(1, total_bytes)
+    rflat = rates.reshape(-1)
+    fflat = ft.reshape(-1)
+    pflat = pair.reshape(-1)
+    nrates = len(combos)
+    counts = np.bincount(rflat, minlength=nrates).astype(np.float64)
+    target = counts * frac
+    nr = np.floor(target).astype(np.int64)
+    # Allocate the few leftover slots by largest fractional remainder while they fit.
+    rem_bytes = cap_total - int((nr * np.array(
+        [int((pflat[rflat == r][0]) if np.any(rflat == r) else 0) for r in range(nrates)])).sum())
+    # Fill leftover by selecting extra experts proportionally (largest remainder first).
+    order_r = np.argsort(-(target - nr))
+    # Build per-class ranked expert lists by calibration frequency.
+    chosen = np.zeros(pflat.size, dtype=bool)
+    for r in range(nrates):
+        idx = np.flatnonzero(rflat == r)
+        if idx.size == 0:
+            continue
+        k = int(min(nr[r], idx.size))
+        if k > 0:
+            ord_idx = idx[np.lexsort((idx, -fflat[idx]))]
+            chosen[ord_idx[:k]] = True
+    # Assign chosen experts into the two slabs in frequency order; both slabs
+    # preserve per-class counts via same-size prompt swaps later.
+    tier = np.full((L, E), TIER_T2, dtype=np.int8)
+    t1_bid = np.full((L, E), -1, dtype=np.int8)
+    t1_off = np.full((L, E), -1, dtype=np.int64)
+    t2_off = np.full((L, E), -1, dtype=np.int64)
+    used_buf = [0, 0]
+    sel_idx = np.flatnonzero(chosen)
+    sel_idx = sel_idx[np.lexsort((sel_idx, -fflat[sel_idx]))]
+    placed = []
+    for fi in sel_idx.tolist():
+        sz = int(pflat[fi])
+        need = ((sz + align - 1) // align) * align
+        done = False
+        for bid in (0, 1):
+            if used_buf[bid] + need <= caps[bid]:
+                li, eid = divmod(int(fi), E)
+                tier[li, eid] = TIER_T1
+                t1_bid[li, eid] = bid
+                t1_off[li, eid] = used_buf[bid]
+                used_buf[bid] += need
+                placed.append(int(fi)); done = True
+                break
+        if not done:
+            chosen[fi] = False
+    bytes_t1 = int(sum(int(pflat[i]) for i in placed))
+    n_t1 = len(placed)
+    placed_set = set(placed)
+    rem = [i for i in range(pflat.size) if i not in placed_set]
+    rem.sort(key=lambda i: (-float(fflat[i]), i))
+    cur = 0; b2 = 0; n_t2 = 0; b3 = 0; n_t3 = 0
+    for fi in rem:
+        li, eid = divmod(int(fi), E)
+        sz = int(pflat[fi])
+        start = (cur + 4095) & ~4095
+        if start + sz <= int(ram_budget_bytes):
+            t2_off[li, eid] = start
+            tier[li, eid] = TIER_T2
+            cur = start + sz
+            b2 += sz; n_t2 += 1
+        else:
+            tier[li, eid] = TIER_T3
+            b3 += sz; n_t3 += 1
+    t2_total = (cur + 4095) & ~4095 if cur > 0 else 0
+    return dict(tier_of=tier, t2_pair_off=t2_off,
+                t1_buf_id=t1_bid, t1_byte_off=t1_off,
+                pair_bytes=pair,
+                t1_caps=[int(c) for c in caps],
+                t1_used=[int(u) for u in used_buf],
+                n_t1=int(n_t1), n_t2=int(n_t2), n_t3=int(n_t3),
+                bytes_t1=int(bytes_t1), bytes_t2=int(b2), bytes_t3=int(b3),
+                t2_total_bytes=int(t2_total))
+
+
+class FlatTierCache:
+    """Minimal cache-shaped statistics/interface object for flat tiered T1.
+
+    Expert addressing lives in the placement arrays and TieredExpertSource;
+    this object only carries the counters/API surface expected by NemoChonkOffload."""
+    def __init__(self, rate_geoms, n_layers, n_experts, rates_of_layer, total_bytes,
+                 device='cuda:0'):
+        self.rate_geoms = []
+        for g in rate_geoms:
+            g = dict(g)
+            g['slot_bytes'] = ((int(g['gu_bytes']) + int(g['dn_bytes']) + 7) // 8) * 8
+            self.rate_geoms.append(g)
+        self.nrates = len(self.rate_geoms)
+        self.L = int(n_layers); self.E = int(n_experts)
+        self.rates_of_layer = np.asarray(rates_of_layer, dtype=np.int32)
+        self.total_bytes = int(total_bytes)
+        self.device = torch.device(device)
+        self.cache = torch.zeros(4, dtype=torch.uint8, device=self.device)
+        self.owner_slot = np.full((self.L, self.E), -1, dtype=np.int32)
+        self.n_slots = np.zeros(self.nrates, dtype=np.int64)
+        self.stats = dict(accesses=0, hits=0, misses=0, gpu_misses=0, cpu_misses=0,
+                          admitted=0, evicted=0, scratch_uses=0, swaps_events=0,
+                          prefill_accesses=0, prefill_evictions=0, prefill_swaps=0,
+                          hit_rate=0.0, prefill_thrash=0)
+        self.rate_stats = [dict(accesses=0, hits=0, misses=0) for _ in range(self.nrates)]
+        self.decode_mode = True
+        self.min_admit_score = 0.0
+        self._parity = 0
+        self.reset_generation = 0
+    def set_decode(self, flag):
+        self.decode_mode = bool(flag)
+    def begin_decode_token(self):
+        pass
+    def summary(self):
+        st = dict(self.stats)
+        st['total_bytes'] = self.total_bytes
+        st['scratch_bytes'] = 0
+        st['rate_slots'] = {str(r): int(self.n_slots[r]) for r in range(self.nrates)}
+        st['rate_slot_bytes'] = {str(r): int(self.rate_geoms[r]['slot_bytes']) for r in range(self.nrates)}
+        st['rate_hit_rate'] = {str(r): round(self.rate_stats[r]['hits'] /
+                                  max(1, self.rate_stats[r]['accesses']), 4)
+                               for r in range(self.nrates)}
+        return st
+    def reset_stats(self):
+        self.stats.update(accesses=0, hits=0, misses=0, gpu_misses=0, cpu_misses=0,
+                          admitted=0, evicted=0, scratch_uses=0, swaps_events=0,
+                          prefill_accesses=0, prefill_evictions=0, prefill_swaps=0,
+                          hit_rate=0.0, prefill_thrash=0)
+        for r in self.rate_stats:
+            r.update(accesses=0, hits=0, misses=0)
+
+
 class TieredExpertSource:
-    """Range-copy source over T1 GPU cache, T2 pinned arena and T3 sparse disk pack."""
+    """Range-copy source over flat T1 GPU slabs, T2 pinned arena and T3 SSD pack."""
     kind = 'tiered'
     def __init__(self, layout: LayerLayout, scan: dict, placement: dict, cache,
                  t2_arena: PinnedArena, disk_source: DiskExpertSource | None,
-                 verbose=False):
+                 verbose=False, t1_bufs=None):
         self.layout = layout
         self.scan = scan
         self.placement = placement
@@ -186,6 +390,10 @@ class TieredExpertSource:
         self.disk = disk_source
         self.tier_of = placement['tier_of']
         self.t2_off = placement['t2_pair_off']
+        self.t1_buf_id = placement['t1_buf_id']
+        self.t1_off = placement['t1_byte_off']
+        self.t1_bufs = list(t1_bufs) if t1_bufs is not None else []
+        self.t1_caps = list(placement.get('t1_caps', []))
         self.L = self.tier_of.shape[0]
         self.E = self.tier_of.shape[1]
         self.combos = scan['combos']
@@ -205,19 +413,24 @@ class TieredExpertSource:
                 self._map[full] = (li, eid, 0)
                 self._map[full + gb] = (li, eid, gb)
         self.t3_path = None if disk_source is None else Path(disk_source.path)
-        self._cache_base = int(cache.cache.data_ptr())
+        self._t1_base = [int(b.data_ptr()) if b is not None else 0 for b in self.t1_bufs]
         self._arena_ptr = int(t2_arena.ptr) if t2_arena is not None else 0
         self._max_pair = max((int(c['gu_bytes']) + int(c['dn_bytes']) for c in self.combos), default=0)
+
+    def set_t1_bufs(self, bufs):
+        self.t1_bufs = list(bufs)
+        self._t1_base = [int(b.data_ptr()) if b is not None else 0 for b in self.t1_bufs]
 
     def expert_ptrs(self, li: int, eid: int):
         """Return (tier, gu_ptr, dn_ptr). T3 returns tier=2 and ptrs=None."""
         t = int(self.tier_of[li, eid]); r = int(self.rates[li, eid])
         g = self.combos[r]
         if t == TIER_T1:
-            slot = int(self.cache.owner_slot[li, eid])
-            gu = self._cache_base + self.cache.gu_word_offset(r, slot) * 4
-            dn = self._cache_base + self.cache.dn_word_offset(r, slot) * 4
-            return t, gu, dn
+            bid = int(self.t1_buf_id[li, eid])
+            if bid < 0 or bid >= len(self._t1_base):
+                raise RuntimeError(f'T1 expert ({li},{eid}) has invalid slab {bid}')
+            gu = self._t1_base[bid] + int(self.t1_off[li, eid])
+            return t, gu, gu + int(g['gu_bytes'])
         if t == TIER_T2:
             gu = self._arena_ptr + int(self.t2_off[li, eid])
             return t, gu, gu + int(g['gu_bytes'])
@@ -246,12 +459,13 @@ class TieredExpertSource:
                 raise RuntimeError('T3 expert accessed without disk source')
             self.disk.copy_range_to_gpu(dst, int(dst_byte_off), int(src_byte_off), nbytes, int(stream_ptr))
             return
-        # T1: GPU -> GPU slice copy (used by verify/eager fallback only)
-        r = int(self.rates[li, eid]); slot = int(self.cache.owner_slot[li, eid])
-        base = self.cache.gu_word_offset(r, slot) * 4 + int(delta)
-        d = dst.view(torch.uint8)
-        src = self.cache.cache[base:base + nbytes]
-        d[int(dst_byte_off):int(dst_byte_off) + nbytes].copy_(src)
+        # T1: GPU -> GPU slice copy (eager/verify fallback and prompt reads)
+        bid = int(self.t1_buf_id[li, eid])
+        src_buf = self.t1_bufs[bid]
+        base = int(self.t1_off[li, eid]) + int(delta)
+        d = dst.view(torch.uint8).reshape(-1)
+        s = src_buf.view(torch.uint8).reshape(-1)
+        d[int(dst_byte_off):int(dst_byte_off) + nbytes].copy_(s[base:base + nbytes])
 
     def write_meta(self, path):
         write_tiered_pack_meta(path, self.layout, self.tier_of)
@@ -267,25 +481,24 @@ class TieredExpertSource:
 
 
 class TieredLayerWriter:
-    """Split one packed layer blob into T1 GPU cache, T2 pinned arena, T3 sparse pack."""
-    def __init__(self, engine, placement, cache, t2_arena, pack_path: Path | None,
+    """Stream packed expert groups into flat T1 GPU slabs, T2 arena, T3 sparse pack."""
+    def __init__(self, engine, placement, t1_bufs, t2_arena, pack_path: Path | None,
                  writer: TieredPackWriter | None):
         self.eng = engine
         self.scan = engine.scan
         self.layout = engine.scan['layout']
         self.placement = placement
-        self.cache = cache
+        self.t1_bufs = list(t1_bufs) if t1_bufs is not None else []
         self.t2 = t2_arena
         self.tier_of = placement['tier_of']
         self.t2_off = placement['t2_pair_off']
-        self.reader = engine._tier_reader if hasattr(engine, '_tier_reader') else None
+        self.t1_bid = placement['t1_buf_id']
+        self.t1_off = placement['t1_byte_off']
         self.writer = writer
         self.pack_path = pack_path
         self.stats = {'t1_bytes': 0, 't2_bytes': 0, 't3_bytes': 0,
                       't1_pairs': 0, 't2_pairs': 0, 't3_pairs': 0}
-        self._buf = None
         self.ext = get_offload_ext()
-        # one reusable pinned staging buffer sized for the largest layer's T1 payload
         max_layer_t1 = 0
         for li in range(int(self.tier_of.shape[0])):
             tot = 0
@@ -311,12 +524,10 @@ class TieredLayerWriter:
             local = int(ow[eid]); full = base + local
             t = int(self.tier_of[mi, eid])
             if t == TIER_T1:
-                slot = int(self.cache.owner_slot[mi, eid])
-                dg = self.cache.gu_word_offset(r, slot) * 4
-                dd = self.cache.dn_word_offset(r, slot) * 4
+                bid = int(self.t1_bid[mi, eid]); dst = int(self.t1_off[mi, eid])
                 off = (spos + 15) & ~15
                 np.copyto(st_np[off:off + nb], blob_np[local:local + nb])
-                gpu_copies.append((dg, off, gb)); gpu_copies.append((dd, off + gb, db))
+                gpu_copies.append((self.t1_bufs[bid], dst, off, nb))
                 spos = off + nb
                 self.stats['t1_bytes'] += nb; self.stats['t1_pairs'] += 1
             elif t == TIER_T2:
@@ -329,13 +540,13 @@ class TieredLayerWriter:
                 self.stats['t3_bytes'] += nb; self.stats['t3_pairs'] += 1
         if gpu_copies:
             stream = torch.cuda.current_stream().cuda_stream
-            for dst_off, src_off, nb in gpu_copies:
-                self.ext.hip_copy_h2d(self.cache.cache, int(dst_off), self._stage_ptr + int(src_off),
+            for dst_t, dst_off, src_off, nb in gpu_copies:
+                self.ext.hip_copy_h2d(dst_t, int(dst_off), self._stage_ptr + int(src_off),
                                       int(nb), int(stream))
             torch.cuda.current_stream().synchronize()
 
     def write_groups(self, mi: int, exp: dict):
-        """Stream permuted packed group tensors directly into T1/T2/T3 (no full layer blob)."""
+        """Stream permuted packed group tensors directly into T1/T2/T3."""
         base = int(self.layout.layer_off_gu[mi])
         ow1 = self.scan['off_w1'][mi]; ow2 = self.scan['off_w2'][mi]
         rates = self.scan['rates_of_layer'][mi]; combos = self.scan['combos']
@@ -344,12 +555,10 @@ class TieredLayerWriter:
         st_np = self._stage.np if self._stage is not None else None
         for d in ('w1', 'w2'):
             gid = exp['gid'][d]
-            # group tensors are stored under _pk_{d}_{rate_s}; iterate keys
             for rk in [k for k in exp.keys() if k.startswith(f'_pk_{d}_')]:
                 rate_s = rk[len(f'_pk_{d}_'):]
                 pk_perm = exp[rk]
                 arr = pk_perm.view(torch.uint8).reshape(int(pk_perm.shape[0]), -1).numpy()
-                # find eids for this rate from exp gid / rate arrays
                 for eid in range(int(self.tier_of.shape[1])):
                     rs_e, j_e = gid[eid]
                     if str(rs_e) != str(rate_s):
@@ -362,12 +571,11 @@ class TieredLayerWriter:
                     full = base + local
                     t = int(self.tier_of[mi, eid]); row = arr[int(j_e)]
                     if t == TIER_T1:
-                        slot = int(self.cache.owner_slot[mi, eid])
-                        dst = (self.cache.gu_word_offset(r, slot) if d == 'w1'
-                               else self.cache.dn_word_offset(r, slot)) * 4
+                        bid = int(self.t1_bid[mi, eid])
+                        dst = int(self.t1_off[mi, eid]) + (0 if d == 'w1' else int(g['gu_bytes']))
                         off = (spos + 15) & ~15
                         np.copyto(st_np[off:off + nb], row)
-                        gpu_copies.append((dst, off, nb))
+                        gpu_copies.append((self.t1_bufs[bid], dst, off, nb))
                         spos = off + nb
                         self.stats['t1_bytes'] += nb; self.stats['t1_pairs'] += 1
                     elif t == TIER_T2:
@@ -383,8 +591,8 @@ class TieredLayerWriter:
             self.writer.flush()
         if gpu_copies:
             stream = torch.cuda.current_stream().cuda_stream
-            for dst_off, src_off, nb in gpu_copies:
-                self.ext.hip_copy_h2d(self.cache.cache, int(dst_off), self._stage_ptr + int(src_off),
+            for dst_t, dst_off, src_off, nb in gpu_copies:
+                self.ext.hip_copy_h2d(dst_t, int(dst_off), self._stage_ptr + int(src_off),
                                       int(nb), int(stream))
             torch.cuda.current_stream().synchronize()
 

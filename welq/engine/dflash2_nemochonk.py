@@ -40,6 +40,8 @@ class NemoChonkDFlash2:
         self.eng = engine
         self.dev = engine.dev
         self.verbose = verbose
+        if hasattr(engine, 'reserve_for_dflash'):
+            engine.reserve_for_dflash(verbose=verbose)
         p = Path(pack_dir)
         self.pack_dir = p
         self.layers = []
@@ -385,12 +387,17 @@ class NemoChonkDFlash2:
         else:
             xp[:need].copy_(rows)
         K = self.sl_K
-        out = torch.empty((mr, K), dtype=torch.float32, device=dev)
         self.eng._ensure_lm_gpu()
-        lm_rows = 8 if mr <= 8 else 4
-        self.eng.ext.int6_gemv_mr_short(self.eng.lm_payload, self.eng.lm_scales,
-                                        self.sl_ids_i32, xp, out, K, HIDDEN, mr, lm_rows)
-        logits = out[:need]
+        if getattr(self.eng, 'lm_format', 'int6') == 'int8':
+            full = torch.empty((mr, int(self.eng.cfg.vocab_size)), dtype=torch.float32, device=dev)
+            self.eng._lm_gemv_mr(xp, full, mr)
+            logits = full[:need].index_select(1, self.sl_ids_i64)
+        else:
+            out = torch.empty((mr, K), dtype=torch.float32, device=dev)
+            lm_rows = 8 if mr <= 8 else 4
+            self.eng.ext.int6_gemv_mr_short(self.eng.lm_payload, self.eng.lm_scales,
+                                            self.sl_ids_i32, xp, out, K, HIDDEN, mr, lm_rows)
+            logits = out[:need]
         loc = logits.argmax(dim=-1)
         raw_ids = self.sl_ids_i64[loc]
         v2 = torch.topk(logits, 2, dim=-1).values

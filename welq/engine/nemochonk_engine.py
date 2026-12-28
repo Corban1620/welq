@@ -36,7 +36,8 @@ from welq.engine.offload.backend import RamExpertSource, DiskExpertSource
 from welq.engine.offload.cache import PerRateCache
 from welq.engine.offload.nemochonk_tiered import (
     load_expert_freq, build_tier_partition, check_tiered_pack, TieredPackWriter,
-    TieredExpertSource, TieredLayerWriter, write_tiered_pack_meta, TIER_T1, TIER_T2, TIER_T3)
+    TieredExpertSource, TieredLayerWriter, write_tiered_pack_meta, TIER_T1, TIER_T2, TIER_T3,
+    RangeAllocator, FlatTierCache, plan_flat_tier)
 from welq.quant.moe_quant import deterministic_signs, choose_blk, had_cols_block, had_rows_block
 from welq.quant.nemochonk_packed import (
     decode_int6_packed,
@@ -830,7 +831,8 @@ class NemoChonkEngine:
                                             max(c['dn_bytes'] for c in self.scan['combos'])),
                         ring_slots=16)
                 src = TieredExpertSource(layout, self.scan, ctx['placement'], ctx['cache'],
-                                         ctx['t2_arena'], disk_src, verbose=verbose)
+                                         ctx['t2_arena'], disk_src, verbose=verbose,
+                                         t1_bufs=ctx['t1_bufs'])
                 self._source = src
                 base_reserved = int(torch.cuda.memory_reserved())
                 self.offload = NemoChonkOffload(self._offload_cfg, self.offload_mode, self.scan,
@@ -841,7 +843,8 @@ class NemoChonkEngine:
                     print(f"[nemochonk.tiered] T1={pl['n_t1']}exp/{pl['bytes_t1']/2**30:.3f}GiB "
                           f"T2={pl['n_t2']}exp/{pl['bytes_t2']/2**30:.3f}GiB "
                           f"T3={pl['n_t3']}exp/{pl['bytes_t3']/2**30:.3f}GiB "
-                          f"RSS={_rss_gib():.2f}GiB cache={ctx['cache'].total_bytes/2**30:.3f}GiB",
+                          f"RSS={_rss_gib():.2f}GiB cache={ctx['cache'].total_bytes/2**30:.3f}GiB "
+                          f"extra={0.0 if ctx.get('extra_cache') is None else ctx['extra_cache'].total_bytes/2**30:.3f}GiB",
                           flush=True)
             else:
                 if self.offload_mode == 'disk':
@@ -989,65 +992,86 @@ class NemoChonkEngine:
                     freq_path = str(cand); break
         freq = load_expert_freq(freq_path, self.scan['moe_Ls'],
                                 n_layers=self.n_layers, n_experts=N_EXPERTS, verbose=verbose)
-        nrates = len(self.scan['combos'])
+        combos = self.scan['combos']
+        nrates = len(combos)
         ft = np.asarray(freq, dtype=np.float64)
-        rate_scores = np.bincount(self.scan['rates_of_layer'].reshape(-1),
-                                  weights=ft.reshape(-1), minlength=nrates)
+        # Dynamic T1 capacity from the actual device size, workspace reserve and
+        # context-dependent prefill/KV footprint.
         t1_env = os.environ.get('WELQ_TIER1_GIB')
         if t1_env is not None:
-            t1_gib = float(t1_env)
+            t1_cap_bytes = int(float(t1_env) * 2**30)
         else:
-            t1_gib = 5.5
-            if self._offload_cfg.vram_budget_gb is not None:
-                t1_gib = min(t1_gib, max(0.25, float(self._offload_cfg.vram_budget_gb) - 4.005))
+            props = torch.cuda.get_device_properties(self.dev)
+            total_gib = float(props.total_memory) / 2**30
+            n_sparse = sum(1 for sp in self.specs if sp.get('mixer_type') == 'sparse_mqa')
+            kv_bpt = {0: 1024, 1: 512, 2: 256, 3: 2048}.get(int(self.kv_mode), 1024)
+            ctx_extra_gib = max(0, int(self.max_ctx) - 8192) * n_sparse * kv_bpt / (2**30)
+            reserve_gib = float(os.environ.get('WELQ_TIER_RUNTIME_RESERVE_GIB', '7.70')) + ctx_extra_gib
+            t1_place_gib = max(0.50, total_gib - reserve_gib)
+            t1_place_gib = min(t1_place_gib, 8.20)
+            t1_cap_bytes = int(t1_place_gib * 2**30)
+        trim_env = os.environ.get('WELQ_TIER_T1_TRIM_GIB', '0.90')
+        trim_bytes = max(0, int(float(trim_env) * 2**30))
+        trim_bytes = min(trim_bytes, max(0, t1_cap_bytes // 2))
+        main_bytes = t1_cap_bytes - trim_bytes
         ram_b = self._offload_cfg.ram_budget_bytes
         if ram_b is None:
             ram_b = int(float(os.environ.get('WELQ_TIER2_GIB', '22.0')) * 2**30)
-        # Select the global hottest experts by calibration frequency as the static T1
-        # resident set; per-combo slot counts follow exactly from that global top set.
-        combos = self.scan['combos']
-        max_gu = max((int(c['gu_bytes']) for c in combos), default=0)
-        max_dn = max((int(c['dn_bytes']) for c in combos), default=0)
-        scratch_stride = ((max_gu + max_dn + 4095) // 4096) * 4096
-        scratch_region = 33 * scratch_stride
-        avail = max(0, int(t1_gib * 2**30) - scratch_region)
-        slot_sizes = [((int(c['gu_bytes']) + int(c['dn_bytes']) + 7) // 8) * 8 for c in combos]
-        rates_flat = self.scan['rates_of_layer'].reshape(-1)
-        order = np.lexsort((np.arange(rates_flat.size), -ft.reshape(-1)))
-        slot_counts = np.zeros(nrates, dtype=np.int64)
-        used = 0
-        for fi in order.tolist():
-            r = int(rates_flat[fi]); sz = slot_sizes[r]
-            if used + sz <= avail:
-                slot_counts[r] += 1; used += sz
-        cache = PerRateCache(
-            self.scan['combos'], len(self.scan['moe_Ls']), N_EXPERTS,
-            self.scan['rates_of_layer'], int(t1_gib * 2**30),
-            seed_scores=freq, device=self.dev, adaptive=False, decay=1.0,
-            admit_margin=0.0, scratch_per_dir=16, rate_scores=rate_scores,
-            slot_counts=slot_counts)
-        placement = build_tier_partition(self.scan, cache, freq, int(ram_b))
-        t2_arena = PinnedArena(int(placement['t2_total_bytes'])) if placement['n_t2'] > 0 else None
+        pl = plan_flat_tier(self.scan, freq, main_bytes, trim_bytes, int(ram_b))
+        t1_bufs = [torch.empty(int(cap), dtype=torch.uint8, device=self.dev) for cap in pl['t1_caps'] if cap > 0]
+        # map slab ids to the compact tensor list (cap=0 slabs are omitted)
+        remap = []; k = 0
+        for cap in pl['t1_caps']:
+            if cap > 0:
+                remap.append(k); k += 1
+            else:
+                remap.append(-1)
+        if -1 in remap:
+            bid = pl['t1_buf_id']; off = pl['t1_byte_off']
+            for li in range(bid.shape[0]):
+                for eid in range(bid.shape[1]):
+                    if bid[li, eid] >= 0:
+                        bid[li, eid] = remap[int(bid[li, eid])]
+        pl['t1_caps'] = [int(c) for c in pl['t1_caps'] if c > 0]
+        t2_need = int(pl['t2_total_bytes'])
+        spare = int(float(os.environ.get('WELQ_TIER2_SPARE_GIB', '1.25')) * 2**30)
+        arena_bytes = ((t2_need + spare + 4095) // 4096) * 4096 if t2_need > 0 else 0
+        t2_arena = PinnedArena(arena_bytes) if arena_bytes > 0 else None
         layout = self.scan['layout']
         pack_path = self._offload_cfg.experts_path or os.environ.get('WELQ_OFFLOAD_EXPERTS')
         if not pack_path:
             pack_path = str(Path.cwd() / f'welq_nemochonk_tier3_{self.ckpt.name}.experts')
         pack_path = Path(pack_path)
-        if placement['n_t3'] == 0:
+        if pl['n_t3'] == 0:
             writer = None
-        elif check_tiered_pack(pack_path, layout, placement['tier_of']):
+        elif check_tiered_pack(pack_path, layout, pl['tier_of']):
             writer = None
         else:
             writer = TieredPackWriter(pack_path, layout.total_bytes)
-        ctx = dict(freq=freq, placement=placement, cache=cache, t2_arena=t2_arena,
-                   pack_path=pack_path, writer=writer)
+        cache = FlatTierCache(combos, len(self.scan['moe_Ls']), N_EXPERTS,
+                              self.scan['rates_of_layer'], int(pl['bytes_t1']), device=self.dev)
+        t1_free = [RangeAllocator() for _ in range(len(t1_bufs))]
+        for bid, cap in enumerate(pl['t1_caps']):
+            if bid < len(t1_free):
+                slack = int(cap) - int(pl['t1_used'][bid])
+                if slack > 0:
+                    t1_free[bid].add(int(pl['t1_used'][bid]), slack)
+        ctx = dict(freq=freq, placement=pl, cache=cache, t1_bufs=t1_bufs,
+                   t1_free=t1_free, t2_arena=t2_arena, t2_arena_bytes=arena_bytes,
+                   pack_path=pack_path, writer=writer,
+                   t1_target_bytes=int(t1_cap_bytes), t1_trim_bytes=int(trim_bytes))
         self._tier_ctx = ctx
-        ctx['layer_writer'] = TieredLayerWriter(self, placement, cache, t2_arena, pack_path,
+        self._tier_placement = pl
+        self._tier_of_np = pl['tier_of']
+        self._tier_has_t3 = bool(pl['n_t3'] > 0)
+        self._dflash_reserved = False
+        ctx['layer_writer'] = TieredLayerWriter(self, pl, t1_bufs, t2_arena, pack_path,
                                                 writer if writer is not None else None)
         if verbose:
-            pl = placement
             print(f"[nemochonk.tiered] setup T1={pl['n_t1']}exp/{pl['bytes_t1']/2**30:.3f}GiB "
-                  f"T2={pl['n_t2']}exp/{pl['bytes_t2']/2**30:.3f}GiB(T2cap={ram_b/2**30:.2f}) "
+                  f"slabs={[round(c/2**30,3) for c in pl['t1_caps']]} "
+                  f"T2={pl['n_t2']}exp/{pl['bytes_t2']/2**30:.3f}GiB(T2cap={ram_b/2**30:.2f},"
+                  f"arena={arena_bytes/2**30:.2f}) "
                   f"T3={pl['n_t3']}exp/{pl['bytes_t3']/2**30:.3f}GiB pack={pack_path} "
                   f"reuse={writer is None}", flush=True)
 
@@ -1065,23 +1089,59 @@ class NemoChonkEngine:
         self.readout_logit = fin['wide_residual_readout.read_logit'].to(
             self.dev, dtype=torch.float32).contiguous()
         del fin
-        lm = st_load(str(ck / 'lm_head.safetensors'), device='cpu')
-        pay_cpu = lm['lm_head.payload'].to('cpu', dtype=torch.uint8).contiguous()
-        sc_cpu = lm['lm_head.scales'].to('cpu', dtype=torch.float16).contiguous()
-        assert pay_cpu.shape == (VOCAB, HIDDEN * 6 // 8), pay_cpu.shape
-        assert sc_cpu.shape == (VOCAB,)
-        self._head_alias = bool(getattr(self._offload_cfg, 'prefill_head_alias', False))
-        self._lm_payload_host = None
-        self._lm_scales_host = None
-        if self._head_alias:
-            self._lm_payload_host = pay_cpu.pin_memory()
-            self._lm_scales_host = sc_cpu.pin_memory()
-            self.lm_payload = None
-            self.lm_scales = None
+        # Optional INT6 or INT8 lm_head, selected from the safetensors metadata/keys.
+        with safe_open(str(ck / 'lm_head.safetensors'), framework='pt', device='cpu') as lmf:
+            lmd = dict(lmf.metadata() or {})
+            lkey = None; skey = None
+            for kk in list(lmf.keys()):
+                kl = kk.lower()
+                if lkey is None and ('payload' in kl or kl.endswith('.q') or kl.endswith('weight')):
+                    lkey = kk
+                if skey is None and 'scale' in kl:
+                    skey = kk
+            if lkey is None or skey is None:
+                raise ValueError(f'unsupported lm_head tensors: {list(lmf.keys())}')
+            wt = lmf.get_tensor(lkey)
+            sc = lmf.get_tensor(skey).to('cpu', dtype=torch.float16).contiguous()
+        fmt_meta = ' '.join(str(v) for v in lmd.values()).lower()
+        is_int8 = (wt.dtype == torch.int8) or ('int8' in fmt_meta) or (
+            wt.dtype == torch.uint8 and tuple(wt.shape) == (VOCAB, HIDDEN))
+        if is_int8:
+            q_cpu = wt.to('cpu').contiguous()
+            if q_cpu.dtype == torch.uint8:
+                q_cpu = q_cpu.view(torch.int8)
+            elif q_cpu.dtype != torch.int8:
+                q_cpu = q_cpu.to(torch.int8)
+            assert tuple(q_cpu.shape) == (VOCAB, HIDDEN), q_cpu.shape
+            self.lm_format = 'int8'
+            payload_cpu = None
         else:
-            self.lm_payload = pay_cpu.to(self.dev).contiguous()
-            self.lm_scales = sc_cpu.to(self.dev).contiguous()
-        del lm, pay_cpu, sc_cpu
+            payload_cpu = wt.to('cpu', dtype=torch.uint8).contiguous()
+            assert tuple(payload_cpu.shape) == (VOCAB, HIDDEN * 6 // 8), payload_cpu.shape
+            self.lm_format = 'int6'
+            q_cpu = None
+        sc = sc.reshape(-1).contiguous()
+        assert tuple(sc.shape) == (VOCAB,), sc.shape
+        self._head_alias = bool(getattr(self._offload_cfg, 'prefill_head_alias', False))
+        self._lm_payload_host = None; self._lm_scales_host = None
+        self._lm_q_host = None; self._lm_scale_host = None
+        self.lm_payload = None; self.lm_scales = None
+        self.lm_q = None; self.lm_scale = None
+        if self.lm_format == 'int8':
+            if self._head_alias:
+                self._lm_q_host = q_cpu.pin_memory()
+                self._lm_scale_host = sc.pin_memory()
+            else:
+                self.lm_q = q_cpu.to(self.dev).contiguous()
+                self.lm_scale = sc.to(self.dev).contiguous()
+        else:
+            if self._head_alias:
+                self._lm_payload_host = payload_cpu.pin_memory()
+                self._lm_scales_host = sc.pin_memory()
+            else:
+                self.lm_payload = payload_cpu.to(self.dev).contiguous()
+                self.lm_scales = sc.to(self.dev).contiguous()
+        del wt, sc, q_cpu, payload_cpu
 
     def _load_layer(self, L: int, path: Path, info: dict):
         raw, dense_entries, expert_groups, _info = read_layer_file(path)
@@ -1938,23 +1998,22 @@ class NemoChonkEngine:
 
     def _moe_full_graph_capable(self):
         if not (bool(getattr(self, '_offload_active', False)) and self.offload is not None
-                and self._source is not None and getattr(self._source, 'kind', None) == 'pinned'
+                and self._source is not None
+                and getattr(self._source, 'kind', None) in ('pinned', 'tiered')
                 and int(self.cfg.moe_num_experts_per_tok) == 10):
             return False
-        for lay in getattr(self, 'layers', None) or []:
-            exp = lay.get('exp') if isinstance(lay, dict) else None
-            if exp is not None and (exp.get('has_high_w1') or exp.get('has_high_w2')):
-                return False
         return True
 
     def _init_moe_graph_tables(self):
         if getattr(self, '_moe_graph_tables_ready', False):
             return
         if not self._moe_full_graph_capable():
-            raise RuntimeError('pinned offload required for full MoE graph')
+            raise RuntimeError('pinned or tiered offload required for full MoE graph')
         off = self.offload
         cache = off.cache
-        off._fast_tables_init(); off._fast_tables_sync()
+        tiered = bool(getattr(off, 'tiered', False))
+        if not tiered:
+            off._fast_tables_init(); off._fast_tables_sync()
         moe_Ls = list(self.scan['moe_Ls'])
         self._moe_graph_layers = moe_Ls
         n_moe = len(moe_Ls)
@@ -1966,26 +2025,176 @@ class NemoChonkEngine:
             rows_list.append(np.asarray(tab['rows_tpl'], dtype=np.int64))
         rows_np = np.stack(rows_list, axis=0).reshape(n_moe, N_EXPERTS, 16)
         self._moe_rows_tpl_dev = torch.from_numpy(np.ascontiguousarray(rows_np)).to(self.dev).contiguous()
-        arena_ptr = int(self._arena.ptr) if self._arena is not None and hasattr(self._arena, 'ptr') else 0
-        host_gu = np.zeros((n_moe, N_EXPERTS), dtype=np.int64)
-        host_dn = np.zeros((n_moe, N_EXPERTS), dtype=np.int64)
-        for mi in range(n_moe):
-            base_gu = arena_ptr + int(off.layout.layer_off_gu[mi])
-            base_dn = arena_ptr + int(off.layout.layer_off_dn[mi])
-            host_gu[mi] = base_gu + np.asarray(self.scan['off_w1'][mi], dtype=np.int64)
-            host_dn[mi] = base_dn + np.asarray(self.scan['off_w2'][mi], dtype=np.int64)
-        self._moe_host_gu_addr = host_gu
-        self._moe_host_dn_addr = host_dn
-        self._moe_expert_tbl_cpu = torch.zeros((n_moe, N_EXPERTS, 2), dtype=torch.int64).pin_memory()
-        self._moe_expert_tbl_np = self._moe_expert_tbl_cpu.numpy()
-        self._moe_expert_tbl_dev = torch.zeros((n_moe, N_EXPERTS, 2), dtype=torch.int64, device=self.dev)
+        tiered = bool(getattr(off, 'tiered', False))
+        if tiered:
+            src = self._source
+            tbl = np.zeros((n_moe, N_EXPERTS, 2), dtype=np.int64)
+            t3_buf = getattr(off, '_t3_buf', None)
+            dummy = int(t3_buf.data_ptr()) if t3_buf is not None else 0
+            for mi in range(n_moe):
+                rates = self.scan['rates_of_layer'][mi]
+                for eid in range(N_EXPERTS):
+                    t, gp, dp = src.expert_ptrs(mi, eid)
+                    if t == TIER_T3:
+                        if dummy == 0:
+                            raise RuntimeError('Tier-3 table requires staging buffer')
+                        gb = int(self.scan['combos'][int(rates[eid])]['gu_bytes'])
+                        gp = dummy; dp = dummy + gb
+                    tbl[mi, eid, 0] = int(gp); tbl[mi, eid, 1] = int(dp)
+            self._tier_expert_tbl_np = tbl
+            self._moe_host_gu_addr = None
+            self._moe_host_dn_addr = None
+            self._moe_expert_tbl_cpu = torch.from_numpy(np.ascontiguousarray(tbl)).pin_memory()
+            self._moe_expert_tbl_np = self._moe_expert_tbl_cpu.numpy()
+            self._moe_expert_tbl_dev = self._moe_expert_tbl_cpu.to(self.dev).contiguous()
+        else:
+            arena_ptr = int(self._arena.ptr) if self._arena is not None and hasattr(self._arena, 'ptr') else 0
+            host_gu = np.zeros((n_moe, N_EXPERTS), dtype=np.int64)
+            host_dn = np.zeros((n_moe, N_EXPERTS), dtype=np.int64)
+            for mi in range(n_moe):
+                base_gu = arena_ptr + int(off.layout.layer_off_gu[mi])
+                base_dn = arena_ptr + int(off.layout.layer_off_dn[mi])
+                host_gu[mi] = base_gu + np.asarray(self.scan['off_w1'][mi], dtype=np.int64)
+                host_dn[mi] = base_dn + np.asarray(self.scan['off_w2'][mi], dtype=np.int64)
+            self._moe_host_gu_addr = host_gu
+            self._moe_host_dn_addr = host_dn
+            self._moe_expert_tbl_cpu = torch.zeros((n_moe, N_EXPERTS, 2), dtype=torch.int64).pin_memory()
+            self._moe_expert_tbl_np = self._moe_expert_tbl_cpu.numpy()
+            self._moe_expert_tbl_dev = torch.zeros((n_moe, N_EXPERTS, 2), dtype=torch.int64, device=self.dev)
+            self._rebuild_moe_expert_table(copy_to_gpu=True, blocking=True)
         self._moe_routes_saved_dev = torch.zeros((n_moe, 16), dtype=torch.int64, device=self.dev)
         self._moe_routes_saved_cpu = torch.zeros((n_moe, 16), dtype=torch.int64).pin_memory()
         self._moe_route_ready_evt = torch.cuda.Event()
         self._moe_route_copy_evt = torch.cuda.Event()
-        self._rebuild_moe_expert_table(copy_to_gpu=True, blocking=True)
         self._moe_tbl_sig = self._moe_cache_sig()
         self._moe_graph_tables_ready = True
+
+    def _refresh_tiered_expert_table(self):
+        if not getattr(self, '_moe_graph_tables_ready', False):
+            return
+        if self._source is None or getattr(self._source, 'kind', None) != 'tiered':
+            return
+        off = self.offload; src = self._source
+        n_moe = len(self._moe_graph_layers)
+        tbl = np.zeros((n_moe, N_EXPERTS, 2), dtype=np.int64)
+        t3_buf = getattr(off, '_t3_buf', None)
+        dummy = int(t3_buf.data_ptr()) if t3_buf is not None else 0
+        for mi in range(n_moe):
+            rates = self.scan['rates_of_layer'][mi]
+            for eid in range(N_EXPERTS):
+                t, gp, dp = src.expert_ptrs(mi, eid)
+                if t == TIER_T3:
+                    gb = int(self.scan['combos'][int(rates[eid])]['gu_bytes'])
+                    gp = dummy; dp = dummy + gb
+                tbl[mi, eid, 0] = int(gp); tbl[mi, eid, 1] = int(dp)
+        self._tier_expert_tbl_np = tbl
+        self._moe_expert_tbl_cpu.copy_(torch.from_numpy(tbl))
+        self._moe_expert_tbl_dev.copy_(self._moe_expert_tbl_cpu)
+        torch.cuda.current_stream().synchronize()
+
+    def reserve_for_dflash(self, verbose=False):
+        """Release the disposable flat T1 slab (~0.9 GiB) before loading DFlash-2.
+
+        Experts stored in the extra slab are copied into the unused tail of the
+        T2 pinned arena; the slab tensor is then freed so DFlash reuses that VRAM."""
+        if getattr(self, '_dflash_reserved', False):
+            return
+        self._dflash_reserved = True
+        ctx = getattr(self, '_tier_ctx', None)
+        if ctx is None:
+            return
+        bufs = ctx.get('t1_bufs') or []
+        pl = ctx['placement']
+        if len(bufs) < 2 or bufs[1] is None:
+            return
+        main_buf, extra_buf = bufs[0], bufs[1]
+        mask = (pl['tier_of'] == TIER_T1) & (pl['t1_buf_id'] == 1)
+        coords = np.argwhere(mask)
+        t2 = ctx.get('t2_arena')
+        if t2 is None:
+            raise RuntimeError('T2 arena unavailable for DFlash reserve')
+        cur = int(pl['t2_total_bytes'])
+        arena_nb = int(t2.nbytes)
+        items = []
+        for li, eid in coords.tolist():
+            li = int(li); eid = int(eid)
+            r = int(self.scan['rates_of_layer'][li, eid])
+            g = self.scan['combos'][r]
+            gb = int(g['gu_bytes']); db = int(g['dn_bytes']); nb = gb + db
+            off = int(pl['t1_byte_off'][li, eid])
+            start = (cur + 4095) & ~4095
+            if start + nb > arena_nb:
+                raise RuntimeError('T2 spare capacity exhausted while reserving for DFlash')
+            items.append((li, eid, off, start, nb))
+            cur = start + nb
+        if not items:
+            # no expert happened to live in the extra slab; still free it
+            pass
+        else:
+            torch.cuda.current_stream().synchronize()
+            stream = torch.cuda.current_stream().cuda_stream
+            chunk_cap = 128 * 1024 * 1024
+            tmp = PinnedArena(chunk_cap)
+            try:
+                pos = 0
+                while pos < len(items):
+                    chunk = []
+                    buf_b = 0
+                    while pos < len(items):
+                        li, eid, off, start, nb = items[pos]
+                        nb_a = (nb + 15) & ~15
+                        if chunk and buf_b + nb_a > chunk_cap:
+                            break
+                        chunk.append((li, eid, off, start, nb, buf_b))
+                        buf_b += nb_a
+                        pos += 1
+                    for li, eid, off, start, nb, b in chunk:
+                        tmp.copy_d2h(extra_buf, off, b, nb, stream)
+                    torch.cuda.current_stream().synchronize()
+                    for li, eid, off, start, nb, b in chunk:
+                        np.copyto(t2.np[start:start + nb], tmp.np[b:b + nb])
+                        pl['tier_of'][li, eid] = TIER_T2
+                        pl['t2_pair_off'][li, eid] = start
+                        pl['t1_buf_id'][li, eid] = -1
+                        pl['t1_byte_off'][li, eid] = -1
+            finally:
+                try: tmp.free()
+                except Exception: pass
+        moved_bytes = int(sum(it[4] for it in items))
+        moved = len(items)
+        if cur > 0:
+            pl['t2_total_bytes'] = int((cur + 4095) & ~4095)
+        pl['bytes_t1'] = int(pl['bytes_t1']) - moved_bytes
+        pl['bytes_t2'] = int(pl['bytes_t2']) + moved_bytes
+        pl['n_t1'] = int(pl['n_t1']) - moved
+        pl['n_t2'] = int(pl['n_t2']) + moved
+        ctx['t1_bufs'] = [main_buf]
+        pl['t1_caps'] = [int(pl['t1_caps'][0])] if pl.get('t1_caps') else []
+        if 't1_free' in ctx:
+            ctx['t1_free'] = ctx['t1_free'][:1]
+        src = self._source
+        if src is not None and hasattr(src, 'set_t1_bufs'):
+            src.set_t1_bufs([main_buf])
+        self._tier_placement = pl
+        self._tier_of_np = pl['tier_of']
+        self._tier_has_t3 = bool(int(pl['n_t3']) > 0)
+        lw = ctx.get('layer_writer')
+        if lw is not None:
+            lw.t1_bufs = [main_buf]
+        del extra_buf, bufs
+        try:
+            import gc as _gc
+            _gc.collect()
+        except Exception:
+            pass
+        torch.cuda.synchronize()
+        torch.cuda.empty_cache()
+        if getattr(self, '_moe_graph_tables_ready', False):
+            self._refresh_tiered_expert_table()
+        if verbose:
+            print(f"[nemochonk.tiered] DFlash reserve moved {moved} experts/{moved_bytes/2**30:.3f}GiB "
+                  f"T1={pl['bytes_t1']/2**30:.3f}GiB T2={pl['bytes_t2']/2**30:.3f}GiB "
+                  f"T3={pl['bytes_t3']/2**30:.3f}GiB", flush=True)
 
     def _moe_cache_sig(self):
         st = self.offload.cache.stats
@@ -1994,7 +2203,10 @@ class NemoChonkEngine:
                 int(getattr(self.offload, '_ver_copy_version', 0)))
 
     def _rebuild_moe_expert_table(self, copy_to_gpu=True, blocking=False):
-        off = self.offload; cache = off.cache
+        off = self.offload
+        if getattr(off, 'tiered', False) or getattr(self._source, 'kind', None) == 'tiered':
+            return
+        cache = off.cache
         off._fast_tables_sync()
         n_moe = len(self._moe_graph_layers)
         owner = cache.owner_slot
@@ -2020,10 +2232,12 @@ class NemoChonkEngine:
                 self._moe_expert_tbl_dev.copy_(self._moe_expert_tbl_cpu, non_blocking=True)
 
     def _ensure_moe_table_current(self):
-        if self.offload is not None:
+        if self.offload is not None and not getattr(self.offload, 'tiered', False):
             self.offload.poll_copy_batches()
         if not getattr(self, '_moe_graph_tables_ready', False):
             self._init_moe_graph_tables()
+        if self.offload is not None and getattr(self.offload, 'tiered', False):
+            return
         sig = self._moe_cache_sig()
         if sig != getattr(self, '_moe_tbl_sig', None):
             self._rebuild_moe_expert_table(copy_to_gpu=True)
@@ -2285,6 +2499,63 @@ class NemoChonkEngine:
             raw['ffn_connection.writer.retention_logit'].float().contiguous(),
             self._g_streams, HIDDEN, float(cfg.wide_residual_max_forget))
 
+    def _gdp_snapshot_t3(self):
+        shadow = getattr(self, '_gdp_shadow', None)
+        if shadow is None:
+            shadow = {}
+            for lay in self.layers:
+                if 'conv_state' in lay:
+                    shadow[int(lay['L'])] = (torch.empty_like(lay['conv_state']),
+                                             torch.empty_like(lay['recur_state']))
+            self._gdp_shadow = shadow
+        for lay in self.layers:
+            if 'conv_state' in lay:
+                sc, sr = shadow[int(lay['L'])]
+                sc.copy_(lay['conv_state']); sr.copy_(lay['recur_state'])
+
+    def _gdp_restore_t3(self):
+        shadow = getattr(self, '_gdp_shadow', None)
+        if shadow is None:
+            return
+        for lay in self.layers:
+            if 'conv_state' in lay:
+                sc, sr = shadow[int(lay['L'])]
+                lay['conv_state'].copy_(sc); lay['recur_state'].copy_(sr)
+
+    def _post_routes_after_graph(self):
+        """Consume copied route IDs while the final lm_head graph runs.
+
+        Returns True only when a Tier-3 expert was selected and the token must
+        be replayed exactly through the eager path."""
+        off = self.offload
+        ids_all = self._moe_routes_saved_cpu.numpy()
+        n = int(self.cfg.moe_num_experts_per_tok)
+        if off is not None and getattr(off, 'tiered', False):
+            n_moe = len(self._moe_graph_layers)
+            ids = ids_all[:n_moe, :n].astype(np.int64)
+            row = np.arange(n_moe, dtype=np.int64)[:, None]
+            tiers = self._tier_of_np[row, ids]
+            counts = np.bincount(tiers.ravel(), minlength=3)
+            ta = off.tier_access
+            ta[0] += int(counts[0]); ta[1] += int(counts[1]); ta[2] += int(counts[2])
+            st = off.cache.stats
+            k = int(tiers.size)
+            st['accesses'] += k; st['hits'] += int(counts[0])
+            st['misses'] += int(counts[1] + counts[2])
+            st['gpu_misses'] += int(counts[1]); st['scratch_uses'] += int(counts[2])
+            st['hit_rate'] = st['hits'] / max(1, st['accesses'])
+            if self._tier_has_t3 and int(counts[2]) > 0:
+                return True
+            return False
+        for L in self._moe_graph_layers:
+            ids_np = np.ascontiguousarray(ids_all[self._moe_graph_layer_index[int(L)], :n])
+            off.prepare_decode_layer_fast(int(L), ids_np)
+        sig = self._moe_cache_sig()
+        if sig != getattr(self, '_moe_tbl_sig', None):
+            self._rebuild_moe_expert_table(copy_to_gpu=True)
+            self._moe_tbl_sig = sig
+        return False
+
     def _run_graph_token(self, token_id: int):
         if self.pos >= self.max_ctx:
             raise RuntimeError(f'context length {self.pos} >= max_ctx {self.max_ctx}')
@@ -2298,13 +2569,29 @@ class NemoChonkEngine:
         b = self._graph_bundle
         full_moe = bool(getattr(self, '_moe_full_graph', False))
         if full_moe:
-            self._ensure_moe_table_current()
+            off = self.offload
+            tiered = bool(off is not None and getattr(off, 'tiered', False))
+            if (not tiered) or not getattr(self, '_moe_graph_tables_ready', False):
+                self._ensure_moe_table_current()
+            has_t3 = bool(getattr(self, '_tier_has_t3', False))
+            need_routes = (not tiered) or has_t3
+            if has_t3:
+                self._gdp_snapshot_t3()
             long_dsa = (pos_here + 1) > int(self.cfg.dsa_topk)
             g = b.layers_long if (long_dsa and b.layers_long is not None) else b.layers_short
             g.replay()
-            self._moe_route_ready_evt.record()
+            if need_routes:
+                self._moe_routes_saved_cpu.copy_(self._moe_routes_saved_dev, non_blocking=True)
+                self._moe_route_copy_evt.record()
             b.final_graph.replay()
-            self._post_token_moe_cache_update()
+            if need_routes:
+                self._moe_route_copy_evt.synchronize()
+                fallback = self._post_routes_after_graph()
+                if fallback:
+                    torch.cuda.current_stream().synchronize()
+                    self._gdp_restore_t3()
+                    self._forward_token(tok, compute_logits=True)
+                    return
         else:
             i = 0
             long_dsa = (pos_here + 1) > int(self.cfg.dsa_topk)
@@ -2460,9 +2747,6 @@ class NemoChonkEngine:
         self._route_evt.synchronize()
         ids = [int(x) for x in self._route_ids_pin.tolist()]
         wts = [float(x) for x in self._route_wts_pin.tolist()]
-        packed_offsets = None
-        if self._offload_active:
-            packed_offsets, _prep = self.offload.prepare_decode_layer(lay['L'], ids)
         # unique-expert fast path (top-10 ids almost always distinct)
         if len(set(ids)) == len(ids):
             exp_list = [(eid, float(wts[i]), i) for i, eid in enumerate(ids)]
@@ -2473,6 +2757,34 @@ class NemoChonkEngine:
                 seen.setdefault(eid, []).append((wt, slot))
             exp_list = [(eid, sum(w for w, _ in seen[eid]), seen[eid][0][1])
                         for eid in sorted(seen)]
+        packed_offsets = None
+        ptr_override = None
+        tiered = bool(self._offload_active and getattr(self.offload, 'tiered', False))
+        if tiered:
+            src = self.offload.source
+            moe_st = self.scan['layer_to_moe'][lay['L']]
+            base_full = int(self.offload.layout.layer_off_gu[moe_st])
+            off_w1 = self.scan['off_w1'][moe_st]
+            t3buf = self.offload._t3_buf; t3stride = int(self.offload._t3_stride)
+            ptr_override = {}; t3n = 0
+            stream = torch.cuda.current_stream().cuda_stream
+            for eid, _wt, _s0 in exp_list:
+                r = int(self.scan['rates_of_layer'][moe_st, eid])
+                g = self.scan['combos'][r]
+                t, gp, dp = src.expert_ptrs(moe_st, eid)
+                if t == 2:
+                    if t3n >= int(self.offload._t3_slots):
+                        raise RuntimeError('T3 eager staging overflow')
+                    nb = int(g['gu_bytes']) + int(g['dn_bytes'])
+                    dst_off = t3n * t3stride
+                    src.copy_range_to_gpu(t3buf, dst_off, base_full + int(off_w1[eid]),
+                                          nb, stream)
+                    gp = int(t3buf.data_ptr()) + dst_off
+                    dp = gp + int(g['gu_bytes'])
+                    t3n += 1
+                ptr_override[eid] = (int(gp), int(dp))
+        elif self._offload_active:
+            packed_offsets, _prep = self.offload.prepare_decode_layer(lay['L'], ids)
         if not hasattr(self, '_moe_h'):
             max_sk1 = max(int(c['w1']['sk1']) for c in self.scan['combos'])
             max_sk2 = max(int(c['w2']['sk1']) for c in self.scan['combos'])
@@ -2521,7 +2833,9 @@ class NemoChonkEngine:
                        int(m2['din'].data_ptr()), int(m2['blk']),
                        int(m1['logn']), int(m2['logn']))
                 st_cache[eid] = stt
-            if self._offload_active:
+            if tiered:
+                pv1_ptr, pv2_ptr = ptr_override[eid]
+            elif self._offload_active:
                 goff, doff = packed_offsets[slot0]
                 pv1_ptr = base_cache_ptr + int(goff) * 4
                 pv2_ptr = base_cache_ptr + int(doff) * 4
@@ -2579,26 +2893,71 @@ class NemoChonkEngine:
         return (u_routed + u_shared).unsqueeze(0)
 
     def _release_lm_gpu(self):
-        if getattr(self, '_head_alias', False) and getattr(self, 'lm_payload', None) is not None:
-            self.lm_payload = None
-            self.lm_scales = None
+        if not getattr(self, '_head_alias', False):
+            return
+        changed = False
+        if getattr(self, 'lm_format', 'int6') == 'int8':
+            if getattr(self, 'lm_q', None) is not None:
+                self.lm_q = None; self.lm_scale = None; changed = True
+        else:
+            if getattr(self, 'lm_payload', None) is not None:
+                self.lm_payload = None; self.lm_scales = None; changed = True
+        if changed:
             try:
                 torch.cuda.empty_cache()
             except Exception:
                 pass
 
     def _ensure_lm_gpu(self):
-        if getattr(self, 'lm_payload', None) is None:
-            hp = getattr(self, '_lm_payload_host', None)
-            hs = getattr(self, '_lm_scales_host', None)
-            if hp is None or hs is None:
-                raise RuntimeError('lm_head tensors unavailable')
-            pay = torch.empty(hp.shape, dtype=hp.dtype, device=self.dev)
-            pay.copy_(hp, non_blocking=True)
-            scl = torch.empty(hs.shape, dtype=hs.dtype, device=self.dev)
-            scl.copy_(hs, non_blocking=True)
-            self.lm_payload = pay
-            self.lm_scales = scl
+        if getattr(self, 'lm_format', 'int6') == 'int8':
+            if getattr(self, 'lm_q', None) is None:
+                hq = getattr(self, '_lm_q_host', None)
+                hs = getattr(self, '_lm_scale_host', None)
+                if hq is None or hs is None:
+                    raise RuntimeError('lm_head tensors unavailable')
+                q = torch.empty(hq.shape, dtype=hq.dtype, device=self.dev)
+                q.copy_(hq, non_blocking=True)
+                s = torch.empty(hs.shape, dtype=hs.dtype, device=self.dev)
+                s.copy_(hs, non_blocking=True)
+                self.lm_q = q; self.lm_scale = s
+        else:
+            if getattr(self, 'lm_payload', None) is None:
+                hp = getattr(self, '_lm_payload_host', None)
+                hs = getattr(self, '_lm_scales_host', None)
+                if hp is None or hs is None:
+                    raise RuntimeError('lm_head tensors unavailable')
+                pay = torch.empty(hp.shape, dtype=hp.dtype, device=self.dev)
+                pay.copy_(hp, non_blocking=True)
+                scl = torch.empty(hs.shape, dtype=hs.dtype, device=self.dev)
+                scl.copy_(hs, non_blocking=True)
+                self.lm_payload = pay
+                self.lm_scales = scl
+
+    def _lm_gemv_1d(self, hidden: torch.Tensor, out: torch.Tensor):
+        if getattr(self, 'lm_format', 'int6') == 'int8':
+            self.ext.int8_gemv_v2(self.lm_q, self.lm_scale,
+                                  hidden.contiguous(), out, VOCAB, HIDDEN)
+        else:
+            self.ext.int6_gemv(self.lm_payload, self.lm_scales,
+                               hidden.contiguous(), out, VOCAB, HIDDEN)
+
+    def _lm_gemv_mr(self, xp: torch.Tensor, out: torch.Tensor, mr: int):
+        if getattr(self, 'lm_format', 'int6') == 'int8':
+            if getattr(self, '_ver_tiled', False) and HIDDEN % 8 == 0:
+                self.ext.int8_gemv_v2_mr_tiled(self.lm_q, self.lm_scale, xp, out,
+                                               VOCAB, HIDDEN, mr)
+            else:
+                self.ext.int8_gemv_v2_mr(self.lm_q, self.lm_scale, xp, out,
+                                         VOCAB, HIDDEN, mr)
+            return
+        if mr == 8:
+            self.ext.int6_gemv_mr_var(self.lm_payload, self.lm_scales, xp, out, VOCAB, HIDDEN, 8, 8, 4)
+        elif mr == 4:
+            self.ext.int6_gemv_mr_v2(self.lm_payload, self.lm_scales, xp, out, VOCAB, HIDDEN, 4, 8)
+        elif getattr(self, '_ver_tiled', False) or mr >= 8:
+            self.ext.int6_gemv_mr_tiled(self.lm_payload, self.lm_scales, xp, out, VOCAB, HIDDEN, mr)
+        else:
+            self.ext.int6_gemv_mr(self.lm_payload, self.lm_scales, xp, out, VOCAB, HIDDEN, mr)
 
     def _forward_token(self, token_id: int, compute_logits: bool = True):
         if self.pos >= self.max_ctx:
@@ -2617,8 +2976,7 @@ class NemoChonkEngine:
             hidden = self._wide_read_norm(streams, self.readout_logit,
                                           self.final_norm, self.cfg.rms_norm_eps)  # [1,H]
             out = torch.empty(VOCAB, dtype=torch.float32, device=self.dev)
-            self.ext.int6_gemv(self.lm_payload, self.lm_scales,
-                               hidden[0].contiguous(), out, VOCAB, HIDDEN)
+            self._lm_gemv_1d(hidden[0], out)
             self.logits.copy_(out)
         return streams
 
@@ -2958,10 +3316,16 @@ class NemoChonkEngine:
             cs.wait_event(self._pf_comp_done[slot])
         slot_base = slot * self._pf_ring_slot_bytes
         combos = self.scan['combos']
-        owner = self.offload.cache.owner_slot[moe_li]
+        tiered = bool(getattr(self.offload, 'tiered', False))
+        if tiered:
+            tier_row = self._tier_placement['tier_of'][moe_li]
+            owner = None
+        else:
+            owner = self.offload.cache.owner_slot[moe_li]
+            tier_row = None
         for j, it in enumerate(batch):
             eid = int(it[0])
-            if owner[eid] >= 0:
+            if (int(tier_row[eid]) == TIER_T1) if tiered else (owner[eid] >= 0):
                 continue
             r = int(it[2])
             g = combos[r]
@@ -3015,8 +3379,15 @@ class NemoChonkEngine:
         moe_li = self.scan['layer_to_moe'][lay['L']]
         rates = self.scan['rates_of_layer'][moe_li]
         combos = self.scan['combos']
-        cache = self.offload.cache
-        owner = cache.owner_slot[moe_li]
+        tiered = bool(getattr(self.offload, 'tiered', False))
+        if tiered:
+            pl = self._tier_placement
+            tier_row = pl['tier_of'][moe_li]
+            cache = None; owner = None
+        else:
+            cache = self.offload.cache
+            owner = cache.owner_slot[moe_li]
+            tier_row = None
         # Deterministic batches depend only on active experts/counts, never on
         # cache residency: mixing resident cache slots and cold ring slots must
         # not change rocBLAS shapes or FP accumulation order across runs.
@@ -3030,7 +3401,10 @@ class NemoChonkEngine:
             bmax = min(self._pf_bmax, max(1, 4096 // max(1, mc)))
             batches.append((active[i:i + bmax], mc))
             i += bmax
-        n_res = sum(1 for it in active if owner[it[0]] >= 0)
+        if tiered:
+            n_res = sum(1 for it in active if int(tier_row[it[0]]) == TIER_T1)
+        else:
+            n_res = sum(1 for it in active if owner[it[0]] >= 0)
         st = getattr(self, '_pf_stats', None)
         if st is not None:
             st['active'] += len(active)
@@ -3047,17 +3421,28 @@ class NemoChonkEngine:
         gemv = self.gemv[10]
         ext = self.ext
         mag7 = self.luts_u16[128]; mag10 = self.luts_u16[1024]
-        cache_base = self.offload.cache_words
-        cache_ptr = int(cache.cache.data_ptr())
         ring_ptr = int(self._pf_ring.data_ptr())
-        if cache_ptr <= ring_ptr:
-            base_tensor = cache_base
-            cache_delta_w = 0
-            ring_delta_w = (ring_ptr - cache_ptr) // 4
+        t1_bufs = None; t1_delta_w = None; t1_off_arr = None; t1_bid_arr = None
+        if tiered:
+            t1_bufs = self._tier_ctx['t1_bufs']
+            t1_off_arr = pl['t1_byte_off']; t1_bid_arr = pl['t1_buf_id']
+            cands = [b for b in t1_bufs if b is not None] + [self._pf_ring]
+            base_t = min(cands, key=lambda t: int(t.data_ptr()))
+            base_ptr = int(base_t.data_ptr())
+            base_tensor = self._pf_ring_words if base_t is self._pf_ring else base_t.view(torch.uint32)
+            ring_delta_w = (ring_ptr - base_ptr) // 4
+            t1_delta_w = [(int(b.data_ptr()) - base_ptr) // 4 for b in t1_bufs]
         else:
-            base_tensor = self._pf_ring_words
-            cache_delta_w = (cache_ptr - ring_ptr) // 4
-            ring_delta_w = 0
+            cache_base = self.offload.cache_words
+            cache_ptr = int(cache.cache.data_ptr())
+            if cache_ptr <= ring_ptr:
+                base_tensor = cache_base
+                cache_delta_w = 0
+                ring_delta_w = (ring_ptr - cache_ptr) // 4
+            else:
+                base_tensor = self._pf_ring_words
+                cache_delta_w = (cache_ptr - ring_ptr) // 4
+                ring_delta_w = 0
         def run_batch(batch, mc, ring_slot):
             B = len(batch)
             slot = self._pf_meta_slot
@@ -3069,7 +3454,17 @@ class NemoChonkEngine:
             base_b = ring_slot * self._pf_ring_slot_bytes
             for j in range(B):
                 eid = int(batch[j][0]); r = int(batch[j][2])
-                if owner[eid] >= 0:
+                if tiered:
+                    if int(tier_row[eid]) == TIER_T1:
+                        bid = int(t1_bid_arr[moe_li, eid])
+                        w1w = t1_delta_w[bid] + int(t1_off_arr[moe_li, eid]) // 4
+                        gu = int(combos[r]['gu_bytes'])
+                        mv[0, j] = eid; mv[1, j] = w1w; mv[2, j] = w1w + gu // 4
+                    else:
+                        gu = int(combos[r]['gu_bytes'])
+                        w1w = ring_delta_w + (base_b + j * self._pf_pair_stride) // 4
+                        mv[0, j] = eid; mv[1, j] = w1w; mv[2, j] = w1w + gu // 4
+                elif owner[eid] >= 0:
                     sl = int(owner[eid])
                     mv[0, j] = eid
                     mv[1, j] = int(cache.gu_word_offset(r, sl)) + cache_delta_w
@@ -3265,8 +3660,7 @@ class NemoChonkEngine:
         self._pf_release()
         self._ensure_lm_gpu()
         out = torch.empty(VOCAB, dtype=torch.float32, device=dev)
-        self.ext.int6_gemv(self.lm_payload, self.lm_scales, hidden[0].contiguous(),
-                           out, VOCAB, HIDDEN)
+        self._lm_gemv_1d(hidden[0], out)
         self.logits.copy_(out)
         self.offload_begin_prefill = False
         self.pos = T
@@ -3406,14 +3800,12 @@ class NemoChonkEngine:
                                             self.final_norm, eps)  # [T,H]
                 out_all = torch.empty((T, VOCAB), dtype=torch.float32, device=dev)
                 for _i in range(T):
-                    self.ext.int6_gemv(self.lm_payload, self.lm_scales,
-                                       hidden_all[_i].contiguous(), out_all[_i], VOCAB, HIDDEN)
+                    self._lm_gemv_1d(hidden_all[_i], out_all[_i])
                 return out_all
             hidden = self._rms_norm(self._wide_read(streams[-1:], self.readout_logit),
                                     self.final_norm, eps)
             out = torch.empty(VOCAB, dtype=torch.float32, device=dev)
-            self.ext.int6_gemv(self.lm_payload, self.lm_scales,
-                               hidden[0].contiguous(), out, VOCAB, HIDDEN)
+            self._lm_gemv_1d(hidden[0], out)
             self.logits.copy_(out)
             return self.logits.clone()
         return None
@@ -3589,14 +3981,7 @@ class NemoChonkEngine:
         mr = self._ver_mr_for(M)
         xp = self._ver_pad(hidden, mr)
         out = torch.empty((mr, VOCAB), dtype=torch.float32, device=self.dev)
-        if mr == 8:
-            self.ext.int6_gemv_mr_var(self.lm_payload, self.lm_scales, xp, out, VOCAB, HIDDEN, 8, 8, 4)
-        elif mr == 4:
-            self.ext.int6_gemv_mr_v2(self.lm_payload, self.lm_scales, xp, out, VOCAB, HIDDEN, 4, 8)
-        elif getattr(self, '_ver_tiled', False) or mr >= 8:
-            self.ext.int6_gemv_mr_tiled(self.lm_payload, self.lm_scales, xp, out, VOCAB, HIDDEN, mr)
-        else:
-            self.ext.int6_gemv_mr(self.lm_payload, self.lm_scales, xp, out, VOCAB, HIDDEN, mr)
+        self._lm_gemv_mr(xp, out, mr)
         return out[:M]
 
     def _ver_moe_stt(self, lay: dict, eid: int):
@@ -3724,10 +4109,17 @@ class NemoChonkEngine:
                     kk[t:t + 1].contiguous(), vv[t:t + 1].contiguous(),
                     k_idx[t:t + 1].contiguous(), lay['kc'], lay['vc'], lay['idxk'],
                     pos_rows[t:t + 1], int(self.kv_mode))
-                self.ext.sparse_mqa_attn_dyn(
-                    q[t].contiguous(), lay['kc'], lay['vc'],
+            if hasattr(self.ext, 'sparse_mqa_attn_batch'):
+                self.ext.sparse_mqa_attn_batch(
+                    q.contiguous(), lay['kc'], lay['vc'],
                     self._empty_f32, self._empty_f32, self._empty_u8,
-                    attn_t[t], pos_rows[t:t + 1], int(self.kv_mode))
+                    attn_t, pos_rows, M, int(self.kv_mode))
+            else:
+                for t in range(M):
+                    self.ext.sparse_mqa_attn_dyn(
+                        q[t].contiguous(), lay['kc'], lay['vc'],
+                        self._empty_f32, self._empty_f32, self._empty_u8,
+                        attn_t[t], pos_rows[t:t + 1], int(self.kv_mode))
             return self._ver_linear(lay, 'mixer.o_proj.weight', attn_t)
         self._kv_store_chunk(lay, kk, vv, k_idx, int(pos0))
         scale = float((cfg.dsa_head_dim * cfg.dsa_n_heads) ** -0.5)
@@ -3753,14 +4145,21 @@ class NemoChonkEngine:
                 keep, attn_t[t], kv_len, int(self.kv_mode))
         return self._ver_linear(lay, 'mixer.o_proj.weight', attn_t)
 
+    def _keep_tap_buf(self, *bufs):
+        # CUDA graphs capture raw pointers to tap scratch buffers.  Never free an
+        # old scratch buffer after growth: keep it alive for already-captured graphs.
+        keep = getattr(self, '_dflash_tap_keepalive', None)
+        if keep is None:
+            keep = []; self._dflash_tap_keepalive = keep
+        for b in bufs:
+            if b is not None and all(b is not k for k in keep):
+                keep.append(b)
+
     def ensure_taps_ring(self):
         ring = getattr(self, '_dflash_taps_ring', None)
         if ring is None or int(ring.shape[1]) != int(self.max_ctx):
             ring = torch.zeros((5, int(self.max_ctx), HIDDEN), dtype=torch.bfloat16, device=self.dev)
             self._dflash_taps_ring = ring
-            # tap readout scratch is allocated lazily sized to the actual batch/chunk (T)
-            self._dflash_tap_out = None
-            self._dflash_tap_norm = None
         return ring
 
     def _tap_readout_batch(self, streams: torch.Tensor) -> torch.Tensor:
@@ -3768,6 +4167,7 @@ class NemoChonkEngine:
         T = int(streams.shape[0])
         buf = getattr(self, '_dflash_tap_out', None)
         if buf is None or int(buf.shape[0]) < T:
+            self._keep_tap_buf(buf)
             buf = torch.empty((max(T, 16), HIDDEN), dtype=torch.float32, device=self.dev)
             self._dflash_tap_out = buf
         out = buf[:T]
@@ -3788,9 +4188,11 @@ class NemoChonkEngine:
         buf = getattr(self, '_dflash_tap_out', None)
         nbuf = getattr(self, '_dflash_tap_norm', None)
         if buf is None or int(buf.shape[0]) < T:
+            self._keep_tap_buf(buf)
             buf = torch.empty((max(T, 16), HIDDEN), dtype=torch.float32, device=self.dev)
             self._dflash_tap_out = buf
         if nbuf is None or int(nbuf.shape[0]) < T:
+            self._keep_tap_buf(nbuf)
             nbuf = torch.empty((max(T, 16), HIDDEN), dtype=torch.float32, device=self.dev)
             self._dflash_tap_norm = nbuf
         wout = buf[:T]; nout = nbuf[:T]
@@ -4022,16 +4424,6 @@ class NemoChonkEngine:
         rt = getattr(self, '_ver_route_trace', None)
         if rt is not None:
             rt[int(lay['L']), :M].copy_(torch.from_numpy(ids_np.copy()))
-        uniq = sorted({int(e) for e in ids_np.reshape(-1).tolist()})
-        off_map = {}
-        for ck in range(0, len(uniq), 16):
-            part = uniq[ck:ck + 16]
-            ol, _prep = self.offload.prepare_decode_layer(lay['L'], part)
-            for i, e in enumerate(part):
-                off_map[int(e)] = ol[i]
-        prep = None
-        base_cache = int(self.offload.cache_words.data_ptr())
-        n_exp = M * 10
         if '_ver_desc_t' not in lay:
             lay['_ver_desc_t'] = torch.zeros((80, 16), dtype=torch.int64).pin_memory()
             lay['_ver_desc_np'] = lay['_ver_desc_t'].numpy()
@@ -4043,15 +4435,53 @@ class NemoChonkEngine:
         h_base = self._ver_moe_h_base; x2_base = self._ver_moe_x2_base; y_base = self._ver_moe_y_base
         p1_base = self._ver_moe_p1_base; p2_base = self._ver_moe_p2_base
         p1_stride = self._ver_moe_p1_stride; p2_stride = self._ver_moe_p2_stride
-        tpl = self._expert_meta  # noqa
+        uniq = sorted({int(e) for e in ids_np.reshape(-1).tolist()})
+        tiered = bool(getattr(self.offload, 'tiered', False)
+                      and getattr(getattr(self.offload, 'source', None), 'kind', None) == 'tiered')
+        off_map = None; ptr_map = None
+        if tiered:
+            src = self.offload.source
+            moe_li = int(self.offload.layer_to_moe[int(lay['L'])])
+            base_full = int(self.offload.layout.layer_off_gu[moe_li])
+            off_w1 = self.offload.scan['off_w1'][moe_li]
+            t3buf = self.offload._t3_buf
+            stride = int(self.offload._t3_stride)
+            stream = torch.cuda.current_stream().cuda_stream
+            ptr_map = {}; t3n = 0
+            for eid in uniq:
+                r = int(self.offload.rates_of_layer[moe_li, eid])
+                g = self.offload.combos[r]
+                t, gp, dp = src.expert_ptrs(moe_li, eid)
+                if t == 2:
+                    if t3n >= int(self.offload._t3_slots):
+                        raise RuntimeError('Tier-3 verify staging overflow')
+                    nb = int(g['gu_bytes']) + int(g['dn_bytes'])
+                    dst_off = t3n * stride
+                    src.copy_range_to_gpu(t3buf, dst_off, base_full + int(off_w1[eid]),
+                                          nb, stream)
+                    gp = int(t3buf.data_ptr()) + dst_off
+                    dp = gp + int(g['gu_bytes'])
+                    t3n += 1
+                ptr_map[eid] = (int(gp), int(dp))
+        else:
+            off_map = {}
+            for ck in range(0, len(uniq), 16):
+                part = uniq[ck:ck + 16]
+                ol, _prep = self.offload.prepare_decode_layer(lay['L'], part)
+                for i, e in enumerate(part):
+                    off_map[int(e)] = ol[i]
+        base_cache = int(self.offload.cache_words.data_ptr())
         for t in range(M):
             for s in range(10):
                 rank = t * 10 + s
                 eid = int(ids_np[t, s])
                 stt = self._ver_moe_stt(lay, eid)
-                goff, doff = off_map[eid]
-                pv1_ptr = base_cache + int(goff) * 4
-                pv2_ptr = base_cache + int(doff) * 4
+                if tiered:
+                    pv1_ptr, pv2_ptr = ptr_map[eid]
+                else:
+                    goff, doff = off_map[eid]
+                    pv1_ptr = base_cache + int(goff) * 4
+                    pv2_ptr = base_cache + int(doff) * 4
                 row = arr[rank]
                 row[0] = pv1_ptr
                 row[1] = stt[8]
@@ -4186,10 +4616,10 @@ class NemoChonkEngine:
                     taps_ring[ti, pos0:pos0 + M].copy_(tapv)
                 else:
                     taps[ti].copy_(tapv)
-            if (not graph_mode) and use_gpu_moe and L == last_moe_L:
+            if (not graph_mode) and use_gpu_moe and L == last_moe_L and not getattr(self.offload, 'tiered', False):
                 self._ver_routes_all_pin.copy_(self._ver_routes_all_dev, non_blocking=True)
                 self._ver_routes_evt.record()
-        if (not graph_mode) and use_gpu_moe and last_moe_L < 0:
+        if (not graph_mode) and use_gpu_moe and last_moe_L < 0 and not getattr(self.offload, 'tiered', False):
             self._ver_routes_all_pin.copy_(self._ver_routes_all_dev, non_blocking=True)
             self._ver_routes_evt.record()
         hidden_all = torch.empty((M, HIDDEN), dtype=torch.float32, device=dev)
@@ -4211,6 +4641,8 @@ class NemoChonkEngine:
                 self._ver_gdp_bufs(lay)
         if (getattr(self, '_dflash_tap_out', None) is None or
                 int(self._dflash_tap_out.shape[0]) < 8):
+            self._keep_tap_buf(getattr(self, '_dflash_tap_out', None),
+                               getattr(self, '_dflash_tap_norm', None))
             self._dflash_tap_out = torch.empty((16, HIDDEN), dtype=torch.float32, device=self.dev)
             self._dflash_tap_norm = torch.empty((16, HIDDEN), dtype=torch.float32, device=self.dev)
         self._ver_graph_pool = torch.cuda.graph_pool_handle()
@@ -4265,6 +4697,23 @@ class NemoChonkEngine:
         self._ver_g_inputs = inputs
         return gsets
 
+    def _ver_t3_check_and_stats(self, M: int):
+        off = self.offload
+        n_moe = len(self._moe_graph_layers)
+        ids = self._ver_routes_all_np[:n_moe, :M * 10].astype(np.int64)
+        row = np.arange(n_moe, dtype=np.int64)[:, None]
+        tiers = self._tier_of_np[row, ids]
+        counts = np.bincount(tiers.ravel(), minlength=3)
+        ta = off.tier_access
+        ta[0] += int(counts[0]); ta[1] += int(counts[1]); ta[2] += int(counts[2])
+        st = off.cache.stats
+        k = int(tiers.size)
+        st['accesses'] += k; st['hits'] += int(counts[0])
+        st['misses'] += int(counts[1] + counts[2])
+        st['gpu_misses'] += int(counts[1]); st['scratch_uses'] += int(counts[2])
+        st['hit_rate'] = st['hits'] / max(1, st['accesses'])
+        return int(counts[2]) > 0
+
     def _verify_tokens_graph_call(self, inputs, pos0: int, capture_taps: bool,
                                   use_gpu_moe: bool):
         M = len(inputs)
@@ -4304,6 +4753,38 @@ class NemoChonkEngine:
         inp['pos_rows'].copy_(pp[:M], non_blocking=True)
         g['graph'].replay()
         want_taps = bool(capture_taps or getattr(self, 'capture_dflash_taps', False))
+        tiered = bool(getattr(self.offload, 'tiered', False))
+        has_t3 = bool(getattr(self, '_tier_has_t3', False))
+        if tiered and has_t3:
+            self._ver_routes_all_pin.copy_(self._ver_routes_all_dev, non_blocking=True)
+            self._ver_routes_evt.record()
+            self._ver_routes_evt.synchronize()
+            if self._ver_t3_check_and_stats(M):
+                # Tier-3 expert selected: replay exactly with host/tiered MoE path.
+                emb = self.embed_cpu[ids_t].to(dtype=torch.float32, device=self.dev)
+                streams = emb.view(M, 1, HIDDEN).expand(M, 3, HIDDEN).contiguous()
+                taps_ring = getattr(self, '_dflash_taps_ring', None)
+                if want_taps and taps_ring is None:
+                    taps_ring = self.ensure_taps_ring()
+                taps = taps_ring if (taps_ring is not None and pos0 + M <= int(taps_ring.shape[1])) else (
+                    torch.empty((5, M, HIDDEN), dtype=torch.bfloat16, device=self.dev) if want_taps else None)
+                old = getattr(self, '_ver_use_gpu_moe', True)
+                self._ver_use_gpu_moe = False
+                try:
+                    logits, hidden_all = self._verify_tokens_layers(
+                        M, pos0, streams, taps, taps_ring, False,
+                        graph_mode=False, want_taps=want_taps)
+                finally:
+                    self._ver_use_gpu_moe = old
+                self._ver_last_state = dict(pos0=pos0, inputs=list(inputs), M=M,
+                                            taps=(taps[:, pos0:pos0 + M] if (taps is not None and taps is taps_ring) else taps),
+                                            hidden=hidden_all)
+                if taps is not None:
+                    self.last_verify_taps = (taps_ring[:, pos0:pos0 + M, :]
+                                             if taps is taps_ring else taps)
+                    self.last_verify_hidden = hidden_all
+                self._ver_pending_update = None
+                return logits
         taps_ref = None
         if want_taps:
             taps_ring = getattr(self, '_dflash_taps_ring', None)
@@ -4320,7 +4801,7 @@ class NemoChonkEngine:
             lay['conv_state'] = out_c; lay['recur_state'] = out_r
             lay['_ver_gdp_old'] = (in_c, in_r)
         self._ver_gdp_saved = g['gd_bufs']
-        if use_gpu_moe:
+        if use_gpu_moe and not tiered:
             self._ver_routes_all_pin.copy_(self._ver_routes_all_dev, non_blocking=True)
             self._ver_routes_evt.record()
         self._ver_last_state = dict(pos0=pos0, inputs=list(inputs), M=M,
@@ -4328,12 +4809,14 @@ class NemoChonkEngine:
         if taps_ref is not None:
             self.last_verify_taps = taps_ref
             self.last_verify_hidden = g['hidden']
-        if use_gpu_moe:
+        if use_gpu_moe and not tiered:
             if getattr(self, '_ver_defer_update', False):
                 self._ver_pending_update = M
             else:
                 self._ver_routes_evt.synchronize()
                 self._ver_update_cache(M)
+        elif tiered:
+            self._ver_pending_update = None
         logits = g['logits'].clone()
         return logits
 
@@ -4384,7 +4867,7 @@ class NemoChonkEngine:
         logits, hidden_all = self._verify_tokens_layers(
             M, pos0, streams, taps, taps_ring, use_gpu_moe,
             graph_mode=False, want_taps=want_taps)
-        if use_gpu_moe:
+        if use_gpu_moe and not getattr(self.offload, 'tiered', False):
             if getattr(self, '_ver_defer_update', False):
                 self._ver_pending_update = M
             else:
@@ -4520,6 +5003,139 @@ class NemoChonkEngine:
         finally:
             self._pf_collect_counts = False
 
+    def _apply_prompt_cache_seed_tiered(self, C):
+        """Prompt-adaptive same-size T1 reseeding for the flat tiered store.
+
+        Each rate class has a fixed number of GPU slots (sized by model byte
+        share at load).  We pick the top prompt experts within every class and
+        swap them with any selected T2 experts of the same class, exchanging
+        their GPU and T2 byte ranges.  No layout changes/fragmentation occur."""
+        off = self.offload
+        ctx = getattr(self, '_tier_ctx', None)
+        if off is None or ctx is None:
+            return
+        pl = ctx['placement']
+        tier = pl['tier_of']
+        E = int(tier.shape[1]); L = int(tier.shape[0])
+        moe_Ls = self.scan['moe_Ls']
+        scores = np.zeros((L, E), dtype=np.float64)
+        for li, Ly in enumerate(moe_Ls):
+            if int(Ly) < C.shape[0]:
+                scores[li] = C[int(Ly)]
+        if float(scores.max()) <= 0.0:
+            return
+        tokens = float(scores.sum()) / max(1.0, 10.0 * L)
+        env_alpha = os.environ.get('WELQ_PF_PRIOR_ALPHA')
+        g = float(env_alpha) if env_alpha is not None else min(0.75, 24.0 / max(tokens, 1.0))
+        pC = scores / max(float(scores.sum()), 1e-30)
+        freq = np.asarray(ctx.get('freq', np.ones((L, E))), dtype=np.float64)
+        pF = freq / max(float(freq.sum()), 1e-30)
+        comp = (1.0 - g) * pC + g * pF
+        rates = self.scan['rates_of_layer']
+        nrates = len(self.scan['combos'])
+        # Only same-class swaps keep offsets/sizes fixed.
+        inc_list = []
+        for r in range(nrates):
+            old_rows, old_cols = np.nonzero((rates == r) & (tier == TIER_T1))
+            if old_rows.size == 0:
+                continue
+            nslots = int(old_rows.size)
+            cand_rows, cand_cols = np.nonzero((rates == r) & (tier != TIER_T3))
+            if cand_rows.size == 0:
+                continue
+            c_vals = comp[cand_rows, cand_cols]
+            c_res = (tier[cand_rows, cand_cols] == TIER_T1).astype(np.int8)
+            order = np.lexsort((cand_cols, cand_rows, -c_res, -c_vals))[:min(nslots, cand_rows.size)]
+            sel_rows = cand_rows[order]; sel_cols = cand_cols[order]
+            # Current T1 slots for this class, keyed by expert slot order.
+            res = {}
+            for li, eid in zip(old_rows.tolist(), old_cols.tolist()):
+                res[li * E + eid] = (int(pl['t1_buf_id'][li, eid]), int(pl['t1_byte_off'][li, eid]))
+            used = set()
+            incoming = []
+            for li, eid in zip(sel_rows.tolist(), sel_cols.tolist()):
+                key = li * E + eid
+                if key in res:
+                    used.add(key)
+                else:
+                    incoming.append((li, eid))
+            free_slots = []
+            for li, eid in zip(old_rows.tolist(), old_cols.tolist()):
+                key = li * E + eid
+                if key not in used:
+                    free_slots.append((li, eid, res[key][0], res[key][1]))
+            if not incoming:
+                continue
+            for (old_li, old_eid, bid, off), (new_li, new_eid) in zip(free_slots, incoming):
+                new_t2off = int(pl['t2_pair_off'][new_li, new_eid])
+                if new_t2off < 0:
+                    continue
+                g_r = self.scan['combos'][int(rates[old_li, old_eid])]
+                nb = int(g_r['gu_bytes']) + int(g_r['dn_bytes'])
+                inc_list.append(dict(old_li=old_li, old_eid=old_eid, bid=bid, off=off,
+                                     new_li=new_li, new_eid=new_eid, t2off=new_t2off, nb=nb))
+        if not inc_list:
+            self._tier_of_np = tier
+            return
+        bufs = ctx['t1_bufs']
+        t2 = ctx.get('t2_arena')
+        if t2 is None:
+            return
+        torch.cuda.current_stream().synchronize()
+        stream = torch.cuda.current_stream().cuda_stream
+        chunk_cap = 128 * 1024 * 1024
+        tmp = PinnedArena(chunk_cap)
+        try:
+            pos = 0
+            while pos < len(inc_list):
+                chunk = []
+                buf_b = 0
+                while pos < len(inc_list):
+                    it = inc_list[pos]
+                    nb_a = (it['nb'] + 15) & ~15
+                    if chunk and buf_b + nb_a > chunk_cap:
+                        break
+                    it2 = dict(it); it2['tmp_off'] = buf_b
+                    chunk.append(it2); buf_b += nb_a; pos += 1
+                # 1) old T1 slot -> pinned staging
+                for it in chunk:
+                    tmp.copy_d2h(bufs[it['bid']], it['off'], it['tmp_off'], it['nb'], stream)
+                torch.cuda.current_stream().synchronize()
+                # 2) incoming T2 expert -> GPU slot
+                for it in chunk:
+                    t2.copy_h2d(bufs[it['bid']], it['off'], it['t2off'], it['nb'], stream)
+                torch.cuda.current_stream().synchronize()
+                # 3) old T1 bytes -> vacated T2 slot + update placement
+                for it in chunk:
+                    np.copyto(t2.np[it['t2off']:it['t2off'] + it['nb']],
+                              tmp.np[it['tmp_off']:it['tmp_off'] + it['nb']])
+                    ol, oe = it['old_li'], it['old_eid']
+                    nl, ne = it['new_li'], it['new_eid']
+                    tier[ol, oe] = TIER_T2
+                    pl['t2_pair_off'][ol, oe] = it['t2off']
+                    pl['t1_buf_id'][ol, oe] = -1
+                    pl['t1_byte_off'][ol, oe] = -1
+                    tier[nl, ne] = TIER_T1
+                    pl['t2_pair_off'][nl, ne] = -1
+                    pl['t1_buf_id'][nl, ne] = it['bid']
+                    pl['t1_byte_off'][nl, ne] = it['off']
+        finally:
+            try: tmp.free()
+            except Exception: pass
+        src = self._source
+        if src is not None:
+            src.tier_of = tier
+            src.t1_buf_id = pl['t1_buf_id']
+            src.t1_off = pl['t1_byte_off']
+            src.t2_off = pl['t2_pair_off']
+        self._tier_placement = pl
+        self._tier_of_np = tier
+        self._tier_has_t3 = bool(int(pl['n_t3']) > 0)
+        if getattr(self, '_moe_graph_tables_ready', False):
+            self._refresh_tiered_expert_table()
+        if self.verbose:
+            print(f"[nemochonk.tiered] prompt reseed swaps={len(inc_list)} prior={g:.3f}", flush=True)
+
     def _apply_prompt_cache_seed(self):
         """Seed the hot expert cache from this prefill's per-layer expert counts.
 
@@ -4531,6 +5147,7 @@ class NemoChonkEngine:
         if C is None or self.offload is None or not self._offload_active:
             return
         if getattr(self.offload, 'tiered', False):
+            self._apply_prompt_cache_seed_tiered(C)
             return
         off = self.offload; cache = off.cache
         if hasattr(off, 'wait_ver_copies'):
@@ -4761,8 +5378,7 @@ class NemoChonkEngine:
         def final_fn():
             hidden = self._wide_read_norm(self._g_streams, self.readout_logit,
                                           self.final_norm, self.cfg.rms_norm_eps)
-            self.ext.int6_gemv(self.lm_payload, self.lm_scales,
-                               hidden[0].contiguous(), self.logits, VOCAB, HIDDEN)
+            self._lm_gemv_1d(hidden[0], self.logits)
             torch.max(self.logits, 0, out=(self._max_val, self._argmax_buf))
         final_graph = _cap(final_fn)
         bundle = _NemoGraphBundle(self, dense_graphs, moe_pre, final_graph,
@@ -4912,7 +5528,11 @@ class NemoChonkEngine:
             if dev.type == 'cuda':
                 torch.cuda.empty_cache()
         hidden = _rn(_wr(streams, self.readout_logit.to(dev)), self.final_norm.to(dev), cfg.rms_norm_eps)
-        lm_w = decode_int6_packed(self.lm_payload, self.lm_scales, out_device=dev).float()
+        self._ensure_lm_gpu()
+        if getattr(self, 'lm_format', 'int6') == 'int8':
+            lm_w = decode_int8_packed(self.lm_q, self.lm_scale, out_device=dev).float()
+        else:
+            lm_w = decode_int6_packed(self.lm_payload, self.lm_scales, out_device=dev).float()
         logits = F.linear(hidden[0].float(), lm_w)
         del lm_w
         if dev.type == 'cuda':
