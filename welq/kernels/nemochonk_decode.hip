@@ -2561,6 +2561,81 @@ __global__ void __launch_bounds__(1024) dsa_topk_mask_dyn_kernel(
   }
 }
 
+// Fused cutoff + ascending compact selected-index list (avoids sparse attention
+// scanning all kv_len entries at long context).
+__global__ void __launch_bounds__(1024) dsa_topk_index_dyn_kernel(
+    const float* __restrict__ scores, uint8_t* __restrict__ keep,
+    int* __restrict__ idx_out, int* __restrict__ count_out,
+    const int* __restrict__ pos_buf, int topk) {
+  __shared__ uint32_t hist[256];
+  __shared__ uint32_t s_above;
+  __shared__ int s_bin;
+  __shared__ int s_scan[1024];
+  int tid = threadIdx.x;
+  int pos = *pos_buf;
+  int kv_len = pos + 1;
+  if (kv_len <= topk) {
+    for (int i = tid; i < kv_len; i += 1024) {
+      keep[i] = (uint8_t)1;
+      idx_out[i] = i;
+    }
+    if (tid == 0) count_out[0] = kv_len;
+    return;
+  }
+  uint32_t prefix = 0u;
+  uint32_t krem = (uint32_t)topk;
+  for (int pass = 0; pass < 4; ++pass) {
+    int shift = 24 - pass * 8;
+    for (int i = tid; i < 256; i += 1024) hist[i] = 0u;
+    __syncthreads();
+    uint32_t match_hi = (pass == 0) ? 0u : (0xFFFFFFFFu << (shift + 8));
+    for (int i = tid; i < kv_len; i += 1024) {
+      uint32_t key = score_key(scores[i]);
+      if (pass == 0 || (key & match_hi) == prefix) {
+        atomicAdd(&hist[(key >> shift) & 255u], 1u);
+      }
+    }
+    __syncthreads();
+    if (tid == 0) {
+      uint32_t cum = 0u;
+      for (int bin = 255; bin >= 0; --bin) {
+        uint32_t c = hist[bin];
+        if (cum + c >= krem) { s_bin = bin; s_above = cum; break; }
+        cum += c;
+      }
+    }
+    __syncthreads();
+    prefix |= ((uint32_t)s_bin) << shift;
+    krem -= s_above;
+    __syncthreads();
+  }
+  uint32_t cutoff = prefix;
+  int chunk = (kv_len + 1023) / 1024;
+  int lo = tid * chunk;
+  int hi = lo + chunk; if (hi > kv_len) hi = kv_len;
+  int c = 0;
+  for (int i = lo; i < hi; ++i) {
+    uint32_t key = score_key(scores[i]);
+    if (key >= cutoff) ++c;
+  }
+  s_scan[tid] = c;
+  __syncthreads();
+  for (int off = 1; off < 1024; off <<= 1) {
+    int v = (tid >= off) ? s_scan[tid - off] : 0;
+    __syncthreads();
+    s_scan[tid] += v;
+    __syncthreads();
+  }
+  int base = (tid > 0) ? s_scan[tid - 1] : 0;
+  int w = base;
+  for (int i = lo; i < hi; ++i) {
+    uint32_t key = score_key(scores[i]);
+    if (key >= cutoff) { keep[i] = (uint8_t)1; idx_out[w++] = i; }
+    else keep[i] = (uint8_t)0;
+  }
+  if (tid == 0) count_out[0] = s_scan[1023];
+}
+
 template<int KVMODE>
 __global__ void __launch_bounds__(256) sparse_mqa_attn_dyn_kernel(
     const float* __restrict__ q, const void* __restrict__ kc,
@@ -2586,6 +2661,75 @@ __global__ void __launch_bounds__(256) sparse_mqa_attn_dyn_kernel(
   float l = 0.0f;
   for (int t = warp; t < kv_len; t += NW) {
     if (keep != nullptr && keep[t] == 0) continue;
+    float kk[8], vv[8];
+    float dot = 0.0f;
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) {
+      load_kv_pair<KVMODE>(kc, vc, kscale, vscale, t, d0 + i, kk[i], vv[i]);
+      dot = fmaf(qv[i], kk[i], dot);
+    }
+    #pragma unroll
+    for (int off = 16; off > 0; off >>= 1) dot += __shfl_xor(dot, off);
+    float sc = dot * scale;
+    float mn = fmaxf(m, sc);
+    float alpha = expf(m - mn);
+    float p = expf(sc - mn);
+    l = l * alpha + p;
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) acc[i] = fmaf(p, vv[i], acc[i] * alpha);
+    m = mn;
+  }
+  if (lane == 0) { s_m[warp] = m; s_l[warp] = l; }
+  #pragma unroll
+  for (int i = 0; i < 8; ++i) s_acc[warp][d0 + i] = acc[i];
+  __syncthreads();
+  if (warp == 0) {
+    float mmax = s_m[0];
+    #pragma unroll
+    for (int w = 1; w < NW; ++w) mmax = fmaxf(mmax, s_m[w]);
+    float lsum = 0.0f;
+    #pragma unroll
+    for (int w = 0; w < NW; ++w) lsum += s_l[w] * expf(s_m[w] - mmax);
+    float inv = 1.0f / (lsum + 1e-20f);
+    #pragma unroll
+    for (int i = 0; i < 8; ++i) {
+      float v = 0.0f;
+      #pragma unroll
+      for (int w = 0; w < NW; ++w) {
+        float e = expf(s_m[w] - mmax);
+        v += s_acc[w][d0 + i] * e;
+      }
+      out[h * 256 + d0 + i] = v * inv;
+    }
+  }
+}
+
+template<int KVMODE>
+__global__ void __launch_bounds__(256) sparse_mqa_attn_idx_dyn_kernel(
+    const float* __restrict__ q, const void* __restrict__ kc,
+    const void* __restrict__ vc, const float* __restrict__ kscale,
+    const float* __restrict__ vscale, const int* __restrict__ idx,
+    const int* __restrict__ count_buf, float* __restrict__ out,
+    const int* __restrict__ pos_buf) {
+  constexpr int NW = 8;
+  __shared__ float s_m[NW];
+  __shared__ float s_l[NW];
+  __shared__ float s_acc[NW][256];
+  int h = blockIdx.x;
+  int tid = threadIdx.x;
+  int warp = tid >> 5;
+  int lane = tid & 31;
+  const float scale = 0.0625f;
+  int d0 = lane * 8;
+  int n = count_buf[0];
+  float qv[8];
+  float acc[8];
+  #pragma unroll
+  for (int i = 0; i < 8; ++i) { qv[i] = q[h * 256 + d0 + i]; acc[i] = 0.0f; }
+  float m = -1e30f;
+  float l = 0.0f;
+  for (int ii = warp; ii < n; ii += NW) {
+    int t = idx[ii];
     float kk[8], vv[8];
     float dot = 0.0f;
     #pragma unroll
@@ -2685,6 +2829,35 @@ void launch_dsa_topk_mask_dyn(torch::Tensor scores, torch::Tensor keep,
   dsa_topk_mask_dyn_kernel<<<1, 1024, 0, cur_stream()>>>(
       scores.data_ptr<float>(), (uint8_t*)keep.data_ptr(),
       (const int*)pos_buf.data_ptr(), (int)topk);
+}
+void launch_dsa_topk_index_dyn(torch::Tensor scores, torch::Tensor keep,
+                               torch::Tensor idx, torch::Tensor count,
+                               torch::Tensor pos_buf, int64_t topk) {
+  dsa_topk_index_dyn_kernel<<<1, 1024, 0, cur_stream()>>>(
+      scores.data_ptr<float>(), (uint8_t*)keep.data_ptr(),
+      (int*)idx.data_ptr(), (int*)count.data_ptr(),
+      (const int*)pos_buf.data_ptr(), (int)topk);
+}
+void launch_sparse_mqa_attn_idx_dyn(torch::Tensor q, torch::Tensor kc, torch::Tensor vc,
+    torch::Tensor kscale, torch::Tensor vscale, torch::Tensor idx,
+    torch::Tensor count, torch::Tensor out, torch::Tensor pos_buf, int64_t kv_mode) {
+  const int* ip = (const int*)idx.data_ptr();
+  const int* cp = (const int*)count.data_ptr();
+  const float* ks = kscale.numel() > 0 ? kscale.data_ptr<float>() : nullptr;
+  const float* vs = vscale.numel() > 0 ? vscale.data_ptr<float>() : nullptr;
+  const int* pb = (const int*)pos_buf.data_ptr();
+  hipStream_t st = cur_stream();
+  if (kv_mode == 0) {
+    sparse_mqa_attn_idx_dyn_kernel<0><<<16, 256, 0, st>>>(q.data_ptr<float>(),
+        (const void*)kc.data_ptr(), (const void*)vc.data_ptr(), ks, vs, ip, cp,
+        out.data_ptr<float>(), pb);
+  } else if (kv_mode == 3) {
+    sparse_mqa_attn_idx_dyn_kernel<3><<<16, 256, 0, st>>>(q.data_ptr<float>(),
+        (const void*)kc.data_ptr(), (const void*)vc.data_ptr(), ks, vs, ip, cp,
+        out.data_ptr<float>(), pb);
+  } else {
+    TORCH_CHECK(false, "sparse_mqa_attn_idx_dyn supports kv_mode 0 and 3");
+  }
 }
 void launch_sparse_mqa_attn_dyn(torch::Tensor q, torch::Tensor kc, torch::Tensor vc,
     torch::Tensor kscale, torch::Tensor vscale, torch::Tensor keep,
@@ -7586,6 +7759,8 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   m.def("kv_store_decode", &launch_kv_store_decode);
   m.def("dsa_scores_dyn", &launch_dsa_scores_dyn);
   m.def("dsa_topk_mask_dyn", &launch_dsa_topk_mask_dyn);
+  m.def("dsa_topk_index_dyn", &launch_dsa_topk_index_dyn);
+  m.def("sparse_mqa_attn_idx_dyn", &launch_sparse_mqa_attn_idx_dyn);
   m.def("sparse_mqa_attn_dyn", &launch_sparse_mqa_attn_dyn);
   m.def("wide_write2", &launch_wide_write2);
   m.def("nemo_lds64_row_batched_all", &launch_nemo_lds64_row_batched_all);

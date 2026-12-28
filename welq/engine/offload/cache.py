@@ -18,7 +18,7 @@ class PerRateCache:
                  rates_of_layer: np.ndarray, cache_budget_bytes: int,
                  seed_scores: np.ndarray | None = None, device='cuda:0',
                  adaptive: bool = True, decay: float = 0.97, admit_margin: float = 0.0,
-                 scratch_per_dir: int = 8):
+                 scratch_per_dir: int = 8, rate_scores=None, slot_counts=None):
         self.ext = get_offload_ext()
         self.rate_geoms = []
         for g in rate_geoms:
@@ -59,31 +59,46 @@ class PerRateCache:
                         if rate_counts[r] > 0), default=1)
         demand_w = np.array([(float(self.rate_geoms[r]['slot_bytes']) / float(min_slot)) ** 3
                              for r in range(self.nrates)], dtype=np.float64)
-        rate_total = np.array([rate_counts[r] * demand_w[r] * self.rate_geoms[r]['slot_bytes']
-                               for r in range(self.nrates)], dtype=np.float64)
+        if rate_scores is not None:
+            rs = np.asarray(rate_scores, dtype=np.float64).reshape(-1)
+            assert rs.size == self.nrates, (rs.size, self.nrates)
+            rs = np.where(np.isfinite(rs) & (rs > 0), rs, 0.0)
+            rate_total = np.array([rs[r] * self.rate_geoms[r]['slot_bytes']
+                                   for r in range(self.nrates)], dtype=np.float64)
+        else:
+            rate_total = np.array([rate_counts[r] * demand_w[r] * self.rate_geoms[r]['slot_bytes']
+                                   for r in range(self.nrates)], dtype=np.float64)
         tot = float(rate_total.sum()) or 1.0
         self.n_slots = np.zeros(self.nrates, dtype=np.int64)
-        # fractional allocation with largest-remainder / one-slot minimum if possible
-        for r in range(self.nrates):
-            if rate_counts[r] == 0:
-                continue
-            want = avail * (rate_total[r] / tot)
-            self.n_slots[r] = int(math.floor(want / self.rate_geoms[r]['slot_bytes']))
-            if self.n_slots[r] == 0 and avail >= self.rate_geoms[r]['slot_bytes']:
-                self.n_slots[r] = 1
-        # greedily add slots while budget remains (cheapest-first gives max capacity)
-        used = int(sum(self.n_slots[r] * self.rate_geoms[r]['slot_bytes'] for r in range(self.nrates)))
-        order = sorted([r for r in range(self.nrates) if rate_counts[r] > 0],
-                       key=lambda r: self.rate_geoms[r]['slot_bytes'])
-        changed = True
-        while changed:
-            changed = False
-            for r in order:
-                sb = self.rate_geoms[r]['slot_bytes']
-                if used + sb <= avail and self.n_slots[r] < rate_counts[r]:
-                    self.n_slots[r] += 1
-                    used += sb
-                    changed = True
+        if slot_counts is not None:
+            sc = np.asarray(slot_counts, dtype=np.int64).reshape(-1)
+            assert sc.size == self.nrates, (sc.size, self.nrates)
+            self.n_slots = np.minimum(sc, rate_counts)
+            used = int(sum(self.n_slots[r] * self.rate_geoms[r]['slot_bytes'] for r in range(self.nrates)))
+            if used > avail:
+                raise ValueError(f'explicit slot counts use {used} > avail {avail}')
+        else:
+            # fractional allocation with largest-remainder / one-slot minimum if possible
+            for r in range(self.nrates):
+                if rate_counts[r] == 0:
+                    continue
+                want = avail * (rate_total[r] / tot)
+                self.n_slots[r] = int(math.floor(want / self.rate_geoms[r]['slot_bytes']))
+                if self.n_slots[r] == 0 and avail >= self.rate_geoms[r]['slot_bytes']:
+                    self.n_slots[r] = 1
+            # greedily add slots while budget remains (cheapest-first gives max capacity)
+            used = int(sum(self.n_slots[r] * self.rate_geoms[r]['slot_bytes'] for r in range(self.nrates)))
+            order = sorted([r for r in range(self.nrates) if rate_counts[r] > 0],
+                           key=lambda r: self.rate_geoms[r]['slot_bytes'])
+            changed = True
+            while changed:
+                changed = False
+                for r in order:
+                    sb = self.rate_geoms[r]['slot_bytes']
+                    if used + sb <= avail and self.n_slots[r] < rate_counts[r]:
+                        self.n_slots[r] += 1
+                        used += sb
+                        changed = True
         self.pool_base = [0] * self.nrates
         cur = self.scratch_region
         cur = (cur + 4095) & ~4095

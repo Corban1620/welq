@@ -103,21 +103,37 @@ def _install_host_verify_fix(eng):
         stream = torch.cuda.current_stream().cuda_stream
         idx_map = {}
         ncopy = 0
+        gu_ptr = {}; dn_ptr = {}
+        gu_base = int(gu_buf.data_ptr()); dn_base = int(dn_buf.data_ptr())
+        tiered = bool(getattr(self.offload, 'tiered', False))
         for i, eid in enumerate(uniq):
             idx_map[eid] = i
             r = int(self.offload.rates_of_layer[moe_li, eid])
             g = self.offload.combos[r]
-            src_u = self.offload._src_off(moe_li, eid, 'w1')
-            src_d = self.offload._src_off(moe_li, eid, 'w2')
-            self.offload.source.copy_range_to_gpu(gu_buf, i * gu_stride, src_u,
-                                                  int(g['gu_bytes']), stream)
-            self.offload.source.copy_range_to_gpu(dn_buf, i * dn_stride, src_d,
-                                                  int(g['dn_bytes']), stream)
-            ncopy += 2
-            if ncopy >= 4:
-                torch.cuda.current_stream().synchronize(); ncopy = 0
-        torch.cuda.current_stream().synchronize()
-        gu_base = int(gu_buf.data_ptr()); dn_base = int(dn_buf.data_ptr())
+            if tiered:
+                t, gp, dp = self.offload.source.expert_ptrs(moe_li, eid)
+                if t == 2:
+                    src_u = self.offload._src_off(moe_li, eid, 'w1')
+                    src_d = self.offload._src_off(moe_li, eid, 'w2')
+                    self.offload.source.copy_range_to_gpu(gu_buf, i * gu_stride, src_u,
+                                                          int(g['gu_bytes']), stream)
+                    self.offload.source.copy_range_to_gpu(dn_buf, i * dn_stride, src_d,
+                                                          int(g['dn_bytes']), stream)
+                    gp = gu_base + i * gu_stride; dp = dn_base + i * dn_stride
+                    ncopy += 2
+                gu_ptr[eid] = gp; dn_ptr[eid] = dp
+            else:
+                src_u = self.offload._src_off(moe_li, eid, 'w1')
+                src_d = self.offload._src_off(moe_li, eid, 'w2')
+                self.offload.source.copy_range_to_gpu(gu_buf, i * gu_stride, src_u,
+                                                      int(g['gu_bytes']), stream)
+                self.offload.source.copy_range_to_gpu(dn_buf, i * dn_stride, src_d,
+                                                      int(g['dn_bytes']), stream)
+                ncopy += 2
+                if ncopy >= 4:
+                    torch.cuda.current_stream().synchronize(); ncopy = 0
+        if ncopy:
+            torch.cuda.current_stream().synchronize()
         n_exp = M * 10
         if '_ver_desc_t' not in lay:
             lay['_ver_desc_t'] = torch.zeros((80, 16), dtype=torch.int64).pin_memory()
@@ -134,8 +150,11 @@ def _install_host_verify_fix(eng):
                 rank = t * 10 + s
                 eid = int(ids_np[t, s]); idx = idx_map[eid]
                 stt = self._ver_moe_stt(lay, eid)
-                pv1_ptr = gu_base + idx * gu_stride
-                pv2_ptr = dn_base + idx * dn_stride
+                if tiered:
+                    pv1_ptr = gu_ptr[eid]; pv2_ptr = dn_ptr[eid]
+                else:
+                    pv1_ptr = gu_base + idx * gu_stride
+                    pv2_ptr = dn_base + idx * dn_stride
                 row = arr[rank]
                 row[0] = pv1_ptr
                 row[1] = stt[8]
@@ -240,7 +259,7 @@ class NemoChonkDFlashSession:
         return self.prefill_cached(ids, sample=False, **kw)
 
     def _finish_round(self, inputs, pos0, P, bonus, lookup, acc, drafted, draft_ms,
-                      verify_ms, step_ms, suffix_source, sampled, conf=1.0):
+                      verify_ms, step_ms, suffix_source, sampled, conf=1.0, sample_ms=0.0):
         emitted = inputs[:P]
         if self.lookup is not None:
             self.lookup.update_round(accepted=int(acc), proposed=int(drafted))
@@ -249,11 +268,24 @@ class NemoChonkDFlashSession:
         self.pos = pos0 + P
         self.pending = int(bonus)
         self._seq.extend(emitted)
+        lk = self.lookup.stats() if self.lookup is not None else {}
+        lr = int(lk.get('rounds', 0)); lh = int(lk.get('copy_hits', 0))
         rec = dict(accepted_drafts=int(acc), emitted=len(emitted), bonus=int(bonus),
                    K_drafted=int(drafted), M=len(inputs), rows_round=P, conf=float(conf),
                    draft_ms=round(float(draft_ms), 4), verify_ms=round(float(verify_ms), 4),
-                   step_ms=round(float(step_ms), 4),
-                   tau=len(emitted), sampled=bool(sampled), suffix_source=suffix_source)
+                   sample_ms=round(float(sample_ms), 4), step_ms=round(float(step_ms), 4),
+                   tau=len(emitted), sampled=bool(sampled), suffix_source=suffix_source,
+                   lookup_rounds=lr, lookup_copy_hits=lh, lookup_misses=max(0, lr - lh),
+                   lookup_accepted=int(lk.get('accepted', 0)),
+                   lookup_calls=int(lk.get('lookup_calls', 0)))
+        off = getattr(self.eng, 'offload', None)
+        if off is not None:
+            cs = off.cache.stats
+            rec['cache_hits'] = int(cs.get('hits', 0))
+            rec['cache_misses'] = int(cs.get('misses', 0))
+        if off is not None and hasattr(off, 'tier_access'):
+            ta = off.tier_access
+            rec['tier_access'] = [int(ta[0]), int(ta[1]), int(ta[2])]
         self.stats.append(rec)
         return emitted, rec
 
@@ -337,6 +369,7 @@ class NemoChonkDFlashSession:
         tv = time.perf_counter()
         rows = self.eng.verify_tokens(inputs, pos0, return_all=True, capture_taps=True)
         verify_ms = (time.perf_counter() - tv) * 1000.0
+        tsample = time.perf_counter()
         p = _filtered_probs_rows(rows, temperature, top_p, top_k, min_p)
         us = torch.rand(K + 1, generator=generator, device=generator.device if generator is not None else p.device).tolist()
         accepted = 0; bonus = None; rejected = False
@@ -385,9 +418,11 @@ class NemoChonkDFlashSession:
             P = accepted + 1
         else:
             P = K + 1
+        sample_ms = (time.perf_counter() - tsample) * 1000.0
         self.eng.rollback_verify(inputs, pos0, P, snap)
         return self._finish_round(inputs, pos0, P, bonus, None, accepted, K, draft_ms,
-                                  verify_ms, (time.perf_counter() - t0) * 1000.0, suffix, True)
+                                  verify_ms, (time.perf_counter() - t0) * 1000.0, suffix, True,
+                                  sample_ms=sample_ms)
 
 
 __all__ = ['NemoChonkDFlashSession']

@@ -33,8 +33,8 @@ class OffloadConfig:
 
 
 def add_offload_args(ap):
-    ap.add_argument('--offload', choices=['none', 'auto', 'hybrid', 'pcie', 'disk'], default='auto',
-                    help='Expert offload mode: none=full VRAM fast path, auto/pcie/hybrid/disk')
+    ap.add_argument('--offload', choices=['none', 'auto', 'hybrid', 'pcie', 'disk', 'tiered'], default='auto',
+                    help='Expert offload mode: none=full VRAM, auto/pcie/hybrid/disk/tiered')
     ap.add_argument('--vram-budget-gb', type=float, default=None,
                     help='VRAM budget in GiB for --offload (auto selects none if model fits)')
     ap.add_argument('--ram-budget-gb', type=float, default=None,

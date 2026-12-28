@@ -31,9 +31,12 @@ import torch.nn.functional as F
 from safetensors import safe_open
 
 from welq.codebooks.col256 import build_lut
-from welq.engine.offload.arena import LayerLayout, HostArena, DiskPackWriter
+from welq.engine.offload.arena import LayerLayout, HostArena, DiskPackWriter, PinnedArena
 from welq.engine.offload.backend import RamExpertSource, DiskExpertSource
 from welq.engine.offload.cache import PerRateCache
+from welq.engine.offload.nemochonk_tiered import (
+    load_expert_freq, build_tier_partition, check_tiered_pack, TieredPackWriter,
+    TieredExpertSource, TieredLayerWriter, write_tiered_pack_meta, TIER_T1, TIER_T2, TIER_T3)
 from welq.quant.moe_quant import deterministic_signs, choose_blk, had_cols_block, had_rows_block
 from welq.quant.nemochonk_packed import (
     decode_int6_packed,
@@ -163,8 +166,9 @@ class _NemoExpertSource:
 class NemoChonkOffload:
     """Adaptive per-(rate1,rate2) GPU cache over a host arena / Tier-3 disk expert store."""
 
-    def __init__(self, cfg, mode: str, scan: dict, layout: LayerLayout, source: _NemoExpertSource,
-                 base_reserved_bytes: int, verbose: bool = False):
+    def __init__(self, cfg, mode: str, scan: dict, layout: LayerLayout, source,
+                 base_reserved_bytes: int, verbose: bool = False, cache=None,
+                 skip_preload: bool = False):
         self.cfg = cfg
         self.mode = mode
         self.scan = scan
@@ -201,11 +205,14 @@ class NemoChonkOffload:
         nemo_decay = float(os.environ.get('WELQ_NEMO_CACHE_DECAY', '1.0'))
         if abs(float(cfg.decay) - 0.97) > 1e-9:
             nemo_decay = float(cfg.decay)
-        self.cache = PerRateCache(
-            self.combos, self.n_layers, self.n_experts, self.rates_of_layer,
-            cache_budget, seed_scores=scan['seed_scores'], device=self.device,
-            adaptive=(self.policy != 'static'), decay=nemo_decay, admit_margin=cfg.admit_margin,
-            scratch_per_dir=16)
+        if cache is not None:
+            self.cache = cache
+        else:
+            self.cache = PerRateCache(
+                self.combos, self.n_layers, self.n_experts, self.rates_of_layer,
+                cache_budget, seed_scores=scan['seed_scores'], device=self.device,
+                adaptive=(self.policy != 'static'), decay=nemo_decay, admit_margin=cfg.admit_margin,
+                scratch_per_dir=16)
         self.cache.min_admit_score = float(os.environ.get('WELQ_NEMO_MIN_ADMIT', '2.0'))
         self.copy_stream = torch.cuda.Stream()
         self.copy_event = torch.cuda.Event()
@@ -228,11 +235,19 @@ class NemoChonkOffload:
         self._pending_slots = set()
         self._cur_copy_slots = []
         self._ver_copy_version = 0
-        self._preload_seed_slots()
+        self.tiered = bool(getattr(source, 'kind', None) == 'tiered')
+        self._t3_stride = max((int(c['gu_bytes']) + int(c['dn_bytes']) for c in self.combos), default=0)
+        self._t3_slots = 16
+        self._t3_buf = (torch.empty((self._t3_slots, max(1, self._t3_stride)), dtype=torch.uint8,
+                                    device=self.device) if self.tiered else None)
+        if not bool(skip_preload):
+            self._preload_seed_slots()
+        self.preloaded_slots = 0 if bool(skip_preload) else getattr(self, 'preloaded_slots', 0)
         self.stats = dict(mode=self.mode, policy=self.policy, budget_bytes=self.budget_bytes,
                           base_reserved_bytes=self.base_reserved_bytes,
                           cache_bytes=int(self.cache.total_bytes),
                           cache_fraction=round(self.cache.total_bytes / float(layout.total_bytes), 4))
+        self.tier_access = [0, 0, 0]
         if verbose:
             print(f'[nemochonk.offload] mode={self.mode} policy={self.policy} '
                   f'budget={self.budget_bytes/2**30:.2f}GiB base={self.base_reserved_bytes/2**30:.2f}GiB '
@@ -242,6 +257,62 @@ class NemoChonkOffload:
         if direction == 'w1':
             return int(self.layout.layer_off_gu[moe_li] + int(self.off_w1[moe_li][eid]))
         return int(self.layout.layer_off_dn[moe_li] + int(self.off_w2[moe_li][eid]))
+
+    def resolve_decode_ptrs(self, moe_li: int, ids_np):
+        """Tiered fast path: absolute w1/w2 pointers for graph-mode HashSet descriptors.
+
+        T1 -> GPU cache slot, T2 -> pinned host arena pointer (direct UVA read),
+        T3 -> async O_DIRECT fetch into the one-token GPU staging buffer.
+        """
+        src = self.source
+        if not self.tiered:
+            gu_w, dn_w, _p = self.prepare_decode_layer_fast(self._layer_from_moe(moe_li),
+                                                            np.asarray(ids_np, dtype=np.int64))
+            base = int(self.cache.cache.data_ptr())
+            return (base + gu_w.astype(np.int64) * 4, base + dn_w.astype(np.int64) * 4,
+                    np.zeros(len(ids_np), dtype=np.int8))
+        ids = [int(x) for x in np.asarray(ids_np).reshape(-1).tolist()]
+        n = len(ids)
+        p1 = np.empty(n, dtype=np.int64); p2 = np.empty(n, dtype=np.int64)
+        tiers = np.empty(n, dtype=np.int8)
+        if not hasattr(self, 'tier_access'):
+            self.tier_access = [0, 0, 0]
+        cache = self.cache; rates = self.rates_of_layer[moe_li]
+        st = cache.stats
+        t3n = 0
+        stream = torch.cuda.current_stream().cuda_stream
+        off_w1 = self.scan['off_w1'][moe_li]
+        base_full = int(self.layout.layer_off_gu[moe_li])
+        for i, eid in enumerate(ids):
+            r = int(rates[eid]); g = self.combos[r]
+            t, gp, dp = src.expert_ptrs(moe_li, eid)
+            if t == 2:
+                nb = int(g['gu_bytes']) + int(g['dn_bytes'])
+                slot = t3n % self._t3_slots; t3n += 1
+                dst_off = slot * self._t3_stride
+                src.copy_range_to_gpu(self._t3_buf, dst_off,
+                                      base_full + int(off_w1[eid]), nb, stream)
+                gp = int(self._t3_buf.data_ptr()) + dst_off
+                dp = gp + int(g['gu_bytes'])
+            tiers[i] = t; p1[i] = gp; p2[i] = dp
+            self.tier_access[int(t)] += 1
+            st['accesses'] += 1
+            if t == 0:
+                st['hits'] += 1; cache.rate_stats[r]['hits'] += 1
+            else:
+                st['misses'] += 1; cache.rate_stats[r]['misses'] += 1
+                if t == 1: st['gpu_misses'] += 1
+                else: st['scratch_uses'] += 1
+            cache.rate_stats[r]['accesses'] += 1
+        st['hit_rate'] = st['hits'] / max(1, st['accesses'])
+        return p1, p2, tiers
+
+    def _layer_from_moe(self, moe_li: int) -> int:
+        inv = getattr(self, '_moe_to_layer', None)
+        if inv is None:
+            inv = {int(v): int(k) for k, v in self.scan['layer_to_moe'].items()}
+            self._moe_to_layer = inv
+        return int(inv[int(moe_li)])
 
     def _preload_seed_slots(self):
         st = torch.cuda.current_stream().cuda_stream
@@ -543,8 +614,13 @@ class NemoChonkOffload:
         s['n_hits'] = hits
         s['n_misses'] = misses
         s['adaptive_hit_pct'] = round(100.0 * hits / max(1, hits + misses), 3)
-        s['source_bytes'] = int(getattr(self.source.inner, 'n_bytes', 0) or 0)
-        s['source_reads'] = int(getattr(self.source.inner, 'n_reads', 0) or 0)
+        si = getattr(self.source, 'inner', None)
+        s['source_bytes'] = int(getattr(si if si is not None else self.source, 'n_bytes', 0) or 0)
+        s['source_reads'] = int(getattr(si if si is not None else self.source, 'n_reads', 0) or 0)
+        if getattr(self, 'tiered', False):
+            s['tier_reads'] = [int(x) for x in getattr(self.source, 'tier_reads', [0, 0, 0])]
+            s['tier_bytes'] = [int(x) for x in getattr(self.source, 'tier_bytes', [0, 0, 0])]
+            s['tier_access'] = [int(x) for x in getattr(self, 'tier_access', [0, 0, 0])]
         return s
 
     def close(self):
@@ -592,13 +668,14 @@ class NemoChonkEngine:
                                             engram_direct_io, offload_experts,
                                             offload_admit_margin, offload_policy)
         req_mode = str(offload or 'none').lower()
-        if req_mode not in ('none', 'auto', 'hybrid', 'pcie', 'disk'):
+        if req_mode not in ('none', 'auto', 'hybrid', 'pcie', 'disk', 'tiered'):
             raise ValueError(f'unsupported offload mode {offload!r}')
         self.offload_mode = req_mode
         self.offload = None
         self._source = None
         self._arena = None
         self._store = None
+        self._tier_ctx = None
         self.ext = get_nemochonk_ext(kernel_build_dir or build_dir)
         gemv_root = Path(gemv_build_root) if gemv_build_root else Path(
             os.environ.get('WELQ_GEMV_BUILD_DIR', str(ROOT / '.welq_build' / 'nemochonk_gemv')))
@@ -633,6 +710,8 @@ class NemoChonkEngine:
         self.dequant_scratch = torch.empty(12288 * 3072 + 1024, dtype=torch.float16, device=self.dev)
         self.sa_scores = torch.empty(self.max_ctx, dtype=torch.float32, device=self.dev)
         self.sa_keep = torch.empty(self.max_ctx, dtype=torch.uint8, device=self.dev)
+        self.sa_idx = torch.empty(self.max_ctx, dtype=torch.int32, device=self.dev)
+        self.sa_count = torch.zeros(1, dtype=torch.int32, device=self.dev)
         self.attn_buf = torch.empty(4096, dtype=torch.float32, device=self.dev)
         self.out_expert = torch.empty(8 * 4096, dtype=torch.float32, device=self.dev)
         self.out_expert2 = torch.empty(8 * 4096, dtype=torch.float32, device=self.dev)
@@ -703,6 +782,8 @@ class NemoChonkEngine:
                     self._store = None
                 else:
                     self._store = DiskPackWriter(self.scan['layout'], exp_path)
+            elif self.offload_mode == 'tiered':
+                self._setup_tiered_before_layers(verbose=verbose)
             else:
                 if ram_b is not None and n_expert_bytes > ram_b:
                     raise RuntimeError(f'expert arena {n_expert_bytes/2**30:.2f} GiB > --ram-budget-gb '
@@ -737,26 +818,52 @@ class NemoChonkEngine:
         gc.collect(); torch.cuda.synchronize(); torch.cuda.empty_cache()
         if self._offload_active:
             layout = self.scan['layout']
-            if self.offload_mode == 'disk':
-                src = _NemoExpertSource('disk', self.scan['experts_path'],
-                                        max_chunk_bytes=max(max(c['gu_bytes'] for c in self.scan['combos']),
-                                                            max(c['dn_bytes'] for c in self.scan['combos'])))
-            else:
-                if isinstance(self._arena, HostArena):
-                    src = _NemoExpertSource('pinned', self._arena,
-                                            max_chunk_bytes=layout.max_layer_bytes)
-                else:
-                    src = _NemoExpertSource('pageable', self._arena,
-                                            max_chunk_bytes=layout.max_layer_bytes)
-            self._source = src
-            base_reserved = int(torch.cuda.memory_reserved())
-            try:
+            if self.offload_mode == 'tiered':
+                ctx = self._tier_ctx
+                ctx['layer_writer'].close()
+                disk_src = None
+                if ctx['placement']['n_t3'] > 0:
+                    disk_src = DiskExpertSource(ctx['pack_path'],
+                        max_chunk_bytes=max(max(int(c['gu_bytes']) + int(c['dn_bytes'])
+                                                for c in self.scan['combos']),
+                                            max(c['gu_bytes'] for c in self.scan['combos']),
+                                            max(c['dn_bytes'] for c in self.scan['combos'])),
+                        ring_slots=16)
+                src = TieredExpertSource(layout, self.scan, ctx['placement'], ctx['cache'],
+                                         ctx['t2_arena'], disk_src, verbose=verbose)
+                self._source = src
+                base_reserved = int(torch.cuda.memory_reserved())
                 self.offload = NemoChonkOffload(self._offload_cfg, self.offload_mode, self.scan,
-                                                layout, src, base_reserved, verbose=verbose)
-            except Exception:
-                if self.offload_mode == 'disk' and self._offload_cfg.vram_budget_gb is not None:
+                                                layout, src, base_reserved, verbose=verbose,
+                                                cache=ctx['cache'], skip_preload=True)
+                if verbose:
+                    pl = ctx['placement']
+                    print(f"[nemochonk.tiered] T1={pl['n_t1']}exp/{pl['bytes_t1']/2**30:.3f}GiB "
+                          f"T2={pl['n_t2']}exp/{pl['bytes_t2']/2**30:.3f}GiB "
+                          f"T3={pl['n_t3']}exp/{pl['bytes_t3']/2**30:.3f}GiB "
+                          f"RSS={_rss_gib():.2f}GiB cache={ctx['cache'].total_bytes/2**30:.3f}GiB",
+                          flush=True)
+            else:
+                if self.offload_mode == 'disk':
+                    src = _NemoExpertSource('disk', self.scan['experts_path'],
+                                            max_chunk_bytes=max(max(c['gu_bytes'] for c in self.scan['combos']),
+                                                                max(c['dn_bytes'] for c in self.scan['combos'])))
+                else:
+                    if isinstance(self._arena, HostArena):
+                        src = _NemoExpertSource('pinned', self._arena,
+                                                max_chunk_bytes=layout.max_layer_bytes)
+                    else:
+                        src = _NemoExpertSource('pageable', self._arena,
+                                                max_chunk_bytes=layout.max_layer_bytes)
+                self._source = src
+                base_reserved = int(torch.cuda.memory_reserved())
+                try:
+                    self.offload = NemoChonkOffload(self._offload_cfg, self.offload_mode, self.scan,
+                                                    layout, src, base_reserved, verbose=verbose)
+                except Exception:
+                    if self.offload_mode == 'disk' and self._offload_cfg.vram_budget_gb is not None:
+                        raise
                     raise
-                raise
             # attach prefill scratch hooks into offload for fetch_prefill_expert
             self.offload._prefill_w1_buf = self._prefill_w1_buf
             self.offload._prefill_w2_buf = self._prefill_w2_buf
@@ -872,6 +979,77 @@ class NemoChonkEngine:
                     layout=layout, off_w1=off_w1, off_w2=off_w2,
                     combo_of_layer=combo_of_layer,
                     seed_scores=np.ones((len(moe_Ls), N_EXPERTS), dtype=np.float32))
+
+    def _setup_tiered_before_layers(self, verbose=False):
+        req_freq = os.environ.get('WELQ_NEMO_FREQ') or os.environ.get('WELQ_NEMO_EXPERT_FREQ')
+        freq_path = req_freq
+        if not freq_path:
+            for cand in (self.ckpt / 'expert_freq.npy', self.ckpt.parent / 'expert_freq.npy'):
+                if Path(cand).exists():
+                    freq_path = str(cand); break
+        freq = load_expert_freq(freq_path, self.scan['moe_Ls'],
+                                n_layers=self.n_layers, n_experts=N_EXPERTS, verbose=verbose)
+        nrates = len(self.scan['combos'])
+        ft = np.asarray(freq, dtype=np.float64)
+        rate_scores = np.bincount(self.scan['rates_of_layer'].reshape(-1),
+                                  weights=ft.reshape(-1), minlength=nrates)
+        t1_env = os.environ.get('WELQ_TIER1_GIB')
+        if t1_env is not None:
+            t1_gib = float(t1_env)
+        else:
+            t1_gib = 5.5
+            if self._offload_cfg.vram_budget_gb is not None:
+                t1_gib = min(t1_gib, max(0.25, float(self._offload_cfg.vram_budget_gb) - 4.005))
+        ram_b = self._offload_cfg.ram_budget_bytes
+        if ram_b is None:
+            ram_b = int(float(os.environ.get('WELQ_TIER2_GIB', '22.0')) * 2**30)
+        # Select the global hottest experts by calibration frequency as the static T1
+        # resident set; per-combo slot counts follow exactly from that global top set.
+        combos = self.scan['combos']
+        max_gu = max((int(c['gu_bytes']) for c in combos), default=0)
+        max_dn = max((int(c['dn_bytes']) for c in combos), default=0)
+        scratch_stride = ((max_gu + max_dn + 4095) // 4096) * 4096
+        scratch_region = 33 * scratch_stride
+        avail = max(0, int(t1_gib * 2**30) - scratch_region)
+        slot_sizes = [((int(c['gu_bytes']) + int(c['dn_bytes']) + 7) // 8) * 8 for c in combos]
+        rates_flat = self.scan['rates_of_layer'].reshape(-1)
+        order = np.lexsort((np.arange(rates_flat.size), -ft.reshape(-1)))
+        slot_counts = np.zeros(nrates, dtype=np.int64)
+        used = 0
+        for fi in order.tolist():
+            r = int(rates_flat[fi]); sz = slot_sizes[r]
+            if used + sz <= avail:
+                slot_counts[r] += 1; used += sz
+        cache = PerRateCache(
+            self.scan['combos'], len(self.scan['moe_Ls']), N_EXPERTS,
+            self.scan['rates_of_layer'], int(t1_gib * 2**30),
+            seed_scores=freq, device=self.dev, adaptive=False, decay=1.0,
+            admit_margin=0.0, scratch_per_dir=16, rate_scores=rate_scores,
+            slot_counts=slot_counts)
+        placement = build_tier_partition(self.scan, cache, freq, int(ram_b))
+        t2_arena = PinnedArena(int(placement['t2_total_bytes'])) if placement['n_t2'] > 0 else None
+        layout = self.scan['layout']
+        pack_path = self._offload_cfg.experts_path or os.environ.get('WELQ_OFFLOAD_EXPERTS')
+        if not pack_path:
+            pack_path = str(Path.cwd() / f'welq_nemochonk_tier3_{self.ckpt.name}.experts')
+        pack_path = Path(pack_path)
+        if placement['n_t3'] == 0:
+            writer = None
+        elif check_tiered_pack(pack_path, layout, placement['tier_of']):
+            writer = None
+        else:
+            writer = TieredPackWriter(pack_path, layout.total_bytes)
+        ctx = dict(freq=freq, placement=placement, cache=cache, t2_arena=t2_arena,
+                   pack_path=pack_path, writer=writer)
+        self._tier_ctx = ctx
+        ctx['layer_writer'] = TieredLayerWriter(self, placement, cache, t2_arena, pack_path,
+                                                writer if writer is not None else None)
+        if verbose:
+            pl = placement
+            print(f"[nemochonk.tiered] setup T1={pl['n_t1']}exp/{pl['bytes_t1']/2**30:.3f}GiB "
+                  f"T2={pl['n_t2']}exp/{pl['bytes_t2']/2**30:.3f}GiB(T2cap={ram_b/2**30:.2f}) "
+                  f"T3={pl['n_t3']}exp/{pl['bytes_t3']/2**30:.3f}GiB pack={pack_path} "
+                  f"reuse={writer is None}", flush=True)
 
     # --------------------------------------------------------------- loading
     def _load_nonlayer(self):
@@ -1058,23 +1236,26 @@ class NemoChonkEngine:
                 for k in [k for k in list(exp.keys()) if k.startswith('_pk_')]:
                     del exp[k]
                 return exp
-            # assemble one interleaved per-expert layer blob [w1||w2] and write flat
-            total = int(self.scan['layout'].layer_spans[mi][0])
-            blob = np.empty(total, dtype=np.uint8)
-            for d in ('w1', 'w2'):
-                groups = expert_groups[d]
-                offs = self.scan['off_w1' if d == 'w1' else 'off_w2'][mi]
-                for rate_s, grp in groups.items():
-                    E = len(grp['expert_ids'])
-                    pk_perm = exp[f'_pk_{d}_{rate_s}']
-                    arr = pk_perm.view(torch.uint8).reshape(E, -1).numpy()
-                    for j, eid in enumerate(grp['expert_ids']):
-                        o = int(offs[eid])
-                        blob[o:o + arr.shape[1]] = arr[j]
-            if self._store is not None:
-                self._store.write_layer_blob(mi, blob)
-            elif self._arena is not None:
-                self._arena.write_layer_blob(mi, blob)
+            if self.offload_mode == 'tiered' and self._tier_ctx is not None:
+                self._tier_ctx['layer_writer'].write_groups(mi, exp)
+            else:
+                # assemble one interleaved per-expert layer blob [w1||w2] and write flat
+                total = int(self.scan['layout'].layer_spans[mi][0])
+                blob = np.empty(total, dtype=np.uint8)
+                for d in ('w1', 'w2'):
+                    groups = expert_groups[d]
+                    offs = self.scan['off_w1' if d == 'w1' else 'off_w2'][mi]
+                    for rate_s, grp in groups.items():
+                        E = len(grp['expert_ids'])
+                        pk_perm = exp[f'_pk_{d}_{rate_s}']
+                        arr = pk_perm.view(torch.uint8).reshape(E, -1).numpy()
+                        for j, eid in enumerate(grp['expert_ids']):
+                            o = int(offs[eid])
+                            blob[o:o + arr.shape[1]] = arr[j]
+                if self._store is not None:
+                    self._store.write_layer_blob(mi, blob)
+                elif self._arena is not None:
+                    self._arena.write_layer_blob(mi, blob)
             # drop temporary permuted tensors
             for k in [k for k in list(exp.keys()) if k.startswith('_pk_')]:
                 del exp[k]
@@ -1597,16 +1778,19 @@ class NemoChonkEngine:
             max_blocks = (int(self.max_ctx) + 255) // 256
             self.ext.dsa_scores_dyn(self._g_qidx, self._g_widx, lay['idxk'],
                                     self.sa_scores, self._pos_buf, max_blocks)
-            self.ext.dsa_topk_mask_dyn(self.sa_scores, self.sa_keep, self._pos_buf,
-                                       int(cfg.dsa_topk))
-            keep = self.sa_keep
+            self.ext.dsa_topk_index_dyn(self.sa_scores, self.sa_keep, self.sa_idx,
+                                        self.sa_count, self._pos_buf, int(cfg.dsa_topk))
+            self.ext.sparse_mqa_attn_idx_dyn(
+                q.contiguous(), lay['kc'], lay['vc'],
+                lay['ksc'] if lay['ksc'] is not None else self._empty_f32,
+                lay['vsc'] if lay['vsc'] is not None else self._empty_f32,
+                self.sa_idx, self.sa_count, self.attn_buf, self._pos_buf, int(self.kv_mode))
         else:
-            keep = self._empty_u8
-        self.ext.sparse_mqa_attn_dyn(
-            q.contiguous(), lay['kc'], lay['vc'],
-            lay['ksc'] if lay['ksc'] is not None else self._empty_f32,
-            lay['vsc'] if lay['vsc'] is not None else self._empty_f32,
-            keep, self.attn_buf, self._pos_buf, int(self.kv_mode))
+            self.ext.sparse_mqa_attn_dyn(
+                q.contiguous(), lay['kc'], lay['vc'],
+                lay['ksc'] if lay['ksc'] is not None else self._empty_f32,
+                lay['vsc'] if lay['vsc'] is not None else self._empty_f32,
+                self._empty_u8, self.attn_buf, self._pos_buf, int(self.kv_mode))
         return self._linear(lay, 'mixer.o_proj.weight', self.attn_buf).unsqueeze(0)
 
     def _graph_moe_pre(self, lay, long_sparse: bool = False, fuse_gather: bool = False):
@@ -1881,12 +2065,12 @@ class NemoChonkEngine:
 
     def _post_token_moe_cache_update(self):
         off = self.offload
-        cs = off.copy_stream
-        cs.wait_event(self._moe_route_ready_evt)
-        with torch.cuda.stream(cs):
-            self._moe_routes_saved_cpu.copy_(self._moe_routes_saved_dev, non_blocking=True)
-            self._moe_route_copy_evt.record(cs)
-        self._moe_route_copy_evt.synchronize()
+        # Wait for the graph(s) to finish on the compute stream, then copy the small
+        # route table directly.  Using the offload copy stream here added a large
+        # serialization penalty at long context on ROCm; default-stream sync is exact
+        # and keeps only the lm_head overlap cost.
+        torch.cuda.current_stream().synchronize()
+        self._moe_routes_saved_cpu.copy_(self._moe_routes_saved_dev)
         ids_all = self._moe_routes_saved_cpu.numpy()
         n = int(self.cfg.moe_num_experts_per_tok)
         for L in self._moe_graph_layers:
@@ -1937,6 +2121,44 @@ class NemoChonkEngine:
             raw['ffn_connection.writer.retention_logit'].float().contiguous(),
             self._g_streams, HIDDEN, float(cfg.wide_residual_max_forget))
 
+    def _graph_moe_post_tiered(self, lay, ids_np, wts_np):
+        cfg = self.cfg; eps = cfg.rms_norm_eps
+        tab = self._ensure_moe_fast_tables(lay)
+        off = self.offload
+        li = int(off.layer_to_moe[int(lay['L'])])
+        p1, p2, tiers = off.resolve_decode_ptrs(li, ids_np)
+        eids = np.asarray(ids_np, dtype=np.int64)
+        n = int(len(eids))
+        arr = tab['desc_np']
+        arr[:n] = tab['rows_tpl'][eids]
+        arr[:n, 0] = p1
+        arr[:n, 3] = tab['rank_p1'][:n]
+        arr[:n, 6] = tab['rank_h'][:n]
+        arr[:n, 8] = p2
+        arr[:n, 10] = tab['rank_x2'][:n]
+        arr[:n, 11] = tab['rank_p2'][:n]
+        arr[:n, 14] = tab['rank_y'][:n]
+        desc_cpu = tab['desc_cpu']; desc_dev = tab['desc_dev']
+        desc_dev.copy_(desc_cpu, non_blocking=True)
+        clamp = float(cfg.squared_relu_tanh_clamp_scale)
+        t7 = self.tabs_direct[128]; t10 = self.tabs_direct[1024]
+        gridn = int(getattr(self, '_moe_gridn_override', 0) or 0) or max(1, 64 // max(1, n))
+        self._moe_row_batched_all(lay, desc_dev, 0, n, 4096, 768, gridn, t7, t10)
+        self.ext.nemo_lds64_w1_epi_batched_all(desc_dev, n, 4096, clamp)
+        self.ext.prewht_batched_w2(desc_dev, n, self.signs[4096], 4096, 2048)
+        self._moe_row_batched_all(lay, desc_dev, 8, n, 768, 4096, gridn, t7, t10)
+        self.ext.nemo_lds64_w2_epi_batched_all(desc_dev, n, 768)
+        self.ext.moe_reduce_rmsnorm_batched(desc_dev, n, 768, tab['norm_w'],
+                                            self._moe_zr, float(eps), wts_np.tolist())
+        u_routed = self._linear(lay, 'ffn.routed_expert_up_proj.weight', self._moe_zr)
+        u_shared = lay['dense']['ffn.shared_w2.weight']['_out1d']
+        raw = lay['raw']
+        self.ext.wide_write2(
+            self._mid_buf, u_routed, u_shared,
+            raw['ffn_connection.writer.write_logit'].float().contiguous(),
+            raw['ffn_connection.writer.retention_logit'].float().contiguous(),
+            self._g_streams, HIDDEN, float(cfg.wide_residual_max_forget))
+
     def _graph_moe_post(self, lay):
         cfg = self.cfg; raw = lay['raw']; eps = cfg.rms_norm_eps
         self._route_pack_pin.copy_(self._route_pack_gpu, non_blocking=True)
@@ -1945,6 +2167,9 @@ class NemoChonkEngine:
         ids_np = self._route_ids_pin.numpy()
         wts_np = self._route_wts_pin.numpy()
         ids = [int(x) for x in ids_np.tolist()]
+        if self._offload_active and getattr(self.offload, 'tiered', False):
+            self._graph_moe_post_tiered(lay, ids_np, wts_np)
+            return
         if self._offload_active and len(set(ids)) == len(ids):
             self._graph_moe_post_fast(lay, ids_np, wts_np)
             return
@@ -4268,7 +4493,8 @@ class NemoChonkEngine:
             raise ValueError('empty prefill')
         if len(ids) > self.max_ctx:
             raise ValueError(f'prefill length {len(ids)} > max_ctx {self.max_ctx}')
-        seed_cache = bool(getattr(self, '_pf_seed_cache', False)) and len(ids) <= 512
+        seed_max = int(os.environ.get('WELQ_PF_SEED_MAX', '32768'))
+        seed_cache = bool(getattr(self, '_pf_seed_cache', False)) and len(ids) <= seed_max
         if seed_cache:
             self._pf_counts_acc = None
             self._pf_collect_counts = True
@@ -4303,6 +4529,8 @@ class NemoChonkEngine:
         Only changed slots are copied from the host arena."""
         C = getattr(self, '_pf_counts_acc', None)
         if C is None or self.offload is None or not self._offload_active:
+            return
+        if getattr(self.offload, 'tiered', False):
             return
         off = self.offload; cache = off.cache
         if hasattr(off, 'wait_ver_copies'):
