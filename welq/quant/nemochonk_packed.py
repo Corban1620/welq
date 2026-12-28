@@ -227,19 +227,44 @@ def read_layer_file(path):
     # assemble entries
     dense_entries = {}
     for rel, fields in dense.items():
-        di = info['dense'][rel]
-        kind = di['kind']
-        if kind == 'welq':
+        di = (info.get('dense') or {}).get(rel, {})
+        kind = str(di.get('kind', '')).lower()
+        fmt = ' '.join(str(di.get(k, '')) for k in
+                       ('format', 'quant_format', 'codec', 'dtype')).lower()
+        # Metadata-driven dispatch: actual packed fields win over a stale kind
+        # label, and accept int8 format aliases/meta tags (same as lm_head).
+        if 'packed' in fields and 'su' in fields and 'sv' in fields and 'Delta' in fields:
+            kind = 'welq'
+        elif ('q' in fields or 'weight_int8' in fields) and ('scale' in fields or 'scales' in fields):
+            kind = 'int8'
+        elif 'payload' in fields and ('scale' in fields or 'scales' in fields):
+            kind = 'int8' if 'int8' in fmt or 'int8' in kind else 'int6'
+        if kind in ('welq', 'welq4'):
+            kind = 'welq'
             e = dict(kind='welq', packed=fields['packed'], su=fields['su'], sv=fields['sv'],
                      Delta=fields['Delta'], M=int(di['M']), N=int(di['N']), k=int(di['k']),
-                     L=int(di['L']), n_lut=int(di['n_lut']), bpw=float(di['bpw']),
+                     L=int(di['L']), n_lut=int(di['n_lut']), bpw=float(di.get('bpw', 4.0)),
                      shape=list(di['shape']), bit_error_max=0.0)
-        elif kind == 'int8':
-            e = dict(kind='int8', q=fields['q'], scale=fields['scale'], shape=list(di['shape']))
-        elif kind == 'int6':
-            e = dict(kind='int6', payload=fields['payload'], scale=fields['scale'], shape=list(di['shape']))
+        elif kind == 'int8' or 'int8' in kind or ('int8' in fmt and ('q' in fields or 'payload' in fields)):
+            q = fields.get('q', fields.get('weight_int8', fields.get('payload')))
+            if q is None:
+                raise ValueError(f'missing int8 q tensor for {rel}')
+            sc = fields.get('scale', fields.get('scales'))
+            if sc is None:
+                raise ValueError(f'missing int8 scale tensor for {rel}')
+            shape = list(di.get('shape') or list(q.shape))
+            e = dict(kind='int8', q=q, scale=sc, shape=shape)
+        elif kind == 'int6' or 'int6' in kind:
+            payload = fields.get('payload')
+            if payload is None:
+                raise ValueError(f'missing int6 payload tensor for {rel}')
+            sc = fields.get('scale', fields.get('scales'))
+            if sc is None:
+                raise ValueError(f'missing int6 scale tensor for {rel}')
+            shape = list(di.get('shape') or [int(payload.shape[0]), int(payload.shape[1]) * 8 // 6])
+            e = dict(kind='int6', payload=payload, scale=sc, shape=shape)
         else:
-            raise ValueError(kind)
+            raise ValueError(kind or rel)
         dense_entries[rel] = e
     expert_groups = {'w1': {}, 'w2': {}}
     for direction in ('w1', 'w2'):

@@ -102,6 +102,98 @@ def _rss_gib() -> float:
         return 0.0
 
 
+# Fixed non-routed trunk GPU footprints for the exp157/2.80/3.00 reference spine
+# (frozen v146 WELQ4/INT8/INT6 dense spine + INT6 lm_head).  Dynamic T1 sizing
+# reserves any positive delta over these baselines so dense8 + lm8 tiers keep the
+# same peak VRAM envelope.
+_DENSE_GPU_BASELINE_BYTES = 1_944_815_104
+_LM_GPU_BASELINE_BYTES = 604_504_064
+
+
+def _dense_entry_gpu_bytes(di: dict) -> int:
+    """Estimate on-GPU bytes of one dense metadata entry (no tensor load)."""
+    kind = str(di.get('kind', '')).lower()
+    fmt = ' '.join(str(di.get(k, '')) for k in
+                   ('format', 'quant_format', 'codec', 'dtype')).lower()
+    sh = di.get('shape')
+    if sh is not None and len(sh) >= 2:
+        M, N = int(sh[0]), int(sh[1])
+        if 'int8' in kind or 'int8' in fmt or kind in ('int8_row', 'int8_row_symmetric'):
+            if 'int6' not in kind and 'int6' not in fmt:
+                return M * N + 2 * M
+        if 'int6' in kind or 'int6' in fmt:
+            return M * N * 6 // 8 + 2 * M
+        if kind in ('welq', 'welq4') and int(di.get('stored_bytes', 0)) > 0:
+            # stored: packed + fp16 su/sv + 4B Delta; GPU keeps fp32 su/sv.
+            return int(di['stored_bytes']) + 2 * (M + N) - 4
+    return int(di.get('stored_bytes', 0))
+
+
+def _dense_gpu_bytes_from_infos(layer_infos: list) -> int:
+    total = 0
+    for info in layer_infos or []:
+        for di in (info.get('dense') or {}).values():
+            total += _dense_entry_gpu_bytes(di)
+    return int(total)
+
+
+def _dense_gpu_bytes_from_files(layer_paths) -> int:
+    """Exact on-GPU dense spine bytes from safetensors headers (no tensor load)."""
+    total = 0
+    for path in layer_paths or []:
+        try:
+            with safe_open(str(path), framework='pt', device='cpu') as f:
+                grp = {}
+                for k in list(f.keys()):
+                    if not k.startswith('dense::'):
+                        continue
+                    rel, _, fld = k[len('dense::'):].rpartition('::')
+                    sl = f.get_slice(k)
+                    num = 1
+                    for x in sl.get_shape():
+                        num *= int(x)
+                    grp.setdefault(rel, {})[fld] = int(num)
+            for fl in grp.values():
+                if 'packed' in fl and 'su' in fl and 'sv' in fl:
+                    # packed U32 + fp32 su/sv on GPU (Delta folded into su).
+                    total += fl['packed'] * 4 + fl['su'] * 4 + fl['sv'] * 4
+                else:
+                    qn = fl.get('q', fl.get('payload'))
+                    sn = fl.get('scale', fl.get('scales'))
+                    if qn is not None and sn is not None:
+                        total += int(qn) + int(sn) * 2
+        except Exception:
+            return 0
+    return int(total)
+
+
+def _lm_head_gpu_bytes(ckpt: Path) -> int:
+    """Estimate on-GPU lm_head bytes from safetensors metadata/headers (no load)."""
+    try:
+        with safe_open(str(ckpt / 'lm_head.safetensors'), framework='pt', device='cpu') as f:
+            lkey = skey = None
+            for kk in list(f.keys()):
+                kl = kk.lower()
+                if lkey is None and ('payload' in kl or kl.endswith('.q') or kl.endswith('.weight')):
+                    lkey = kk
+                if skey is None and 'scale' in kl:
+                    skey = kk
+            if lkey is None or skey is None:
+                return _LM_GPU_BASELINE_BYTES
+            ls = tuple(f.get_slice(lkey).get_shape())
+            ss = tuple(f.get_slice(skey).get_shape())
+            ln = 1
+            for x in ls:
+                ln *= int(x)
+            sn = 1
+            for x in ss:
+                sn *= int(x)
+            # payload/q is 1 byte/elem; scales are stored/used as fp16.
+            return int(ln + 2 * sn)
+    except Exception:
+        return _LM_GPU_BASELINE_BYTES
+
+
 class _FallbackArena(LayerLayout):
     """Pageable CPU fallback arena when pinned host allocation is unavailable."""
 
@@ -214,7 +306,7 @@ class NemoChonkOffload:
                 cache_budget, seed_scores=scan['seed_scores'], device=self.device,
                 adaptive=(self.policy != 'static'), decay=nemo_decay, admit_margin=cfg.admit_margin,
                 scratch_per_dir=16)
-        self.cache.min_admit_score = float(os.environ.get('WELQ_NEMO_MIN_ADMIT', '2.0'))
+        self.cache.min_admit_score = float(os.environ.get('WELQ_NEMO_MIN_ADMIT', '0.0'))
         self.copy_stream = torch.cuda.Stream()
         self.copy_event = torch.cuda.Event()
         self.cache_words = self.cache.cache.view(torch.uint32)
@@ -739,6 +831,8 @@ class NemoChonkEngine:
         if missing:
             raise FileNotFoundError(f'checkpoint incomplete; missing {len(missing)} layer files e.g. {missing[:3]}')
         layer_infos = [_load_layer_info(p) for p in layer_paths]
+        _dg = _dense_gpu_bytes_from_files(layer_paths) or _dense_gpu_bytes_from_infos(layer_infos)
+        self._dense8_trunk = bool(_dg > _DENSE_GPU_BASELINE_BYTES + (64 << 20))
         self.scan = self._prescan(layer_infos)
         # batched generic MoE kernels: 8/16 split-K keeps partial traffic small while
         # still filling 60 blocks per launch (validated sweep: 15.8->14.5 ms/token).
@@ -784,7 +878,8 @@ class NemoChonkEngine:
                 else:
                     self._store = DiskPackWriter(self.scan['layout'], exp_path)
             elif self.offload_mode == 'tiered':
-                self._setup_tiered_before_layers(verbose=verbose)
+                self._setup_tiered_before_layers(verbose=verbose, layer_infos=layer_infos,
+                                                 layer_paths=layer_paths)
             else:
                 if ram_b is not None and n_expert_bytes > ram_b:
                     raise RuntimeError(f'expert arena {n_expert_bytes/2**30:.2f} GiB > --ram-budget-gb '
@@ -983,7 +1078,27 @@ class NemoChonkEngine:
                     combo_of_layer=combo_of_layer,
                     seed_scores=np.ones((len(moe_Ls), N_EXPERTS), dtype=np.float32))
 
-    def _setup_tiered_before_layers(self, verbose=False):
+    def _fixed_trunk_extra_bytes(self, layer_infos=None, layer_paths=None) -> int:
+        extra = 0
+        if layer_paths:
+            dense_gpu = _dense_gpu_bytes_from_files(layer_paths)
+            if dense_gpu <= 0 and layer_infos:
+                dense_gpu = _dense_gpu_bytes_from_infos(layer_infos)
+        elif layer_infos:
+            dense_gpu = _dense_gpu_bytes_from_infos(layer_infos)
+        else:
+            dense_gpu = 0
+        if dense_gpu:
+            extra += max(0, int(dense_gpu) - _DENSE_GPU_BASELINE_BYTES)
+        if getattr(self._offload_cfg, 'prefill_head_alias', False):
+            lm_gpu = 0; lm_base = 0
+        else:
+            lm_gpu = _lm_head_gpu_bytes(self.ckpt)
+            lm_base = _LM_GPU_BASELINE_BYTES
+        extra += max(0, int(lm_gpu) - int(lm_base))
+        return int(extra)
+
+    def _setup_tiered_before_layers(self, verbose=False, layer_infos=None, layer_paths=None):
         req_freq = os.environ.get('WELQ_NEMO_FREQ') or os.environ.get('WELQ_NEMO_EXPERT_FREQ')
         freq_path = req_freq
         if not freq_path:
@@ -995,8 +1110,10 @@ class NemoChonkEngine:
         combos = self.scan['combos']
         nrates = len(combos)
         ft = np.asarray(freq, dtype=np.float64)
-        # Dynamic T1 capacity from the actual device size, workspace reserve and
-        # context-dependent prefill/KV footprint.
+        fixed_extra_bytes = self._fixed_trunk_extra_bytes(layer_infos, layer_paths)
+        fixed_extra_gib = fixed_extra_bytes / float(2**30)
+        # Dynamic T1 capacity from the actual device size, workspace reserve,
+        # fixed-trunk upgrade footprint (dense8 + lm8) and context prefill/KV.
         t1_env = os.environ.get('WELQ_TIER1_GIB')
         if t1_env is not None:
             t1_cap_bytes = int(float(t1_env) * 2**30)
@@ -1006,7 +1123,8 @@ class NemoChonkEngine:
             n_sparse = sum(1 for sp in self.specs if sp.get('mixer_type') == 'sparse_mqa')
             kv_bpt = {0: 1024, 1: 512, 2: 256, 3: 2048}.get(int(self.kv_mode), 1024)
             ctx_extra_gib = max(0, int(self.max_ctx) - 8192) * n_sparse * kv_bpt / (2**30)
-            reserve_gib = float(os.environ.get('WELQ_TIER_RUNTIME_RESERVE_GIB', '7.70')) + ctx_extra_gib
+            reserve_gib = (float(os.environ.get('WELQ_TIER_RUNTIME_RESERVE_GIB', '7.70'))
+                           + fixed_extra_gib + ctx_extra_gib)
             t1_place_gib = max(0.50, total_gib - reserve_gib)
             t1_place_gib = min(t1_place_gib, 8.20)
             t1_cap_bytes = int(t1_place_gib * 2**30)
@@ -1018,6 +1136,14 @@ class NemoChonkEngine:
         if ram_b is None:
             ram_b = int(float(os.environ.get('WELQ_TIER2_GIB', '22.0')) * 2**30)
         pl = plan_flat_tier(self.scan, freq, main_bytes, trim_bytes, int(ram_b))
+        # dense8 + lm8: the fixed trunk grew and T1 shrank; keep the full expert
+        # set in T2 (T3=0) by letting the host arena grow to the exact remainder
+        # when it stays inside the 26.5 GiB RSS envelope.
+        if fixed_extra_bytes > 0 and int(pl['n_t3']) > 0:
+            pl_full = plan_flat_tier(self.scan, freq, main_bytes, trim_bytes, 1 << 60)
+            if int(pl_full['n_t3']) == 0 and int(pl_full['t2_total_bytes']) <= int(24.0 * 2**30):
+                ram_b = int(pl_full['t2_total_bytes'])
+                pl = pl_full
         t1_bufs = [torch.empty(int(cap), dtype=torch.uint8, device=self.dev) for cap in pl['t1_caps'] if cap > 0]
         # map slab ids to the compact tensor list (cap=0 slabs are omitted)
         remap = []; k = 0
@@ -1068,7 +1194,8 @@ class NemoChonkEngine:
         ctx['layer_writer'] = TieredLayerWriter(self, pl, t1_bufs, t2_arena, pack_path,
                                                 writer if writer is not None else None)
         if verbose:
-            print(f"[nemochonk.tiered] setup T1={pl['n_t1']}exp/{pl['bytes_t1']/2**30:.3f}GiB "
+            print(f"[nemochonk.tiered] setup fixed_extra={fixed_extra_gib:.3f}GiB "
+                  f"T1={pl['n_t1']}exp/{pl['bytes_t1']/2**30:.3f}GiB "
                   f"slabs={[round(c/2**30,3) for c in pl['t1_caps']]} "
                   f"T2={pl['n_t2']}exp/{pl['bytes_t2']/2**30:.3f}GiB(T2cap={ram_b/2**30:.2f},"
                   f"arena={arena_bytes/2**30:.2f}) "
@@ -1170,9 +1297,16 @@ class NemoChonkEngine:
                           lut_f32=self.luts_f32[nl])
                 lay['dense'][rel] = de
             elif kind == 'int8':
-                q = e['q'].to(self.dev, dtype=torch.int8).contiguous()
+                qt = e['q'].to('cpu')
+                if qt.dtype == torch.uint8:
+                    qt = qt.view(torch.int8)
+                q = qt.to(self.dev, dtype=torch.int8).contiguous()
                 scale = e['scale'].to(self.dev, dtype=torch.float16).reshape(-1).contiguous()
-                M, N = int(e['shape'][0]), int(e['shape'][1])
+                if e.get('shape') is not None:
+                    M, N = int(e['shape'][0]), int(e['shape'][1])
+                else:
+                    M, N = int(q.shape[0]), int(q.shape[1])
+                assert tuple(q.shape) == (M, N) and int(scale.numel()) == M, (rel, q.shape, scale.shape)
                 lay['dense'][rel] = dict(kind='int8', q=q, scale=scale, M=M, N=N)
             elif kind == 'int6':
                 payload = e['payload'].to(self.dev, dtype=torch.uint8).contiguous()
@@ -3132,7 +3266,10 @@ class NemoChonkEngine:
                 self.ext.prefill_dequant_int8_T_f16(e['q'], e['scale'], Wt, M, N)
             else:
                 self.ext.prefill_dequant_int6_T_f16(e['payload'], e['scale'], Wt, M, N)
-            if pmode in (1, 2):
+            # dense8+lm8: split activation hi+lo in every prefill mode so the
+            # BF16-rounded int8 weights hold 1e-4 FP32 parity at 2K too. Older
+            # mixed-trunk checkpoints keep the original single-fp16 2K path.
+            if pmode in (1, 2) or getattr(self, '_dense8_trunk', True):
                 xhi, xlo = self._pf_split_pair(x)
                 self.gemv[10].prefill_gemm_f16_f32_sb2(Wt, xhi, xlo, out, M, N, T, 1)
             else:
@@ -5026,7 +5163,9 @@ class NemoChonkEngine:
             return
         tokens = float(scores.sum()) / max(1.0, 10.0 * L)
         env_alpha = os.environ.get('WELQ_PF_PRIOR_ALPHA')
-        g = float(env_alpha) if env_alpha is not None else min(0.75, 24.0 / max(tokens, 1.0))
+        # Short prompts have sparse but highly relevant router counts; the old
+        # 24/tokens cap let the calibration prior swamp them (g=0.75 at ~16 tok).
+        g = float(env_alpha) if env_alpha is not None else min(0.75, 0.25 / max(tokens, 1.0))
         pC = scores / max(float(scores.sum()), 1e-30)
         freq = np.asarray(ctx.get('freq', np.ones((L, E))), dtype=np.float64)
         pF = freq / max(float(freq.sum()), 1e-30)
