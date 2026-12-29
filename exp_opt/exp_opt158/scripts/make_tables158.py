@@ -277,7 +277,20 @@ def main():
                 'make_tables158.py'):
         A(f'$P $S/{cmd}')
     A('```')
+    warn = (
+        '**INVALIDATED 2026-12-29 — 11-domain & calibration loader bug.** The 11-domain eval table, '
+        'all 11-domain quality comparisons (Mean/Median/p90 KL, Top-1, PPL, domain wins), and the '
+        '`cal_clean_nemochonk` training/Stage3 cal-val numbers below were produced with a malformed '
+        'Mistral v15 prompt loader: assistant turns omitted the mandatory `[THINK][/THINK]` block and '
+        'legacy tool text was not converted to native `[TOOL_CALLS]`/`[ARGS]`/`[TOOL_RESULTS]` tokens. '
+        '`cal_clean_nemochonk` had 0 `[THINK]`/`[TOOL_CALLS]`/`[TOOL_RESULTS]` tokens in 286,720 tokens; '
+        'all 42 eval conversations had 0 across 283 assistant turns. **The WT2 row (raw text, no chat '
+        'template), engine speed/parity/NIAH/SSE/resource audits, protected-asset checks, and build '
+        'integrity remain valid.** The 11-domain results and calibration-dependent Stage3 gates are '
+        'superseded by `exp_opt/exp_opt159` (clean loader + rebuild).')
     out = EXP / 'README.md'
+    if L:
+        L.insert(1, '\n' + warn + '\n')
     out.write_text('\n'.join(L) + '\n')
     print('WROTE', out, 'lines', len(L), 'all_green', all_green, flush=True)
 

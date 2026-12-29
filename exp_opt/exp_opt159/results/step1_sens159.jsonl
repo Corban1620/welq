@@ -1,0 +1,1 @@
+{"H_head_diag_sum": 14000.856196368659, "H_head_file": "sens159.npz", "H_head_shape": [3072, 3072], "cal_tokens_sha256": "58643e4d7596e08ef4499797c56a290ea97fca652f5e5b59b9e227c70a2af6cc", "expert_matrices": 28672, "kind": "sens_summary159", "layers": 40, "moe_layers": 28, "tokens": 266240, "wall_s": 926.4, "win_per_source": 26, "windows": 130}
