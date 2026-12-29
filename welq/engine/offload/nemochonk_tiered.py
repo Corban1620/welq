@@ -226,9 +226,9 @@ class RangeAllocator:
 def plan_flat_tier(scan, freq, main_bytes, extra_bytes, ram_budget_bytes, align=16):
     """Plan an exclusive flat T1 (two GPU slabs) / T2 pinned / T3 SSD partition.
 
-    T1 capacity is split across expert-rate classes in proportion to each
-    class's byte share of the model (an even expert fraction from every rate),
-    then the hottest calibration experts inside each class fill the slots.
+    The hottest calibration experts are selected globally by routing frequency
+    under the combined T1 byte budget (each slab packed by first-fit), which
+    maximizes the host bytes saved per GPU byte across all rate classes.
     Prompt-time reseeding later swaps same-size experts within each class, so
     the layout never fragments and no slab resize is needed."""
     rates = scan['rates_of_layer']
@@ -243,47 +243,89 @@ def plan_flat_tier(scan, freq, main_bytes, extra_bytes, ram_budget_bytes, align=
     if ft.shape != (L, E):
         raise ValueError(f'freq shape {ft.shape} != {(L, E)}')
     caps = [int(main_bytes), int(extra_bytes)]
-    cap_total = caps[0] + caps[1]
-    total_bytes = int(pair.sum())
-    max_pair = int(pair.max()) if pair.size else 0
-    usable = max(0, cap_total - 2 * max_pair)
-    frac = usable / max(1, total_bytes)
-    rflat = rates.reshape(-1)
     fflat = ft.reshape(-1)
     pflat = pair.reshape(-1)
-    nrates = len(combos)
-    counts = np.bincount(rflat, minlength=nrates).astype(np.float64)
-    target = counts * frac
-    nr = np.floor(target).astype(np.int64)
-    # Allocate the few leftover slots by largest fractional remainder while they fit.
-    rem_bytes = cap_total - int((nr * np.array(
-        [int((pflat[rflat == r][0]) if np.any(rflat == r) else 0) for r in range(nrates)])).sum())
-    # Fill leftover by selecting extra experts proportionally (largest remainder first).
-    order_r = np.argsort(-(target - nr))
-    # Build per-class ranked expert lists by calibration frequency.
-    chosen = np.zeros(pflat.size, dtype=bool)
-    for r in range(nrates):
-        idx = np.flatnonzero(rflat == r)
-        if idx.size == 0:
-            continue
-        k = int(min(nr[r], idx.size))
-        if k > 0:
-            ord_idx = idx[np.lexsort((idx, -fflat[idx]))]
-            chosen[ord_idx[:k]] = True
-    # Assign chosen experts into the two slabs in frequency order; both slabs
-    # preserve per-class counts via same-size prompt swaps later.
     tier = np.full((L, E), TIER_T2, dtype=np.int8)
     t1_bid = np.full((L, E), -1, dtype=np.int8)
     t1_off = np.full((L, E), -1, dtype=np.int64)
     t2_off = np.full((L, E), -1, dtype=np.int64)
     used_buf = [0, 0]
-    sel_idx = np.flatnonzero(chosen)
-    sel_idx = sel_idx[np.lexsort((sel_idx, -fflat[sel_idx]))]
+    mode = os.environ.get('WELQ_TIER_PLAN', 'mass').lower()
+    rflat = rates.reshape(-1)
+    nrates = len(combos)
+    cap_total = caps[0] + caps[1]
+    max_pair = int(pflat.max()) if pflat.size else 0
+    usable = max(0, cap_total - 2 * max_pair)
+    if mode == 'global':
+        # Hotness knapsack ordered by freq (maximizes static host bytes saved).
+        order = np.lexsort((np.arange(pflat.size), -fflat))
+    elif mode == 'even':
+        # Even expert fraction from every rate class, hottest within class.
+        frac = usable / max(1, int(pflat.sum()))
+        counts = np.bincount(rflat, minlength=nrates).astype(np.float64)
+        nr = np.floor(counts * frac).astype(np.int64)
+        chosen = np.zeros(pflat.size, dtype=bool)
+        for r in range(nrates):
+            idx = np.flatnonzero(rflat == r)
+            if idx.size == 0:
+                continue
+            k = int(min(nr[r], idx.size))
+            if k > 0:
+                ord_idx = idx[np.lexsort((idx, -fflat[idx]))]
+                chosen[ord_idx[:k]] = True
+        sel_idx = np.flatnonzero(chosen)
+        order = sel_idx[np.lexsort((sel_idx, -fflat[sel_idx]))]
+    else:
+        # Mass-balanced class quota: give each rate class a T1 byte share
+        # proportional to its calibration routing mass (optionally raised to
+        # alpha).  This preserves same-class prompt reseeding capacity in every
+        # class while spending most GPU bytes on hot classes.
+        alpha = float(os.environ.get('WELQ_TIER_MASS_ALPHA', '1.0'))
+        masses = np.zeros(nrates, dtype=np.float64)
+        pcls = np.zeros(nrates, dtype=np.float64)
+        for r in range(nrates):
+            m = rflat == r
+            masses[r] = float(fflat[m].sum())
+            if np.any(m):
+                pcls[r] = float(pflat[m][0])
+        w = np.power(np.maximum(masses, 0.0), max(0.0, alpha))
+        if float(w.sum()) <= 0.0:
+            w = np.ones(nrates, dtype=np.float64)
+        target = usable * (w / float(w.sum()))
+        counts = np.bincount(rflat, minlength=nrates).astype(np.int64)
+        nr = np.zeros(nrates, dtype=np.int64)
+        for r in range(nrates):
+            if pcls[r] > 0:
+                nr[r] = int(min(counts[r], np.floor(target[r] / pcls[r])))
+        # Fill leftover capacity slot-by-slot with the class furthest below
+        # its target byte quota.
+        used_b = float((nr * pcls).sum())
+        while True:
+            best = None
+            rem = usable - used_b
+            for r in range(nrates):
+                if nr[r] >= counts[r] or pcls[r] <= 0 or pcls[r] > rem:
+                    continue
+                short = (target[r] - nr[r] * pcls[r]) / pcls[r]
+                if best is None or short > best[0]:
+                    best = (short, r)
+            if best is None:
+                break
+            r = best[1]; nr[r] += 1; used_b += pcls[r]
+        chosen = np.zeros(pflat.size, dtype=bool)
+        for r in range(nrates):
+            idx = np.flatnonzero(rflat == r)
+            if idx.size == 0 or nr[r] <= 0:
+                continue
+            k = int(min(nr[r], idx.size))
+            ord_idx = idx[np.lexsort((idx, -fflat[idx]))]
+            chosen[ord_idx[:k]] = True
+        sel_idx = np.flatnonzero(chosen)
+        order = sel_idx[np.lexsort((sel_idx, -fflat[sel_idx]))]
     placed = []
-    for fi in sel_idx.tolist():
+    for fi in order.tolist():
         sz = int(pflat[fi])
         need = ((sz + align - 1) // align) * align
-        done = False
         for bid in (0, 1):
             if used_buf[bid] + need <= caps[bid]:
                 li, eid = divmod(int(fi), E)
@@ -291,10 +333,8 @@ def plan_flat_tier(scan, freq, main_bytes, extra_bytes, ram_budget_bytes, align=
                 t1_bid[li, eid] = bid
                 t1_off[li, eid] = used_buf[bid]
                 used_buf[bid] += need
-                placed.append(int(fi)); done = True
+                placed.append(int(fi))
                 break
-        if not done:
-            chosen[fi] = False
     bytes_t1 = int(sum(int(pflat[i]) for i in placed))
     n_t1 = len(placed)
     placed_set = set(placed)

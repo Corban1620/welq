@@ -40,7 +40,8 @@ class NemoChonkDFlash2:
         self.eng = engine
         self.dev = engine.dev
         self.verbose = verbose
-        if hasattr(engine, 'reserve_for_dflash'):
+        if (hasattr(engine, 'reserve_for_dflash')
+                and os.environ.get('WELQ_DFLASH_RESERVE', '1') != '0'):
             engine.reserve_for_dflash(verbose=verbose)
         p = Path(pack_dir)
         self.pack_dir = p
@@ -277,7 +278,7 @@ class NemoChonkDFlash2:
         self.ctx_pos.index_copy_(0, idx, pos_i)
 
     def _init_ingest_graphs(self):
-        """Capture per-count (1..4) context-ingest graphs in the shared pool."""
+        """Capture per-count (1..8) context-ingest graphs in the shared pool."""
         if self._ingest_graphs:
             return
         dev = self.dev
@@ -287,7 +288,7 @@ class NemoChonkDFlash2:
             self.eng._graph_pool = pool
         s = torch.cuda.Stream()
         s.wait_stream(torch.cuda.current_stream())
-        for count in (1, 2, 3, 4):
+        for count in (1, 2, 3, 4, 5, 6, 7, 8):
             ringbuf = torch.zeros((5, count, HIDDEN), dtype=torch.bfloat16, device=dev)
             pos_i = torch.zeros((count,), dtype=torch.int32, device=dev)
             with torch.cuda.stream(s):
@@ -324,15 +325,26 @@ class NemoChonkDFlash2:
             count = WINDOW
         start = int(start)
         pos0 = start
-        st = self._ingest_graphs.get(count)
-        if st is not None and pos_offset == 0:
-            g, ringbuf, pos_i, pos_pin, pos_np = st
-            ringbuf.copy_(self.ring[:, start:start + count, :])
-            pos_np[:] = range(start, start + count)
-            pos_i.copy_(pos_pin, non_blocking=True)
-            g.replay()
-            self.ctx_len = pos0 + count
-            return
+        # Chunk arbitrary prompt lengths through the captured count=1..8
+        # ingest graphs.  The old eager fallback allocated prompt-sized
+        # activation buffers on top of the short-prompt dynamic T1 slab.
+        if pos_offset == 0 and self._ingest_graphs:
+            pos = start; rem = count
+            while rem > 0:
+                n = min(8, rem)
+                while n > 0 and n not in self._ingest_graphs:
+                    n -= 1
+                if n <= 0:
+                    break
+                g, ringbuf, pos_i, pos_pin, pos_np = self._ingest_graphs[n]
+                ringbuf.copy_(self.ring[:, pos:pos + n, :])
+                pos_np[:] = range(pos, pos + n)
+                pos_i.copy_(pos_pin, non_blocking=True)
+                g.replay()
+                pos += n; rem -= n
+            if rem == 0:
+                self.ctx_len = pos0 + count
+                return
         taps = self.ring[:, start:start + count, :]  # [5, n, H] bf16
         feat = taps.permute(1, 0, 2).reshape(count, 5 * HIDDEN).float().contiguous()
         c = self._lin8_rows(self.fc, feat)
@@ -431,7 +443,7 @@ class NemoChonkDFlash2:
     def _ensure_graph(self, B: int, need: int):
         if B in self._graphs:
             return
-        mr = B  # B=4 or B=8
+        mr = 2 if B <= 2 else (4 if B <= 4 else 8)
         dev = self.dev
         emb = torch.zeros((B, HIDDEN), dtype=torch.float32, device=dev)
         emb[1:].copy_(self._mask_emb)
@@ -466,6 +478,22 @@ class NemoChonkDFlash2:
         if self.verbose:
             print(f'[dflash2-int8] captured graph B={B} mr={mr}', flush=True)
 
+    def prewarm_graph(self, need: int):
+        need = int(need)
+        B = need + 1
+        if B in (2, 3, 4, 8):
+            self._ensure_graph(B, need)
+            # Capture alone does not execute kernels; replay once so the first
+            # timed fallback round does not pay graph-load / module warmup.
+            try:
+                g = self._graphs[B][0]
+                g.replay()
+                torch.cuda.synchronize()
+            except Exception:
+                pass
+            return True
+        return False
+
     def draft_launch(self, pending: int, position: int, need: int = 3, selector=None):
         """Enqueue the DFlash draft graph and async D2H reads (no host wait).
 
@@ -476,7 +504,7 @@ class NemoChonkDFlash2:
         t0 = time.perf_counter()
         need = int(need)
         B = need + 1
-        if B in (4, 8):
+        if B in (2, 3, 4, 8):
             self._ensure_graph(B, need)
             emb, pos_i, rr_i, pend_i = self._inputs[B]
             self._emb_pin.copy_(self.eng.embed_cpu[int(pending)])
@@ -542,7 +570,7 @@ class NemoChonkDFlash2:
         need = int(need); B = need + 1; dev = self.dev
         qd = max(1e-6, float(qtemp))
         t0 = time.perf_counter()
-        if B in (4, 8):
+        if B in (2, 3, 4, 8):
             self._ensure_graph(B, need)
             emb, pos_i, rr_i, pend_i = self._inputs[B]
             self._emb_pin.copy_(self.eng.embed_cpu[int(pending)])

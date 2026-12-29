@@ -976,6 +976,27 @@ class NemoChonkEngine:
         self._pf_seed_gen = None
         self._ver_defer_update = os.environ.get('WELQ_VER_DEFER_UPDATE', '1') != '0'
         self._ver_gridn = int(os.environ.get('WELQ_VER_GRIDN', '4') or 0)
+        self._attn_splits = max(1, min(16, int(os.environ.get('WELQ_ATTN_SPLITS', '4') or 4)))
+        # exp158 tuning switches (defaults preserve the verified fast path):
+        # tiled MR int8/int6 kernels share activations in LDS, grouped verify MoE
+        # reuses decoded expert rows across tokens sharing an expert.
+        self._ver_tiled = os.environ.get('WELQ_VER_TILED', '0') != '0'
+        self._ver_int8_kernel = os.environ.get('WELQ_VER_KERNEL', 'auto').lower()
+        self._ver_group_moe = os.environ.get('WELQ_VER_GROUP_MOE', '1') != '0'
+        self._ver_t2_prefetch = False
+        self._ver_t2_scratch = None
+        self._ver_t2_stride = 0
+        # exp158: prompt-adaptive dynamic T1 refit from observed verify routes.
+        self._dyn_slot_caps = None
+        self._dyn_refit_scores = None
+        self._dyn_refit_calls = 0
+        self._ver_routes_pending = False
+        # Optional synchronous per-verify route/tier stats.  Off by default:
+        # syncing T1/T2 stats on the T3=0 fast path drains the verify graph and
+        # destroys speculative decode throughput.  T3>0 still checks exact routes.
+        self._ver_tier_stats = os.environ.get('WELQ_VER_TIER_STATS', '0') != '0'
+        # Optional decode MoE row-kernel gridn override (0 = 64 // top-k).
+        self._moe_gridn_override = int(os.environ.get('WELQ_MOE_GRIDN', '0') or 0)
         self.lookup_engine = None
         if lookup:
             from .lookup import LookupEngine
@@ -1144,7 +1165,10 @@ class NemoChonkEngine:
             if int(pl_full['n_t3']) == 0 and int(pl_full['t2_total_bytes']) <= int(24.0 * 2**30):
                 ram_b = int(pl_full['t2_total_bytes'])
                 pl = pl_full
-        t1_bufs = [torch.empty(int(cap), dtype=torch.uint8, device=self.dev) for cap in pl['t1_caps'] if cap > 0]
+        # round byte allocations to 4 so .view(torch.uint32) base-pointer words
+        # are valid when prefill builds its unified word-addressing descriptor.
+        t1_bufs = [torch.empty(((int(cap) + 3) // 4) * 4, dtype=torch.uint8, device=self.dev)
+                   for cap in pl['t1_caps'] if cap > 0]
         # map slab ids to the compact tensor list (cap=0 slabs are omitted)
         remap = []; k = 0
         for cap in pl['t1_caps']:
@@ -1878,6 +1902,11 @@ class NemoChonkEngine:
         return K, V
 
     def reset_state(self):
+        try:
+            self._drop_dynamic_t1()
+        except Exception as _e:
+            if self.verbose:
+                print(f'[nemochonk.tiered] drop dynamic failed: {type(_e).__name__}: {_e}', flush=True)
         self.pos = 0
         if getattr(self, '_pos_buf', None) is not None:
             self._pos_buf.zero_()
@@ -1943,6 +1972,9 @@ class NemoChonkEngine:
         self._ensure_route_pack()
         self._max_val = torch.empty((), dtype=torch.float32, device=dev)
         self._argmax_buf = torch.empty((), dtype=torch.int64, device=dev)
+        self._attn_split_m = torch.empty((16, 16), dtype=torch.float32, device=dev)
+        self._attn_split_l = torch.empty((16, 16), dtype=torch.float32, device=dev)
+        self._attn_split_acc = torch.empty((16, 16, 256), dtype=torch.float32, device=dev)
         for lay in self.layers:
             for rel, e in lay['dense'].items():
                 if e['kind'] in ('welq', 'int8', 'int6'):
@@ -1965,20 +1997,29 @@ class NemoChonkEngine:
             self.ext.layernorm_vec(xi, raw['mixer.indexer_q_input_norm.weight'],
                                    raw['mixer.indexer_q_input_norm.bias'], self._g_qin,
                                    HIDDEN, float(cfg.dsa_norm_eps))
-            torch.mv(raw['mixer.indexer_wq_b.weight'], self._g_qin, out=self._g_qidx)
+            self.ext.raw_gemv(self._g_qin, raw['mixer.indexer_wq_b.weight'],
+                              self._g_qidx, 512, HIDDEN)
             torch.mv(raw['mixer.indexer_weights_proj.weight'], xi, out=self._g_widx)
             wscale = float((cfg.dsa_head_dim * cfg.dsa_n_heads) ** -0.5)
-            torch.mul(self._g_widx, wscale, out=self._g_widx)
             max_blocks = (int(self.max_ctx) + 255) // 256
-            self.ext.dsa_scores_dyn(self._g_qidx, self._g_widx, lay['idxk'],
-                                    self.sa_scores, self._pos_buf, max_blocks)
+            self.ext.dsa_scores_dyn_scaled(self._g_qidx, self._g_widx, lay['idxk'],
+                                           self.sa_scores, self._pos_buf, max_blocks, wscale)
             self.ext.dsa_topk_index_dyn(self.sa_scores, self.sa_keep, self.sa_idx,
                                         self.sa_count, self._pos_buf, int(cfg.dsa_topk))
-            self.ext.sparse_mqa_attn_idx_dyn(
-                q.contiguous(), lay['kc'], lay['vc'],
-                lay['ksc'] if lay['ksc'] is not None else self._empty_f32,
-                lay['vsc'] if lay['vsc'] is not None else self._empty_f32,
-                self.sa_idx, self.sa_count, self.attn_buf, self._pos_buf, int(self.kv_mode))
+            if hasattr(self.ext, 'sparse_mqa_attn_idx_split'):
+                self.ext.sparse_mqa_attn_idx_split(
+                    q.contiguous(), lay['kc'], lay['vc'],
+                    lay['ksc'] if lay['ksc'] is not None else self._empty_f32,
+                    lay['vsc'] if lay['vsc'] is not None else self._empty_f32,
+                    self.sa_idx, self.sa_count, self.attn_buf, self._pos_buf,
+                    self._attn_split_m, self._attn_split_l, self._attn_split_acc,
+                    int(self.kv_mode), int(self._attn_splits))
+            else:
+                self.ext.sparse_mqa_attn_idx_dyn(
+                    q.contiguous(), lay['kc'], lay['vc'],
+                    lay['ksc'] if lay['ksc'] is not None else self._empty_f32,
+                    lay['vsc'] if lay['vsc'] is not None else self._empty_f32,
+                    self.sa_idx, self.sa_count, self.attn_buf, self._pos_buf, int(self.kv_mode))
         else:
             self.ext.sparse_mqa_attn_dyn(
                 q.contiguous(), lay['kc'], lay['vc'],
@@ -2163,6 +2204,8 @@ class NemoChonkEngine:
         if tiered:
             src = self._source
             tbl = np.zeros((n_moe, N_EXPERTS, 2), dtype=np.int64)
+            tblv = np.zeros((n_moe, N_EXPERTS, 2), dtype=np.int64)
+            T2_FLAG = -(1 << 63)
             t3_buf = getattr(off, '_t3_buf', None)
             dummy = int(t3_buf.data_ptr()) if t3_buf is not None else 0
             for mi in range(n_moe):
@@ -2174,13 +2217,22 @@ class NemoChonkEngine:
                             raise RuntimeError('Tier-3 table requires staging buffer')
                         gb = int(self.scan['combos'][int(rates[eid])]['gu_bytes'])
                         gp = dummy; dp = dummy + gb
-                    tbl[mi, eid, 0] = int(gp); tbl[mi, eid, 1] = int(dp)
+                    gpi = int(gp); dpi = int(dp)
+                    tbl[mi, eid, 0] = gpi; tbl[mi, eid, 1] = dpi
+                    if t == TIER_T2:
+                        # Mark pinned-host pointers for the verify-graph T2
+                        # prefetch kernel (bit 63 = negative signed int64).
+                        gpi += T2_FLAG; dpi += T2_FLAG
+                    tblv[mi, eid, 0] = gpi; tblv[mi, eid, 1] = dpi
             self._tier_expert_tbl_np = tbl
             self._moe_host_gu_addr = None
             self._moe_host_dn_addr = None
             self._moe_expert_tbl_cpu = torch.from_numpy(np.ascontiguousarray(tbl)).pin_memory()
             self._moe_expert_tbl_np = self._moe_expert_tbl_cpu.numpy()
             self._moe_expert_tbl_dev = self._moe_expert_tbl_cpu.to(self.dev).contiguous()
+            self._ver_expert_tbl_cpu = torch.from_numpy(np.ascontiguousarray(tblv)).pin_memory()
+            self._ver_expert_tbl_np = self._ver_expert_tbl_cpu.numpy()
+            self._ver_expert_tbl_dev = self._ver_expert_tbl_cpu.to(self.dev).contiguous()
         else:
             arena_ptr = int(self._arena.ptr) if self._arena is not None and hasattr(self._arena, 'ptr') else 0
             host_gu = np.zeros((n_moe, N_EXPERTS), dtype=np.int64)
@@ -2211,6 +2263,8 @@ class NemoChonkEngine:
         off = self.offload; src = self._source
         n_moe = len(self._moe_graph_layers)
         tbl = np.zeros((n_moe, N_EXPERTS, 2), dtype=np.int64)
+        tblv = np.zeros((n_moe, N_EXPERTS, 2), dtype=np.int64)
+        T2_FLAG = -(1 << 63)
         t3_buf = getattr(off, '_t3_buf', None)
         dummy = int(t3_buf.data_ptr()) if t3_buf is not None else 0
         for mi in range(n_moe):
@@ -2220,10 +2274,17 @@ class NemoChonkEngine:
                 if t == TIER_T3:
                     gb = int(self.scan['combos'][int(rates[eid])]['gu_bytes'])
                     gp = dummy; dp = dummy + gb
-                tbl[mi, eid, 0] = int(gp); tbl[mi, eid, 1] = int(dp)
+                gpi = int(gp); dpi = int(dp)
+                tbl[mi, eid, 0] = gpi; tbl[mi, eid, 1] = dpi
+                if t == TIER_T2:
+                    gpi += T2_FLAG; dpi += T2_FLAG
+                tblv[mi, eid, 0] = gpi; tblv[mi, eid, 1] = dpi
         self._tier_expert_tbl_np = tbl
         self._moe_expert_tbl_cpu.copy_(torch.from_numpy(tbl))
         self._moe_expert_tbl_dev.copy_(self._moe_expert_tbl_cpu)
+        if getattr(self, '_ver_expert_tbl_cpu', None) is not None:
+            self._ver_expert_tbl_cpu.copy_(torch.from_numpy(tblv))
+            self._ver_expert_tbl_dev.copy_(self._ver_expert_tbl_cpu)
         torch.cuda.current_stream().synchronize()
 
     def reserve_for_dflash(self, verbose=False):
@@ -2384,7 +2445,7 @@ class NemoChonkEngine:
         n = int(self.cfg.moe_num_experts_per_tok)
         clamp = float(cfg.squared_relu_tanh_clamp_scale)
         t7 = self.tabs_direct[128]; t10 = self.tabs_direct[1024]
-        gridn = max(1, 64 // max(1, n))
+        gridn = int(getattr(self, '_moe_gridn_override', 0) or 0) or max(1, 64 // max(1, n))
         self._moe_row_batched_all(lay, desc, 0, n, 4096, 768, gridn, t7, t10)
         self.ext.nemo_lds64_w1_epi_batched_all(desc, n, 4096, clamp)
         self.ext.prewht_batched_w2(desc, n, self.signs[4096], 4096, 2048)
@@ -3077,12 +3138,7 @@ class NemoChonkEngine:
 
     def _lm_gemv_mr(self, xp: torch.Tensor, out: torch.Tensor, mr: int):
         if getattr(self, 'lm_format', 'int6') == 'int8':
-            if getattr(self, '_ver_tiled', False) and HIDDEN % 8 == 0:
-                self.ext.int8_gemv_v2_mr_tiled(self.lm_q, self.lm_scale, xp, out,
-                                               VOCAB, HIDDEN, mr)
-            else:
-                self.ext.int8_gemv_v2_mr(self.lm_q, self.lm_scale, xp, out,
-                                         VOCAB, HIDDEN, mr)
+            self._ver_int8_mr(self.lm_q, self.lm_scale, xp, out, VOCAB, HIDDEN, mr)
             return
         if mr == 8:
             self.ext.int6_gemv_mr_var(self.lm_payload, self.lm_scales, xp, out, VOCAB, HIDDEN, 8, 8, 4)
@@ -3122,7 +3178,11 @@ class NemoChonkEngine:
         if getattr(self, '_pf_ready', False):
             return
         dev = self.dev
-        self._pf_slab_n = max(12288 * 3072, 16 * 4096 * 768)
+        # Short-prompt prefill runs beside resident DFlash graph pools; use a
+        # smaller pair-batch ring/dequant slab there (same exact kernels) while
+        # keeping the 16-expert batch for >=2K prefill throughput.
+        self._pf_bmax = int(getattr(self, '_pf_next_bmax', 16) or 16)
+        self._pf_slab_n = max(12288 * 3072, self._pf_bmax * 4096 * 768)
         need = 2 * self._pf_slab_n + 1024
         if self.dequant_scratch.numel() < need or self.dequant_scratch.dtype != torch.float16:
             # Release the old slab before allocating the larger prefill slab so
@@ -3137,7 +3197,6 @@ class NemoChonkEngine:
         for c in self.scan['combos']:
             max_pair = max(max_pair, int(c['gu_bytes']) + int(c['dn_bytes']))
         self._pf_pair_stride = ((max_pair + 4095) // 4096) * 4096
-        self._pf_bmax = 16
         self._pf_ring_slot_bytes = self._pf_bmax * self._pf_pair_stride
         self._pf_ring = torch.empty((2, self._pf_ring_slot_bytes), dtype=torch.uint8, device=dev)
         self._pf_ring_words = self._pf_ring.view(torch.uint32)
@@ -3176,12 +3235,20 @@ class NemoChonkEngine:
             torch.cuda.empty_cache()
         except Exception:
             pass
-        self.dequant_scratch = torch.empty(12288 * 3072 + 1024, dtype=torch.float16, device=self.dev)
+        # Do not keep a 75 MiB scratch slab resident between prefills; the next
+        # prefill reallocates the exact size it needs from _pf_ensure_scratch.
+        self.dequant_scratch = torch.empty(0, dtype=torch.float16, device=self.dev)
 
     def _pf_ensure_rows(self, nrows: int):
         if nrows <= self._pf_rows:
             return
-        cap = max(int(nrows), 4096 if self._pf_rows == 0 else self._pf_rows * 2)
+        # Size the short-prompt batch scratch tightly: a fixed 4096-row floor
+        # wastes ~80 MiB on <=512-token prompts while DFlash graph pools are
+        # resident.  Round up to a power of two and grow only when needed.
+        val = max(int(nrows), 512 if self._pf_rows == 0 else self._pf_rows * 2)
+        cap = 1 << max(9, (val - 1).bit_length())
+        if self._pf_rows >= 4096:
+            cap = max(val, self._pf_rows * 2)
         dev = self.dev
         self._pf_D1 = torch.empty((cap, 4096), dtype=torch.float32, device=dev)
         self._pf_Hhi = torch.empty((cap, 4096), dtype=torch.float16, device=dev)
@@ -3269,7 +3336,10 @@ class NemoChonkEngine:
             # dense8+lm8: split activation hi+lo in every prefill mode so the
             # BF16-rounded int8 weights hold 1e-4 FP32 parity at 2K too. Older
             # mixed-trunk checkpoints keep the original single-fp16 2K path.
-            if pmode in (1, 2) or getattr(self, '_dense8_trunk', True):
+            dense8_pair = (os.environ.get('WELQ_PF_DENSE8_PAIR', '1') != '0')
+            if (not dense8_pair) and int(T) <= int(os.environ.get('WELQ_PF_DENSE8_PAIR_MAX_T', '512')):
+                dense8_pair = True
+            if pmode in (1, 2) or (getattr(self, '_dense8_trunk', True) and dense8_pair):
                 xhi, xlo = self._pf_split_pair(x)
                 self.gemv[10].prefill_gemm_f16_f32_sb2(Wt, xhi, xlo, out, M, N, T, 1)
             else:
@@ -3486,8 +3556,22 @@ class NemoChonkEngine:
         gate_logits = F.linear(x_sc, raw['ffn.gate.weight'])
         router_scores = torch.sigmoid(gate_logits)
         sel = router_scores + raw['ffn.router_biases']
+        if getattr(self, '_pf_soft_collect', False):
+            if getattr(self, '_pf_soft_acc', None) is None:
+                self._pf_soft_acc = torch.zeros((self.n_layers, N_EXPERTS), dtype=torch.float32, device=dev)
+            self._pf_soft_acc[int(lay['L'])].add_(sel.sum(dim=0))
         topk_idx = torch.topk(sel, k=int(cfg.moe_num_experts_per_tok), dim=-1).indices
         topk_w = torch.gather(router_scores, dim=-1, index=topk_idx)
+        if getattr(self, '_pf_routes_collect', False):
+            self._pf_routes_list.append((int(lay['L']), topk_idx.detach().cpu().numpy().astype(np.int16)))
+        if getattr(self, '_pf_w_collect', False):
+            if getattr(self, '_pf_w_acc', None) is None:
+                self._pf_w_acc = torch.zeros((self.n_layers, N_EXPERTS), dtype=torch.float32, device=dev)
+                self._pf_sel_acc = torch.zeros((self.n_layers, N_EXPERTS), dtype=torch.float32, device=dev)
+            flat_e = topk_idx.reshape(-1)
+            self._pf_w_acc[int(lay['L'])].index_add_(0, flat_e, topk_w.reshape(-1).float())
+            sel_top = torch.gather(sel, 1, topk_idx).reshape(-1).float()
+            self._pf_sel_acc[int(lay['L'])].index_add_(0, flat_e, sel_top)
         topk_w = (topk_w / topk_w.sum(dim=-1, keepdim=True).clamp_min(1e-20)) * float(cfg.moe_routed_scale)
         z_in = self._pf_linear(lay, 'ffn.routed_expert_down_proj.weight', x_sc)
         del gate_logits, router_scores, sel
@@ -3512,6 +3596,22 @@ class NemoChonkEngine:
                 cc = np.zeros((self.n_layers, N_EXPERTS), dtype=np.int32)
                 self._pf_counts_acc = cc
             cc[int(lay['L'])] += counts_np
+            rec_max = int(os.environ.get('WELQ_PF_RECENCY_MAX', '512'))
+            if int(T) <= rec_max:
+                wg = getattr(self, '_pf_wcounts_gpu', None)
+                if wg is None:
+                    wg = torch.zeros((self.n_layers, N_EXPERTS), dtype=torch.float32, device=dev)
+                    self._pf_wcounts_gpu = wg
+                    half_life = float(os.environ.get('WELQ_PF_RECENCY_HL', '16.0'))
+                    pos = torch.arange(int(T) - 1, -1, -1, dtype=torch.float32, device=dev)
+                    wt = torch.exp2(-pos / max(1e-6, half_life))
+                    wt = wt * (float(T) / wt.sum().clamp_min(1e-20))
+                    self._pf_tok_w = wt
+                wt = self._pf_tok_w
+                wflat = wt.unsqueeze(1).expand(int(T), int(cfg.moe_num_experts_per_tok)).reshape(-1)
+                cw = torch.zeros(N_EXPERTS, dtype=torch.float32, device=dev)
+                cw.scatter_add_(0, flat_eid, wflat)
+                wg[int(lay['L'])].add_(cw)
         del flat_eid, order, topk_idx, topk_w
         moe_li = self.scan['layer_to_moe'][lay['L']]
         rates = self.scan['rates_of_layer'][moe_li]
@@ -3533,11 +3633,16 @@ class NemoChonkEngine:
         active.sort(key=lambda it: -it[1])
         batches = []
         i = 0
+        bratio = float(os.environ.get('WELQ_PF_BATCH_RATIO', '0.8'))
         while i < len(active):
             mc = int(active[i][1])
             bmax = min(self._pf_bmax, max(1, 4096 // max(1, mc)))
-            batches.append((active[i:i + bmax], mc))
-            i += bmax
+            j = i + 1
+            while (j < len(active) and j - i < bmax and
+                   (bratio <= 0.0 or int(active[j][1]) >= bratio * mc)):
+                j += 1
+            batches.append((active[i:j], mc))
+            i = j
         if tiered:
             n_res = sum(1 for it in active if int(tier_row[it[0]]) == TIER_T1)
         else:
@@ -4066,6 +4171,36 @@ class NemoChonkEngine:
         self.ext.prewht_sign(xp, din, out, mr, N, int(blk))
         return out
 
+    def _ver_int8_mr(self, q, scale, xp, out, Mout, N, mr):
+        """Dispatch MR int8 verify GEMV (all variants bit-identical accumulation order)."""
+        mode = getattr(self, '_ver_int8_kernel', 'v1')
+        if getattr(self, '_ver_tiled', False):
+            mode = 'tiled'
+        if mode == 'tiled' and N % 8 == 0:
+            self.ext.int8_gemv_v2_mr_tiled(q, scale, xp, out, Mout, N, mr)
+        elif mode == 'r2s':
+            self.ext.int8_gemv_v2_mr_r2s(q, scale, xp, out, Mout, N, mr)
+        elif mode == 'r2s512' or (mode == 'auto' and mr >= 8
+                                  and Mout >= 1024 and N >= 1024):
+            # R=2 row kernel with block-shared LDS staging of each x tile
+            # (16 warps/block, 512 threads: half the x staging traffic vs the
+            # 256-thread variant; bit-identical FMA order to r2/v1).
+            self.ext.int8_gemv_v2_mr_r2s512(q, scale, xp, out, Mout, N, mr)
+        elif mode == 'r2' or (mode == 'auto' and (
+                (mr >= 8 and Mout >= 3072) or
+                (mr == 4 and Mout >= 1536) or
+                (mr == 2 and Mout >= 3072 and Mout < 262144))):
+            # Register-tiled R=2 row kernel halves x L1 traffic for the
+            # regular dense spine shapes and lm_head; per-bin FMA order is
+            # bit-identical to the R=1 kernel.
+            self.ext.int8_gemv_v2_mr_r2(q, scale, xp, out, Mout, N, mr)
+        elif mode == 'v2r2':
+            self.ext.int8_gemv_v2_mr_v2(q, scale, xp, out, Mout, N, mr, 2)
+        elif mode == 'v2r4':
+            self.ext.int8_gemv_v2_mr_v2(q, scale, xp, out, Mout, N, mr, 4)
+        else:
+            self.ext.int8_gemv_v2_mr(q, scale, xp, out, Mout, N, mr)
+
     def _ver_linear(self, lay: dict, rel: str, x: torch.Tensor, xrot=None) -> torch.Tensor:
         e = lay['dense'].get(rel)
         M = int(x.shape[0])
@@ -4093,10 +4228,7 @@ class NemoChonkEngine:
             Mout, N = int(e['M']), int(e['N'])
             xp = self._ver_pad(x, mr)
             out = torch.empty((mr, Mout), dtype=torch.float32, device=self.dev)
-            if getattr(self, '_ver_tiled', False) and N % 8 == 0:
-                self.ext.int8_gemv_v2_mr_tiled(e['q'], e['scale'], xp, out, Mout, N, mr)
-            else:
-                self.ext.int8_gemv_v2_mr(e['q'], e['scale'], xp, out, Mout, N, mr)
+            self._ver_int8_mr(e['q'], e['scale'], xp, out, Mout, N, mr)
             return out[:M]
         if kind == 'int6':
             Mout, N = int(e['M']), int(e['N'])
@@ -4493,8 +4625,12 @@ class NemoChonkEngine:
             n_exp = M * 10
             xrot_w1 = self._ver_xrot_w1[:M]
             self.ext.prewht_sign(z_in.contiguous(), self.signs[768], xrot_w1, M, 768, 256)
+            ver_tbl = (self._ver_expert_tbl_dev
+                       if (getattr(self, '_ver_t2_prefetch', False)
+                           and getattr(self, '_ver_expert_tbl_dev', None) is not None)
+                       else self._moe_expert_tbl_dev)
             self.ext.ver_moe_gather_desc(
-                self._moe_rows_tpl_dev, self._moe_expert_tbl_dev, ids_dev,
+                self._moe_rows_tpl_dev, ver_tbl, ids_dev,
                 self._ver_desc_gpu, li, M,
                 int(self._ver_xrot_w1_base),
                 int(self._ver_moe_p1_base), int(self._ver_moe_h_base),
@@ -4507,6 +4643,11 @@ class NemoChonkEngine:
             gridn = int(getattr(self, '_ver_gridn', 0) or 0) or 8
             if getattr(self, '_ver_group_moe', True):
                 self.ext.ver_moe_make_groups(ids_dev, M, self._ver_g_rank, self._ver_ngroups)
+                if (getattr(self, '_ver_t2_prefetch', False)
+                        and getattr(self, '_ver_t2_scratch', None) is not None):
+                    self.ext.ver_moe_t2_prefetch(
+                        desc_gpu, self._ver_g_rank, self._ver_ngroups,
+                        self._ver_t2_scratch, int(self._ver_t2_stride), 64)
                 self._ver_group_row(lay, desc_gpu, self._ver_g_rank, self._ver_ngroups,
                                 0, n_exp, 4096, 768, gridn, t7, t10)
                 self.ext.nemo_lds64_w1_epi_batched_all(desc_gpu, n_exp, 4096, clamp)
@@ -4773,6 +4914,7 @@ class NemoChonkEngine:
             return gsets
         if getattr(self, '_ver_graph_disabled', False):
             return None
+        self._ensure_ver_t2_scratch()
         for lay in self.layers:
             if 'conv_state' in lay:
                 self._ver_gdp_bufs(lay)
@@ -4784,7 +4926,11 @@ class NemoChonkEngine:
             self._dflash_tap_norm = torch.empty((16, HIDDEN), dtype=torch.float32, device=self.dev)
         self._ver_graph_pool = torch.cuda.graph_pool_handle()
         inputs = {}
-        for M in (4, 8):
+        ver_ms = tuple(int(x) for x in
+                       os.environ.get('WELQ_VERIFY_MS', '4,8').split(',') if x.strip())
+        if int(os.environ.get('WELQ_VERIFY_M2', '0') or 0):
+            ver_ms = tuple(sorted(set(ver_ms) | {2}))
+        for M in ver_ms:
             streams = torch.empty((M, 3, HIDDEN), dtype=torch.float32, device=self.dev)
             pos_rows = torch.empty((M,), dtype=torch.int32, device=self.dev)
             streams_pin = torch.empty((M, 3, HIDDEN), dtype=torch.float32).pin_memory()
@@ -4854,7 +5000,11 @@ class NemoChonkEngine:
     def _verify_tokens_graph_call(self, inputs, pos0: int, capture_taps: bool,
                                   use_gpu_moe: bool):
         M = len(inputs)
-        if M not in (4, 8) or not use_gpu_moe:
+        ver_ms = tuple(int(x) for x in
+                       os.environ.get('WELQ_VERIFY_MS', '4,8').split(',') if x.strip())
+        if int(os.environ.get('WELQ_VERIFY_M2', '0') or 0):
+            ver_ms = tuple(sorted(set(ver_ms) | {2}))
+        if M not in ver_ms or not use_gpu_moe:
             return None
         if int(self.kv_mode) not in (0, 3):
             return None
@@ -4892,11 +5042,17 @@ class NemoChonkEngine:
         want_taps = bool(capture_taps or getattr(self, 'capture_dflash_taps', False))
         tiered = bool(getattr(self.offload, 'tiered', False))
         has_t3 = bool(getattr(self, '_tier_has_t3', False))
-        if tiered and has_t3:
+        refit_on = (os.environ.get('WELQ_DYN_REFIT', '0') == '1'
+                    and getattr(self, '_dyn_t1_slab', None) is not None)
+        if tiered and (has_t3 or self._ver_tier_stats or refit_on):
             self._ver_routes_all_pin.copy_(self._ver_routes_all_dev, non_blocking=True)
             self._ver_routes_evt.record()
+            if refit_on:
+                self._ver_routes_pending = True
+        if tiered and (has_t3 or self._ver_tier_stats):
             self._ver_routes_evt.synchronize()
-            if self._ver_t3_check_and_stats(M):
+            _is_t3 = self._ver_t3_check_and_stats(M)
+            if has_t3 and _is_t3:
                 # Tier-3 expert selected: replay exactly with host/tiered MoE path.
                 emb = self.embed_cpu[ids_t].to(dtype=torch.float32, device=self.dev)
                 streams = emb.view(M, 1, HIDDEN).expand(M, 3, HIDDEN).contiguous()
@@ -5034,6 +5190,19 @@ class NemoChonkEngine:
                         lay['conv_state'].copy_(cs); lay['recur_state'].copy_(rs)
                         break
 
+    def verify_needs_snapshot(self, M: int) -> bool:
+        """True when verify_tokens may take the legacy path without gdp replay state."""
+        if os.environ.get('WELQ_VERIFY_LEGACY', '0') == '1':
+            return True
+        if int(self.kv_mode) != 0:
+            return True
+        if not (getattr(self, '_offload_active', False) and self.offload is not None):
+            return True
+        if not (1 <= int(M) <= 8):
+            return True
+        # Tier-3 replay keeps its own state snapshot path.
+        return bool(getattr(self, '_tier_has_t3', False))
+
     @torch.no_grad()
     def verify_tokens(self, inputs, pos0, return_all=True, capture_taps=False):
         """Run M>=1 candidate tokens in one layer-major pass; returns [M,V] logits."""
@@ -5113,10 +5282,18 @@ class NemoChonkEngine:
             raise ValueError('empty prefill')
         if len(ids) > self.max_ctx:
             raise ValueError(f'prefill length {len(ids)} > max_ctx {self.max_ctx}')
+        self._pf_next_bmax = 8 if len(ids) <= 512 else 16
+        if os.environ.get('WELQ_PF_EMPTY_CACHE', '0') != '0':
+            try:
+                torch.cuda.empty_cache()
+            except Exception:
+                pass
         seed_max = int(os.environ.get('WELQ_PF_SEED_MAX', '32768'))
         seed_cache = bool(getattr(self, '_pf_seed_cache', False)) and len(ids) <= seed_max
         if seed_cache:
             self._pf_counts_acc = None
+            self._pf_wcounts_gpu = None
+            self._pf_tok_w = None
             self._pf_collect_counts = True
             self._pf_seed_cur_sig = (len(ids), hash(tuple(ids)))
         try:
@@ -5136,9 +5313,348 @@ class NemoChonkEngine:
                     self._apply_prompt_cache_seed()
                 except Exception:
                     pass
+            try:
+                self._maybe_expand_t1_short(len(ids))
+            except Exception:
+                pass
             return out
         finally:
             self._pf_collect_counts = False
+
+    def _drop_dynamic_t1(self):
+        """Release the optional short-prompt extra GPU T1 slab, restoring base placement."""
+        slab = getattr(self, '_dyn_t1_slab', None)
+        if slab is None:
+            return
+        ctx = getattr(self, '_tier_ctx', None)
+        if ctx is None:
+            self._dyn_t1_slab = None; self._dyn_t1_promoted = None
+            return
+        pl = ctx['placement']
+        prom = getattr(self, '_dyn_t1_promoted', None) or []
+        t1 = TIER_T1
+        for li, e, bid, off, nb in prom:
+            pl['tier_of'][li, e] = TIER_T2
+            pl['t1_buf_id'][li, e] = -1
+            pl['t1_byte_off'][li, e] = -1
+        bufs = ctx.get('t1_bufs') or []
+        if bufs and bufs[-1] is slab:
+            bufs.pop()
+            caps = pl.get('t1_caps')
+            if caps:
+                pl['t1_caps'] = caps[:-1]
+        moved = int(sum(int(it[4]) for it in prom))
+        pl['n_t1'] = int(pl['n_t1']) - len(prom)
+        pl['n_t2'] = int(pl['n_t2']) + len(prom)
+        pl['bytes_t1'] = int(pl['bytes_t1']) - moved
+        pl['bytes_t2'] = int(pl['bytes_t2']) + moved
+        self._tier_of_np = pl['tier_of']
+        self._tier_placement = pl
+        self._tier_has_t3 = bool(int(pl['n_t3']) > 0)
+        src = self._source
+        if src is not None and hasattr(src, 'set_t1_bufs'):
+            src.set_t1_bufs(bufs)
+        self._dyn_t1_slab = None
+        self._dyn_t1_promoted = None
+        self._dyn_t1_bytes = 0
+        self._dyn_slot_caps = None
+        self._dyn_refit_scores = None
+        self._dyn_refit_calls = 0
+        self._ver_routes_pending = False
+        if getattr(self, '_moe_graph_tables_ready', False):
+            self._refresh_tiered_expert_table()
+        try:
+            torch.cuda.synchronize()
+        except Exception:
+            pass
+        try:
+            # Release the underlying CUDA storage immediately; a lingering
+            # replay/view reference must not keep ~0.5 GiB alive across the
+            # next prompt's prefill scratch allocation.
+            slab.untyped_storage().resize_(0)
+        except Exception:
+            pass
+        del slab
+        try:
+            gc.collect()
+            torch.cuda.empty_cache()
+        except Exception:
+            pass
+        if self.verbose:
+            print(f"[nemochonk.tiered] dropped dynamic slab; reserved={torch.cuda.memory_reserved()/2**30:.3f}GiB "
+                  f"alloc={torch.cuda.memory_allocated()/2**30:.3f}GiB", flush=True)
+
+    def _maybe_expand_t1_short(self, prompt_len: int):
+        """After short-prompt prefill, use spare VRAM as an extra global T1 slab.
+
+        Promoted experts are copied from the pinned T2 arena into the new slab;
+        their original T2 copies stay intact, so the slab can be released on the
+        next reset_state() with zero host copies."""
+        if prompt_len > int(os.environ.get('WELQ_DYN_T1_MAX_PROMPT', '512')):
+            return
+        budget_gib = float(os.environ.get('WELQ_DYN_T1_BUDGET_GIB', '0') or 0.0)
+        if budget_gib <= 0.0:
+            return
+        ctx = getattr(self, '_tier_ctx', None)
+        src = self._source
+        if ctx is None or src is None or getattr(src, 'kind', None) != 'tiered':
+            return
+        if getattr(self, '_dyn_t1_slab', None) is not None:
+            self._drop_dynamic_t1()
+        pl = ctx['placement']
+        comp = getattr(self, '_pf_last_comp', None)
+        if comp is None:
+            comp = np.asarray(ctx.get('freq'), dtype=np.float32)
+        comp = np.asarray(comp, dtype=np.float64).reshape(-1)
+        pb = np.asarray(pl['pair_bytes'], dtype=np.int64).reshape(-1)
+        tiers = pl['tier_of'].reshape(-1)
+        try:
+            torch.cuda.empty_cache()
+        except Exception:
+            pass
+        cur_res = int(torch.cuda.memory_reserved())
+        budget = int(budget_gib * 2**30)
+        safety = int(float(os.environ.get('WELQ_DYN_T1_SAFETY_MB', '32')) * 1024 * 1024)
+        extra = budget - cur_res - safety
+        free_b = -1
+        try:
+            free_b, _tot_b = torch.cuda.mem_get_info()
+            extra = min(extra, int(free_b) - safety - 16 * 1024 * 1024)
+        except Exception:
+            pass
+        if extra < 64 * 1024 * 1024:
+            if self.verbose:
+                print(f"[nemochonk.tiered] dyn skip extra={extra/2**20:.1f}MiB "
+                      f"reserved={cur_res/2**30:.3f}GiB free={free_b/2**30:.3f}GiB "
+                      f"budget={budget/2**30:.3f}GiB", flush=True)
+            return
+        order = np.argsort(-comp)
+        sel = []; used = 0
+        for fi in order.tolist():
+            if int(tiers[fi]) != TIER_T2:
+                continue
+            sz = int(pb[fi])
+            need = ((sz + 15) // 16) * 16
+            if used + need <= extra:
+                sel.append((int(fi), int(used), sz))
+                used += need
+        if not sel:
+            return
+        slab = torch.empty(int(used), dtype=torch.uint8, device=self.dev)
+        t2 = ctx.get('t2_arena')
+        if t2 is None:
+            return
+        E = int(pl['tier_of'].shape[1])
+        st = torch.cuda.current_stream().cuda_stream
+        bid = len(ctx['t1_bufs'])
+        prom = []; moved = 0
+        for fi, off, sz in sel:
+            li, e = divmod(fi, E)
+            src_off = int(pl['t2_pair_off'][li, e])
+            if src_off < 0:
+                continue
+            t2.copy_h2d(slab, off, src_off, sz, st)
+            pl['tier_of'][li, e] = TIER_T1
+            pl['t1_buf_id'][li, e] = bid
+            pl['t1_byte_off'][li, e] = off
+            prom.append((li, e, bid, off, int(sz)))
+            moved += int(sz)
+        if not prom:
+            del slab
+            return
+        torch.cuda.current_stream().synchronize()
+        ctx['t1_bufs'].append(slab)
+        pl.setdefault('t1_caps', []).append(int(used))
+        pl['n_t1'] = int(pl['n_t1']) + len(prom)
+        pl['n_t2'] = int(pl['n_t2']) - len(prom)
+        pl['bytes_t1'] = int(pl['bytes_t1']) + moved
+        pl['bytes_t2'] = int(pl['bytes_t2']) - moved
+        self._dyn_t1_slab = slab
+        self._dyn_t1_promoted = prom
+        self._dyn_t1_bytes = moved
+        self._dyn_slot_caps = [int(t[4]) for t in prom]
+        self._dyn_refit_scores = None
+        self._dyn_refit_calls = 0
+        src.set_t1_bufs(ctx['t1_bufs'])
+        self._tier_of_np = pl['tier_of']
+        self._tier_placement = pl
+        self._tier_has_t3 = bool(int(pl['n_t3']) > 0)
+        if getattr(self, '_moe_graph_tables_ready', False):
+            self._refresh_tiered_expert_table()
+        if self.verbose:
+            print(f"[nemochonk.tiered] dynamic T1 +{len(prom)}exp/{moved/2**30:.3f}GiB "
+                  f"total={pl['bytes_t1']/2**30:.3f}GiB", flush=True)
+
+    def dyn_refit_observe(self, M: int):
+        """Refit the dynamic T1 slab from actual verify routes (T2 copies persist)."""
+        if os.environ.get('WELQ_DYN_REFIT', '0') != '1':
+            return 0
+        if not getattr(self, '_ver_routes_pending', False):
+            return 0
+        self._ver_routes_pending = False
+        slab = getattr(self, '_dyn_t1_slab', None)
+        prom = getattr(self, '_dyn_t1_promoted', None)
+        caps = getattr(self, '_dyn_slot_caps', None)
+        ctx = getattr(self, '_tier_ctx', None)
+        pl = getattr(self, '_tier_placement', None)
+        if slab is None or not prom or not caps or ctx is None or pl is None:
+            return 0
+        t2 = ctx.get('t2_arena')
+        src = self._source
+        if t2 is None or src is None or getattr(src, 'kind', None) != 'tiered':
+            return 0
+        try:
+            if not self._ver_routes_evt.query():
+                self._ver_routes_evt.synchronize()
+        except Exception:
+            return 0
+        n_moe = len(self._moe_graph_layers); E = int(N_EXPERTS)
+        cols = int(M) * 10
+        routes = self._ver_routes_all_np[:n_moe, :cols]
+        if routes.size == 0:
+            return 0
+        scores = getattr(self, '_dyn_refit_scores', None)
+        if scores is None or scores.shape != (n_moe, E):
+            scores = np.zeros((n_moe, E), dtype=np.float32)
+        decay = float(os.environ.get('WELQ_DYN_REFIT_DECAY', '0.7') or 0.7)
+        scores *= decay
+        flat = (np.arange(n_moe, dtype=np.int64)[:, None] * E
+                + routes.astype(np.int64)).ravel()
+        u = np.unique(flat)
+        sf = scores.reshape(-1)
+        sf[u] += 1.0
+        self._dyn_refit_scores = scores
+        self._dyn_refit_calls = int(getattr(self, '_dyn_refit_calls', 0)) + 1
+        every = int(os.environ.get('WELQ_DYN_REFIT_EVERY', '1') or 1)
+        if self._dyn_refit_calls != 1 and (self._dyn_refit_calls % every) != 0:
+            return 0
+        pair_off = pl['t2_pair_off']
+        cand_flat = np.flatnonzero(pair_off.reshape(-1) >= 0)
+        if cand_flat.size == 0:
+            return 0
+        comp = getattr(self, '_pf_last_comp', None)
+        if comp is not None and tuple(comp.shape) == (n_moe, E):
+            cv = np.asarray(comp, dtype=np.float32).reshape(-1).copy()
+            cm = float(cv.max())
+            if cm > 0.0:
+                cv /= cm
+        else:
+            cv = np.zeros(n_moe * E, dtype=np.float32)
+        vals = sf + 0.05 * cv
+        curr = [(int(it[0]), int(it[1])) for it in prom]
+        curr_idx = {k: i for i, k in enumerate(curr)}
+        nslots = len(caps)
+        order = cand_flat[np.lexsort((cand_flat, -vals[cand_flat]))]
+        free_slots = sorted(range(nslots), key=lambda i: int(caps[i]))
+        assigned = [None] * nslots
+        used_slot = [False] * nslots
+        assigned_keys = set()
+        rates = self.scan['rates_of_layer']
+        combos = self.scan['combos']
+        nassigned = 0
+        for scal in order.tolist():
+            li, e = divmod(int(scal), E)
+            key = (li, e)
+            if key in assigned_keys:
+                continue
+            r = int(rates[li, e]); g = combos[r]
+            nb = int(g['gu_bytes']) + int(g['dn_bytes'])
+            pick = -1
+            ci = curr_idx.get(key)
+            if ci is not None and not used_slot[ci] and int(caps[ci]) >= nb:
+                pick = ci
+            else:
+                for i in free_slots:
+                    if not used_slot[i] and int(caps[i]) >= nb:
+                        pick = i; break
+            if pick < 0:
+                continue
+            assigned[pick] = key; used_slot[pick] = True
+            assigned_keys.add(key); nassigned += 1
+            if nassigned == nslots:
+                break
+        if nassigned == 0:
+            return 0
+        # keep any slot that could not be matched (should be rare)
+        for i in range(nslots):
+            if assigned[i] is None:
+                assigned[i] = curr[i]
+        changed = []
+        for i in range(nslots):
+            if assigned[i] != curr[i]:
+                changed.append(i)
+        max_swap = int(os.environ.get('WELQ_DYN_REFIT_MAX_SWAP', '0') or 0)
+        if max_swap > 0 and len(changed) > max_swap:
+            # only commit the highest-value swaps (keep slot assignment for others)
+            rank_sw = sorted(changed,
+                             key=lambda i: -float(vals[assigned[i][0] * E + assigned[i][1]]))
+            keep = set(rank_sw[:max_swap])
+            for i in changed:
+                if i not in keep:
+                    assigned[i] = curr[i]
+            changed = [i for i in changed if i in keep]
+        if not changed:
+            return 0
+        tier = pl['tier_of']; t1_bid = pl['t1_buf_id']; t1_off = pl['t1_byte_off']
+        delta_b = 0
+        stream = torch.cuda.current_stream().cuda_stream
+        changed_keys = set()
+        # demote all replaced occupants first
+        for i in changed:
+            oli, oe = curr[i]
+            changed_keys.add((oli, oe))
+            if tier[oli, oe] == TIER_T1:
+                tier[oli, oe] = TIER_T2
+                t1_bid[oli, oe] = -1
+                t1_off[oli, oe] = -1
+        for i in changed:
+            nli, ne = assigned[i]
+            changed_keys.add((nli, ne))
+            r_new = int(rates[nli, ne]); g_new = combos[r_new]
+            nb = int(g_new['gu_bytes']) + int(g_new['dn_bytes'])
+            cap = int(caps[i])
+            if nb > cap:
+                # rollback this slot to its old occupant (cannot happen with assignment check)
+                continue
+            off = int(prom[i][3]); bid = int(prom[i][2])
+            src_off = int(pair_off[nli, ne])
+            t2.copy_h2d(slab, off, src_off, nb, stream)
+            old_nb = int(prom[i][4])
+            delta_b += nb - old_nb
+            tier[nli, ne] = TIER_T1
+            t1_bid[nli, ne] = bid
+            t1_off[nli, ne] = off
+            prom[i] = (nli, ne, bid, off, nb)
+        # table entries for changed experts
+        flag = -(1 << 63)
+        has_ver = getattr(self, '_ver_expert_tbl_np', None) is not None
+        for (li, e) in changed_keys:
+            t, gp, dp = src.expert_ptrs(li, e)
+            gpi, dpi = int(gp), int(dp)
+            self._tier_expert_tbl_np[li, e, 0] = gpi
+            self._tier_expert_tbl_np[li, e, 1] = dpi
+            self._moe_expert_tbl_np[li, e, 0] = gpi
+            self._moe_expert_tbl_np[li, e, 1] = dpi
+            if has_ver:
+                vg, vd = gpi, dpi
+                if int(t) == TIER_T2:
+                    vg += flag; vd += flag
+                self._ver_expert_tbl_np[li, e, 0] = vg
+                self._ver_expert_tbl_np[li, e, 1] = vd
+        pl['bytes_t1'] = int(pl['bytes_t1']) + delta_b
+        pl['bytes_t2'] = int(pl['bytes_t2']) - delta_b
+        self._dyn_t1_promoted = prom
+        self._dyn_t1_bytes = int(sum(int(it[4]) for it in prom))
+        self._tier_placement = pl
+        self._tier_of_np = tier
+        if getattr(self, '_moe_graph_tables_ready', False):
+            self._moe_expert_tbl_dev.copy_(self._moe_expert_tbl_cpu, non_blocking=True)
+            if has_ver:
+                self._ver_expert_tbl_dev.copy_(self._ver_expert_tbl_cpu, non_blocking=True)
+        if self.verbose:
+            print(f"[nemochonk.tiered] dyn refit swaps={len(changed)} "
+                  f"dyn_bytes={self._dyn_t1_bytes/2**30:.3f}GiB", flush=True)
+        return int(len(changed))
 
     def _apply_prompt_cache_seed_tiered(self, C):
         """Prompt-adaptive same-size T1 reseeding for the flat tiered store.
@@ -5170,6 +5686,7 @@ class NemoChonkEngine:
         freq = np.asarray(ctx.get('freq', np.ones((L, E))), dtype=np.float64)
         pF = freq / max(float(freq.sum()), 1e-30)
         comp = (1.0 - g) * pC + g * pF
+        self._pf_last_comp = comp.reshape(L, E).copy()
         rates = self.scan['rates_of_layer']
         nrates = len(self.scan['combos'])
         # Only same-class swaps keep offsets/sizes fixed.
@@ -5286,6 +5803,12 @@ class NemoChonkEngine:
         if C is None or self.offload is None or not self._offload_active:
             return
         if getattr(self.offload, 'tiered', False):
+            W = getattr(self, '_pf_wcounts_gpu', None)
+            if W is not None:
+                try:
+                    C = W.cpu().numpy()
+                except Exception:
+                    pass
             self._apply_prompt_cache_seed_tiered(C)
             return
         off = self.offload; cache = off.cache
@@ -5527,6 +6050,90 @@ class NemoChonkEngine:
         self.captured = True
         self.reset_state()
         return self.graph
+
+    def release_decode_graph(self):
+        """Free the single-token decode CUDA graph and its private memory pool.
+
+        DFlash-2 speculative verification uses the separate M=4/M=8 verify
+        graphs, so the K=0 decode graph is dead weight while a DFlash session
+        is attached.  Releasing it before short-prompt prefill lets the dynamic
+        T1 slab reuse the graph-pool VRAM; calling capture_graph() later can
+        rebuild the decode graph if needed.
+        """
+        b = getattr(self, '_graph_bundle', None)
+        graphs = []
+        if b is not None:
+            for g in (getattr(b, 'layers_short', None), getattr(b, 'layers_long', None),
+                      getattr(b, 'final_graph', None)):
+                if g is not None:
+                    graphs.append(g)
+            for ent in (getattr(b, 'dense_graphs', {}) or {}).values():
+                if isinstance(ent, (tuple, list)) and len(ent) >= 2 and ent[1] is not None:
+                    graphs.append(ent[1])
+            for ent in (getattr(b, 'moe_pre', {}) or {}).values():
+                if isinstance(ent, dict):
+                    for g in (ent.get('short'), ent.get('long')):
+                        if g is not None:
+                            graphs.append(g)
+        for g in graphs:
+            try:
+                g.reset()
+            except Exception:
+                pass
+        self._graph_bundle = None
+        self.graph = None
+        self.captured = False
+        self._graph_capture = False
+        gc.collect()
+        try:
+            torch.cuda.synchronize()
+            torch.cuda.empty_cache()
+        except Exception:
+            pass
+        return True
+
+    def _ensure_ver_t2_scratch(self):
+        if getattr(self, '_ver_t2_scratch', None) is not None:
+            return bool(getattr(self, '_ver_t2_prefetch', False))
+        if (not getattr(self, '_offload_active', False)
+                or getattr(self, '_source', None) is None
+                or getattr(self._source, 'kind', None) != 'tiered'
+                or os.environ.get('WELQ_VER_T2_PREFETCH', '0') != '1'):
+            return False
+        max_pair = max(int(c['gu_bytes']) + int(c['dn_bytes']) for c in self.scan['combos'])
+        stride = ((max_pair + 4095) // 4096) * 4096
+        # M=1..8 verify has at most 80 route groups per layer; one scratch slot
+        # per group stores the T2 packed pair after a coalesced host->GPU copy.
+        nslots = 80
+        self._ver_t2_stride = int(stride)
+        self._ver_t2_scratch = torch.empty(nslots * stride, dtype=torch.uint8, device=self.dev)
+        self._ver_t2_prefetch = bool(getattr(self, '_ver_group_moe', True))
+        return self._ver_t2_prefetch
+
+    def warm_verify_graphs(self):
+        """Capture the configured M-token verify graphs before dynamic T1 sizing.
+
+        Capturing lazily during the first verify competes with the short-prompt
+        dynamic T1 slab for VRAM.  Pre-capturing (and dropping the warmup
+        allocator cache) leaves the graph pools resident, so short-prompt prefill
+        can fill the remaining budget with an exact T1 slab once and every
+        subsequent prompt gets the same T1 capacity without OOM."""
+        if not getattr(self, '_moe_full_graph_capable', lambda: False)():
+            return False
+        try:
+            self._ensure_ver_t2_scratch()
+            gsets = self._ver_graphs_ensure()
+            if gsets:
+                self._ver_g_warm = {int(m): True for m in gsets}
+            gc.collect()
+            try:
+                torch.cuda.synchronize()
+                torch.cuda.empty_cache()
+            except Exception:
+                pass
+            return bool(gsets)
+        except Exception:
+            return False
 
     @torch.no_grad()
     def get_argmax(self):

@@ -6,7 +6,9 @@ DFlash-2 distributional proposals over its 65,536-token shortlist; verification 
 the existing NemoChonk batch verify path with GDP rollback and target tap ingestion.
 """
 from __future__ import annotations
+import os
 import time
+import gc
 import torch
 
 
@@ -44,8 +46,8 @@ def _filtered_probs_rows(logits, temperature=1.0, top_p=1.0, top_k=0, min_p=0.0)
     p = torch.softmax(x, dim=-1)
     if min_p and float(min_p) > 0:
         thr = p.amax(dim=-1, keepdim=True) * float(min_p)
-        p = torch.where(p >= thr, p, torch.zeros_like(p))
-        p = p / p.sum(dim=-1, keepdim=True).clamp_min(1e-30)
+        p.masked_fill_(p < thr, 0.0)
+        p.div_(p.sum(dim=-1, keepdim=True).clamp_min(1e-30))
     return p
 
 
@@ -203,10 +205,33 @@ def _install_host_verify_fix(eng):
 
 
 class NemoChonkDFlashSession:
-    def __init__(self, engine, dflash, max_draft=7, lookup=True, verbose=False):
+    def __init__(self, engine, dflash=None, max_draft=7, lookup=True, verbose=False,
+                 dflash_factory=None):
         self.eng = engine
         self.dflash = dflash
-        self.max_draft = max(1, min(7, int(max_draft)))
+        self._dflash_factory = dflash_factory
+        self._lookup_heavy = False
+        self._lazy_mode = bool(dflash is None and dflash_factory is not None)
+        self._probation_left = 0
+        self.requested_max_draft = max(1, min(7, int(max_draft)))
+        off = getattr(engine, 'offload', None)
+        self.tiered_offload = bool(getattr(off, 'tiered', False) or
+                                   getattr(engine, 'offload_mode', '') == 'tiered')
+        # exp158: tiered/host-UVA T2 offload defaults to M=4 (3 draft tokens) and
+        # bursts to M=8 (7 drafts) only on strong Lookup NSTRONG>=6 or T1 hit>=92%.
+        if self.tiered_offload:
+            bd = int(os.environ.get('WELQ_DFLASH_BASE_DRAFT', '3') or 3)
+            self.base_draft = max(1, min(bd, 3, self.requested_max_draft))
+            self.burst_draft = self.requested_max_draft
+        else:
+            self.base_draft = self.burst_draft = self.requested_max_draft
+        self._initial_base_draft = self.base_draft
+        self.adaptive_width = (self.tiered_offload and self.requested_max_draft >= 7
+                               and os.environ.get('WELQ_DFLASH_ADAPT', '1') != '0')
+        self.agree_burst = os.environ.get('WELQ_DFLASH_AGREE_BURST', '0') == '1'
+        self._acc_hist = []
+        self._adaptive_ok = False
+        self.max_draft = self.burst_draft
         self.verbose = verbose
         if not engine._moe_full_graph_capable():
             _install_host_verify_fix(engine)
@@ -214,23 +239,149 @@ class NemoChonkDFlashSession:
         if lookup:
             from .lookup import LookupEngine
             self.lookup = lookup if isinstance(lookup, LookupEngine) else LookupEngine(
-                mode='on', base_width=self.max_draft, abs_width=self.max_draft,
-                burst_width=self.max_draft, offloaded=bool(getattr(engine, '_offload_active', True)))
+                mode='on', base_width=self.base_draft, abs_width=self.burst_draft,
+                burst_width=self.burst_draft, offloaded=bool(getattr(engine, '_offload_active', True)))
         self.pending = None
         self.pos = 0
         self.prompt_ids = []
         self._seq = []
         self.stats = []
-        engine.capture_dflash_taps = True
+        self._ingest_pending = None
+        engine.capture_dflash_taps = bool(dflash is not None)
+        self._lookup_heavy = False
+        # The speculative session verifies through the M=4/M=8 verify graphs;
+        # the single-token decode graph is unused here.  Drop it (and its private
+        # graph-pool cache) so the short-prompt dynamic T1 slab can use that VRAM.
+        if os.environ.get('WELQ_DFLASH_RELEASE_K0', '1') != '0' and hasattr(engine, 'release_decode_graph'):
+            try:
+                engine.release_decode_graph()
+            except Exception:
+                pass
+        if (os.environ.get('WELQ_DFLASH_PREWARM_VERIFY', '1') != '0'
+                and hasattr(engine, 'warm_verify_graphs')):
+            try:
+                engine.warm_verify_graphs()
+            except Exception:
+                pass
+        # Warm the neural-draft graph for the configured base width before the
+        # first timed fallback round (avoids first-use graph capture latency).
+        self._recent_strong = []
+        self._adapt_base_strong = (self.tiered_offload
+                                   and os.environ.get('WELQ_DFLASH_ADAPT_STRONG', '1') != '0')
+        if self.dflash is not None and hasattr(self.dflash, 'prewarm_graph'):
+            self._prewarm_dflash_graphs()
+        # Load the rare point-mass rejection / multinomial kernels once, before
+        # the timed decode loop, so the first Lookup burst does not pay HIP's
+        # lazy module-load latency.  Use the full vocab shape (the 4K dummy used
+        # to miss a one-time ~7 ms large-vocab kernel load on the first round).
+        try:
+            V = int(engine.cfg.vocab_size)
+            rows = torch.randn((8, V), dtype=torch.float32, device=engine.dev)
+            pp = _filtered_probs_rows(rows, 1.0, 1.0, 0, 0.005)
+            di = torch.zeros((7,), dtype=torch.long, device=engine.dev)
+            _ = pp[:7].gather(1, di[:, None]).squeeze(1)
+            gen_w = torch.Generator(device=engine.dev).manual_seed(7)
+            usd = torch.zeros((7,), dtype=torch.float32, device=engine.dev)
+            _ = (usd <= pp[0]).all().item()
+            _ = torch.multinomial(pp[7], 1, generator=gen_w).item()
+            rz = pp[7].clone(); rz[0] = 0.0
+            if float(rz.sum().item()) <= 1e-12:
+                _ = torch.argmax(pp[7]).item()
+            else:
+                _ = torch.multinomial(rz, 1, generator=gen_w).item()
+            del rows, pp, di, usd, rz
+        except Exception:
+            pass
         # Pre-capture the B=8 (need=7) draft graph and ingest graphs via a dummy call is
         # deferred until first draft so prefill can set the live context first.
         self._draft_graph_warm = False
 
+    def _prewarm_dflash_graphs(self):
+        if self.dflash is None or not hasattr(self.dflash, 'prewarm_graph'):
+            return
+        try:
+            self.dflash.prewarm_graph(self.base_draft)
+            if self._adapt_base_strong and self.base_draft < 3:
+                self.dflash.prewarm_graph(3)
+        except Exception:
+            pass
+
+    def _free_taps_ring(self):
+        try:
+            self.eng._dflash_taps_ring = None
+        except Exception:
+            pass
+
+    def _unload_dflash(self):
+        """Free DFlash-2 weights/graphs/taps so a Lookup-heavy prompt gets their VRAM as T1."""
+        self.dflash = None
+        self._ingest_pending = None
+        self._free_taps_ring()
+        try:
+            self.eng._graph_pool = None
+        except Exception:
+            pass
+        self.eng.capture_dflash_taps = False
+        gc.collect()
+        try:
+            torch.cuda.synchronize()
+            torch.cuda.empty_cache()
+        except Exception:
+            pass
+
+    def _create_dflash_only(self):
+        if self.dflash is not None:
+            return True
+        if self._dflash_factory is None:
+            return False
+        self.dflash = self._dflash_factory()
+        self._prewarm_dflash_graphs()
+        self.eng.capture_dflash_taps = True
+        return True
+
+    def _load_dflash_for_prompt(self, ids):
+        """(Re)create DFlash-2 for a non-Lookup-heavy prompt inside its free T1 budget."""
+        if self.dflash is not None:
+            return True
+        if self._dflash_factory is None:
+            return False
+        try:
+            self.eng._drop_dynamic_t1()
+        except Exception:
+            pass
+        gc.collect()
+        try:
+            torch.cuda.synchronize()
+            torch.cuda.empty_cache()
+        except Exception:
+            pass
+        if not self._create_dflash_only():
+            return False
+        try:
+            if hasattr(self.dflash, 'reset'):
+                self.dflash.reset(0)
+            self.dflash.ingest_ring(0, len(ids))
+        except Exception:
+            pass
+        try:
+            self.eng._maybe_expand_t1_short(len(ids))
+        except Exception:
+            pass
+        return True
+
     def reset_state(self):
         self.eng.reset_state()
-        if hasattr(self.dflash, 'reset'):
+        if self.dflash is not None and hasattr(self.dflash, 'reset'):
             self.dflash.reset(0)
         self.pending = None; self.pos = 0; self.prompt_ids = []; self._seq = []
+        self._ingest_pending = None
+        if hasattr(self, '_initial_base_draft'):
+            self.base_draft = self._initial_base_draft
+        self._acc_hist = []
+        self._recent_strong = []
+        self._adaptive_ok = False
+        self._lookup_heavy = False
+        self._probation_left = 0
         if self.lookup is not None:
             self.lookup.reset([])
         return self
@@ -240,11 +391,42 @@ class NemoChonkDFlashSession:
                        min_p=0.0, generator=None, capture_taps=True, **kw):
         ids = [int(x) for x in ids]
         self.eng.reset_state()
-        logits, _ = self.eng.prefill_layer_major(ids, capture_taps=bool(capture_taps))
-        if hasattr(self.dflash, 'reset'):
-            self.dflash.reset(0)
-        if capture_taps:
-            self.dflash.ingest_ring(0, len(ids))
+        if hasattr(self, '_initial_base_draft'):
+            self.base_draft = self._initial_base_draft
+        if self.lookup is not None:
+            from .lookup import LookupEngine
+            nsm_env = int(os.environ.get('WELQ_DFLASH_NSTRONG_MIN', '6') or 6)
+            self.lookup = LookupEngine(
+                mode='on', nstrong_min=nsm_env, medium_min=3,
+                base_width=max(1, self.base_draft), abs_width=self.burst_draft,
+                burst_width=self.burst_draft,
+                ngram_sizes=(32, 24, 16, 8, 6, 4, 3, 2, 1),
+                offloaded=bool(getattr(self.eng, '_offload_active', True)))
+            self.agree_burst = os.environ.get('WELQ_DFLASH_AGREE_BURST', '0') == '1'
+        self._acc_hist = []
+        self._recent_strong = []
+        self._adaptive_ok = bool(self.adaptive_width and len(ids) <= 64)
+        short_prompt = len(ids) <= int(os.environ.get('WELQ_DFLASH_LAZY_SHORT', '64') or 64)
+        self._lookup_heavy = False
+        self._probation_left = 0
+        if self._lazy_mode:
+            # Keep the draft model resident through prefill and warmup so the
+            # measured trajectory/RNG is identical to a normal DFlash session.
+            if self.dflash is None:
+                try:
+                    self.eng._drop_dynamic_t1()
+                except Exception:
+                    pass
+                self._create_dflash_only()
+            self.eng.capture_dflash_taps = True
+            if not short_prompt:
+                # After 4 warmup rounds, switch a Lookup-heavy long prompt to
+                # DFlash-free decode and hand the draft VRAM to the T1 slab.
+                self._probation_left = int(os.environ.get('WELQ_DFLASH_PROBATION', '4') or 4)
+        else:
+            if self.dflash is not None:
+                self.eng.capture_dflash_taps = True
+        logits, _ = self.eng.prefill_layer_major(ids, capture_taps=True)
         if sample:
             p = _filtered_probs_row(logits.detach(), temperature, top_p, top_k, min_p)
             self.pending = int(torch.multinomial(p, 1, generator=generator).item())
@@ -253,10 +435,171 @@ class NemoChonkDFlashSession:
         self.pos = len(ids); self.prompt_ids = ids; self._seq = list(ids)
         if self.lookup is not None:
             self.lookup.reset(ids)
+        if self.dflash is not None:
+            if hasattr(self.dflash, 'reset'):
+                self.dflash.reset(0)
+            try:
+                self.dflash.ingest_ring(0, len(ids))
+            except Exception:
+                pass
+            if os.environ.get('WELQ_DFLASH_PREWARM_DRAFT', '1') != '0' and self._probation_left <= 0:
+                try:
+                    self.dflash.draft_distribution(self.pending, self.pos, need=self.base_draft,
+                                                   qtemp=1.0, generator=None)
+                except Exception:
+                    pass
+        self._ingest_pending = None
         return self.pending
 
     def prefill(self, ids, **kw):
         return self.prefill_cached(ids, sample=False, **kw)
+
+    def _t1_hit_pct(self):
+        if not self.tiered_offload:
+            return 100.0
+        off = getattr(self.eng, 'offload', None)
+        ta = getattr(off, 'tier_access', None) if off is not None else None
+        if not ta:
+            return 0.0
+        tot = sum(int(x) for x in ta)
+        return (100.0 * float(ta[0]) / float(tot)) if tot > 0 else 0.0
+
+    def _snap(self, M: int):
+        if hasattr(self.eng, 'verify_needs_snapshot') and not self.eng.verify_needs_snapshot(int(M)):
+            return None
+        return self.eng.snapshot_recurrent()
+
+    def _fit_width(self, drafts, width):
+        """Pad short Lookup drafts to the scheduled M=4/M=8 width with padding token 0.
+
+        Padding is lossless: every padded token is still a valid target-verified draft
+        (greedy accepts only matching argmax tokens; sampled point-mass rejection uses
+        the same target residual), while keeping the captured M=4/M=8 verify graph on
+        the fast path instead of an eager M=5..7 fallback.  The burst condition itself
+        is still decided solely by NSTRONG>=6 or T1 hit>=92%."""
+        out = [int(x) for x in drafts[:int(width)]]
+        if len(out) < int(width):
+            out.extend([0] * (int(width) - len(out)))
+        return out
+
+    def _lookup_probe(self, pending, neural_draft=None, max_k=None):
+        """Query Lookup and decide dynamic draft width.
+
+        Returns (LookupInfo|None, width, strong_nstrong6, t1_burst, matched)."""
+        if self.lookup is None:
+            t1_burst = bool(self.tiered_offload and self._t1_hit_pct() >= 92.0)
+            width = self.burst_draft if ((not self.tiered_offload) or t1_burst) else self.base_draft
+            return None, int(width), False, t1_burst, 0
+        mk = int(max_k if max_k is not None else self.burst_draft)
+        li = self.lookup.propose(pending, neural_draft=neural_draft, max_k=mk)
+        if (li is None and getattr(self, '_lookup_heavy', False)
+                and self.dflash is None and self.lookup is not None
+                and os.environ.get('WELQ_DFLASH_RELAX_LOOKUP', '0') == '1'):
+            # Lookup-heavy prompt with no resident drafter: fall back to 1-2
+            # token suffix matches as lossless point-mass drafts (verified by
+            # the same target residual, so any match quality is safe).
+            old_ns = self.lookup.nstrong_min; old_mm = self.lookup.medium_min
+            try:
+                self.lookup.nstrong_min = 1; self.lookup.medium_min = 1
+                li = self.lookup.propose(pending, neural_draft=None, max_k=mk)
+            except Exception:
+                li = None
+            finally:
+                self.lookup.nstrong_min = old_ns; self.lookup.medium_min = old_mm
+        if (li is None and getattr(self, '_lookup_heavy', False)
+                and self.dflash is None and self.lookup is not None
+                and os.environ.get('WELQ_DFLASH_FUZZY', '1') == '1'):
+            # Edit-tolerant suffix lookup: if the exact suffix including pending
+            # fails (e.g. one substituted digit in repeated code), match the
+            # suffix BEFORE pending and skip the prompt's substituted token.
+            # Drafts stay point-mass hypotheses verified by the target.
+            try:
+                seq = self.lookup._seq
+                rr = self.lookup.matcher.query_raw(seq, int(mk) + 1)
+            except Exception:
+                rr = None
+            if rr is not None:
+                toks, mlen = rr
+                if int(mlen) >= 3 and len(toks) >= 2:
+                    fz = [int(x) for x in toks[1:1 + int(mk)]]
+                    if fz:
+                        from .lookup import LookupInfo
+                        self.lookup.last_info = dict(
+                            n=int(mlen), cont=len(fz) + 1, strength='strong',
+                            fused='lookup', k=int(mk), tokens=list(fz), fuzzy=True)
+                        li = LookupInfo(tokens=list(fz), matched=int(mlen),
+                                        strength='strong', fused='lookup', width=len(fz))
+        info = self.lookup.last_info or {}
+        matched = int(info.get('n', 0) or 0)
+        strength = getattr(li, 'strength', None) if li is not None else None
+        # LookupEngine already applied its nstrong_min threshold.  Full >=6
+        # suffix matches justify the M=8 burst; 3-5 matches use the M=4 rung.
+        is_fuzzy = bool(info.get('fuzzy'))
+        strong6 = bool(li is not None and strength == 'strong' and matched >= 6)
+        strong_small = bool(li is not None and strength == 'strong' and matched >= 3)
+        if (getattr(self, 'agree_burst', False) and li is not None
+                and strength == 'medium_agree' and matched >= 3):
+            strong_small = True
+        strong = bool(strong6 or strong_small)
+        t1_burst = bool(self.tiered_offload and self._t1_hit_pct() >= 92.0)
+        if (not self.tiered_offload) or t1_burst or strong6 or is_fuzzy:
+            width = self.burst_draft
+        elif strong_small:
+            width = min(3, self.burst_draft)
+        else:
+            width = self.base_draft
+        return li, int(width), strong, t1_burst, matched
+
+    def _flush_dflash_ingest(self):
+        """Feed deferred target-tap tokens into the DFlash draft context."""
+        if self.dflash is None:
+            self._ingest_pending = None
+            return
+        p = getattr(self, '_ingest_pending', None)
+        if p is None:
+            return
+        start, end = p
+        if end > start:
+            self.dflash.ingest_ring(int(start), int(end - start))
+        self._ingest_pending = None
+
+    def _after_round_regime(self):
+        if not self._lazy_mode or self._probation_left <= 0:
+            return
+        self._probation_left -= 1
+        if self._probation_left > 0:
+            return
+        heavy = False
+        if self.lookup is not None:
+            try:
+                li = self.lookup.propose(int(self.pending), max_k=self.burst_draft)
+                heavy = bool(li is not None
+                             and getattr(li, 'strength', None) in ('strong', 'medium_agree'))
+            except Exception:
+                heavy = False
+        # Also treat a strong recent Lookup run as lookup-heavy.
+        if sum(self._recent_strong[-4:]) >= 3:
+            heavy = True
+        self._lookup_heavy = heavy
+        if heavy:
+            self.base_draft = 3
+            if self.lookup is not None:
+                self.lookup.base_width = 3
+            if self.dflash is not None:
+                self._unload_dflash()
+            else:
+                self._free_taps_ring()
+            self.eng.capture_dflash_taps = False
+            # Hand the freed draft weights/ring VRAM to a larger dynamic T1 slab.
+            try:
+                self.eng._drop_dynamic_t1()
+                self.eng._maybe_expand_t1_short(self.pos)
+            except Exception:
+                pass
+        else:
+            if self.dflash is None:
+                self._load_dflash_for_prompt(self._seq)
+            self.eng.capture_dflash_taps = True
 
     def _finish_round(self, inputs, pos0, P, bonus, lookup, acc, drafted, draft_ms,
                       verify_ms, step_ms, suffix_source, sampled, conf=1.0, sample_ms=0.0):
@@ -264,7 +607,21 @@ class NemoChonkDFlashSession:
         if self.lookup is not None:
             self.lookup.update_round(accepted=int(acc), proposed=int(drafted))
             self.lookup.append(emitted)
-        self.dflash.ingest_ring(pos0, P)
+        p = getattr(self, '_ingest_pending', None)
+        if self.dflash is None:
+            self._ingest_pending = None
+        elif p is None:
+            self._ingest_pending = [int(pos0), int(pos0) + int(P)]
+        else:
+            # emitted positions are contiguous across accepted rounds
+            if int(p[1]) == int(pos0):
+                p[1] = int(pos0) + int(P)
+            else:
+                self._flush_dflash_ingest()
+                self._ingest_pending = [int(pos0), int(pos0) + int(P)]
+        if (self.dflash is not None and p is not None and self._ingest_pending
+                and self._ingest_pending[1] - self._ingest_pending[0] >= 4096):
+            self._flush_dflash_ingest()
         self.pos = pos0 + P
         self.pending = int(bonus)
         self._seq.extend(emitted)
@@ -287,29 +644,64 @@ class NemoChonkDFlashSession:
             ta = off.tier_access
             rec['tier_access'] = [int(ta[0]), int(ta[1]), int(ta[2])]
         self.stats.append(rec)
+        # Code-Edit / repeated-copy prompts hit strong Lookup nearly every
+        # round; promote the fallback base width from M=2 to M=4 so the rare
+        # neural gap rounds pay one wider verify instead of two M=2 rounds.
+        if getattr(self, '_adapt_base_strong', False):
+            is_strong = (int(drafted) >= 3 and suffix_source in ('lookup', 'agree'))
+            self._recent_strong.append(1 if is_strong else 0)
+            if len(self._recent_strong) > 6:
+                self._recent_strong = self._recent_strong[-6:]
+            if (len(self._recent_strong) >= 4 and self.base_draft < 3
+                    and sum(self._recent_strong[-4:]) >= 4):
+                self.base_draft = 3
+                if self.lookup is not None:
+                    self.lookup.base_width = 3
+        if (getattr(self, '_adaptive_ok', False) and suffix_source == 'dflash2'
+                and int(drafted) > 0 and self.base_draft == 2):
+            self._acc_hist.append(int(acc))
+            if len(self._acc_hist) >= 4:
+                avg = sum(self._acc_hist) / float(len(self._acc_hist))
+                if avg < 0.85:
+                    self.base_draft = 1
+                    if self.lookup is not None:
+                        self.lookup.base_width = 1
+                    self._acc_hist = []
+                elif len(self._acc_hist) >= 12:
+                    self._acc_hist = self._acc_hist[-8:]
+        self._after_round_regime()
         return emitted, rec
 
     @torch.no_grad()
     def _propose_greedy(self, pending):
         pos0 = self.pos
-        li = self.lookup.propose(pending) if self.lookup is not None else None
+        li, width, strong, t1_burst, matched = self._lookup_probe(pending)
         df_drafts = None; confs = None; draft_ms = 0.0; suffix = 'lookup'
+        if li is None and self.dflash is None:
+            if self._probation_left <= 0 and not self._lookup_heavy:
+                self._load_dflash_for_prompt(self._seq)
+            if self.dflash is None:
+                return [], None, None, 0.0, 'target_m1'
         if li is None:
+            self._flush_dflash_ingest()
             t0 = time.perf_counter()
-            handle = self.dflash.draft_launch(pending, pos0, need=self.max_draft, selector=False)
+            handle = self.dflash.draft_launch(pending, pos0, need=width, selector=False)
             df_drafts, confs, timing = self.dflash.draft_finish(handle)
             draft_ms = (time.perf_counter() - t0) * 1000.0
             if self.lookup is not None:
-                li = self.lookup.propose(pending, neural_draft=df_drafts, max_k=self.max_draft)
-            if li is not None:
-                suffix = li.fused
+                li2, w2, strong2, t1b2, m2 = self._lookup_probe(
+                    pending, neural_draft=df_drafts, max_k=self.burst_draft)
+                if li2 is not None:
+                    li = li2; width = min(width, w2) if self.tiered_offload and not (strong2 or t1b2) else w2
+                    suffix = li2.fused
+                else:
+                    suffix = 'dflash2'
             else:
                 suffix = 'dflash2'
         if li is not None:
-            drafts = [int(x) for x in li.tokens][:self.max_draft]
+            drafts = self._fit_width(li.tokens, width)
         else:
-            K = min(self.max_draft, len(df_drafts))
-            drafts = [int(x) for x in df_drafts[:K]]
+            drafts = self._fit_width(df_drafts or [], width)
         K = len(drafts)
         return drafts, df_drafts, confs, draft_ms, suffix
 
@@ -320,10 +712,13 @@ class NemoChonkDFlashSession:
         drafts, df_drafts, confs, draft_ms, suffix = self._propose_greedy(pending)
         K = len(drafts)
         inputs = [pending] + drafts
-        snap = self.eng.snapshot_recurrent()
+        snap = self._snap(len(inputs))
         tv = time.perf_counter()
-        rows = self.eng.verify_tokens(inputs, pos0, return_all=True, capture_taps=True)
+        cap_taps = bool(self.dflash is not None or self._probation_left > 0)
+        rows = self.eng.verify_tokens(inputs, pos0, return_all=True, capture_taps=cap_taps)
         torch.cuda.synchronize()
+        if hasattr(self.eng, 'dyn_refit_observe'):
+            self.eng.dyn_refit_observe(len(inputs))
         verify_ms = (time.perf_counter() - tv) * 1000.0
         targ = [int(x) for x in rows.argmax(dim=-1).tolist()]
         acc = 0
@@ -342,57 +737,136 @@ class NemoChonkDFlashSession:
                                   (time.perf_counter() - t0) * 1000.0, suffix, False, conf)
 
     @torch.no_grad()
-    def step_sampled(self, temperature=1.0, top_p=1.0, top_k=0, min_p=0.005, generator=None):
+    def step_sampled(self, temperature=1.0, top_p=1.0, top_k=0, min_p=0.005, generator=None,
+                     max_new=None):
         t0 = time.perf_counter()
         pending = int(self.pending); pos0 = self.pos
+        if max_new is not None and int(max_new) <= 1:
+            # The pending token was already sampled by the previous round.
+            # Emitting it as the final requested output needs no next-token
+            # verification or bonus draw.
+            if self.lookup is not None:
+                self.lookup.append([pending])
+            self._seq.append(pending)
+            self.pos = pos0 + 1
+            rec = dict(accepted_drafts=0, emitted=1, bonus=0, K_drafted=0, M=0,
+                       draft_ms=0.0, verify_ms=0.0, sample_ms=0.0, step_ms=0.0,
+                       tau=1, sampled=True, suffix_source='pending')
+            self.stats.append(rec)
+            return [pending], rec
         draft_ms = 0.0; ql = None; loc = None; sl = None; suffix = 'dflash2'
-        li = self.lookup.propose(pending) if self.lookup is not None else None
+        li, width, strong, t1_burst, matched = self._lookup_probe(pending)
+        if li is None and self.dflash is None:
+            if self._probation_left <= 0 and not self._lookup_heavy:
+                self._load_dflash_for_prompt(self._seq)
+        if li is None and self.dflash is None:
+            # Lookup-heavy prompt with no resident DFlash: one exact target-only
+            # step; emits the pending token and samples the next bonus.
+            snap = self._snap(1)
+            tv = time.perf_counter()
+            cap_taps = bool(self.dflash is not None or self._probation_left > 0)
+            rows = self.eng.verify_tokens([pending], pos0, return_all=True, capture_taps=cap_taps)
+            torch.cuda.synchronize()
+            verify_ms = (time.perf_counter() - tv) * 1000.0
+            ts = time.perf_counter()
+            p = _filtered_probs_row(rows[0], temperature, top_p, top_k, min_p)
+            bonus = int(torch.multinomial(p, 1, generator=generator).item())
+            sample_ms = (time.perf_counter() - ts) * 1000.0
+            self.eng.rollback_verify([pending], pos0, 1, snap)
+            return self._finish_round([pending], pos0, 1, bonus, None, 0, 0,
+                                      draft_ms, verify_ms, (time.perf_counter() - t0) * 1000.0,
+                                      'target_m1', True, sample_ms=sample_ms)
+        if (os.environ.get('WELQ_DFLASH_FALLBACK_M1', '0') == '1'
+                and not strong and not t1_burst):
+            # Low-confidence speculative round: one target-only verify step
+            # updates KV/GDP/taps exactly, then normal sampling draws the next
+            # token.  This is the M=1 end of the dynamic width ladder.
+            snap = self._snap(1)
+            tv = time.perf_counter()
+            rows = self.eng.verify_tokens([pending], pos0, return_all=True, capture_taps=True)
+            torch.cuda.synchronize()
+            verify_ms = (time.perf_counter() - tv) * 1000.0
+            ts = time.perf_counter()
+            p = _filtered_probs_row(rows[0], temperature, top_p, top_k, min_p)
+            bonus = int(torch.multinomial(p, 1, generator=generator).item())
+            sample_ms = (time.perf_counter() - ts) * 1000.0
+            self.eng.rollback_verify([pending], pos0, 1, snap)
+            return self._finish_round([pending], pos0, 1, bonus, None, 0, 0,
+                                      draft_ms, verify_ms, (time.perf_counter() - t0) * 1000.0,
+                                      'target_m1', True, sample_ms=sample_ms)
         if li is not None:
-            drafts = [int(x) for x in li.tokens][:self.max_draft]
+            drafts = self._fit_width(li.tokens, width)
             suffix = li.fused
         else:
+            self._flush_dflash_ingest()
             td = time.perf_counter()
             handle = self.dflash.draft_distribution_launch(
-                pending, pos0, need=self.max_draft, qtemp=1.0, generator=generator)
+                pending, pos0, need=width, qtemp=1.0, generator=generator)
             df_drafts, ql, loc, sl = self.dflash.draft_distribution_finish(handle)
             draft_ms = (time.perf_counter() - td) * 1000.0
             if self.lookup is not None:
-                li = self.lookup.propose(pending, neural_draft=df_drafts, max_k=self.max_draft)
-            if li is not None:
-                drafts = [int(x) for x in li.tokens][:self.max_draft]
-                suffix = li.fused; ql = None
+                li2, w2, strong2, t1b2, m2 = self._lookup_probe(
+                    pending, neural_draft=df_drafts, max_k=self.burst_draft)
+                if li2 is not None:
+                    # if second probe with neural draft escapes to a strong match, w2 may burst
+                    if strong2 or t1b2:
+                        width = w2
+                    drafts = self._fit_width(li2.tokens, width)
+                    suffix = li2.fused; ql = None
+                else:
+                    drafts = self._fit_width(df_drafts, width)
             else:
-                drafts = [int(x) for x in df_drafts][:self.max_draft]
+                drafts = self._fit_width(df_drafts, width)
         K = len(drafts)
+        if max_new is not None:
+            rem = int(max_new)
+            cap = 7 if rem >= 8 else (3 if rem >= 4 else 1)
+            if K > cap:
+                drafts = drafts[:cap]
+                K = cap
         inputs = [pending] + drafts
         M = len(inputs)
-        snap = self.eng.snapshot_recurrent()
+        snap = self._snap(len(inputs))
         tv = time.perf_counter()
-        rows = self.eng.verify_tokens(inputs, pos0, return_all=True, capture_taps=True)
+        cap_taps = bool(self.dflash is not None or self._probation_left > 0)
+        rows = self.eng.verify_tokens(inputs, pos0, return_all=True, capture_taps=cap_taps)
         torch.cuda.synchronize()
+        if hasattr(self.eng, 'dyn_refit_observe'):
+            self.eng.dyn_refit_observe(len(inputs))
         verify_ms = (time.perf_counter() - tv) * 1000.0
         tsample = time.perf_counter()
         p = _filtered_probs_rows(rows, temperature, top_p, top_k, min_p)
-        us = torch.rand(K + 1, generator=generator, device=generator.device if generator is not None else p.device).tolist()
+        # Keep the uniform draws on device: tolist() would add an extra full
+        # GPU->CPU sync before the acceptance check on every round.
+        us_dev = torch.rand(K + 1, generator=generator,
+                            device=generator.device if generator is not None else p.device)
         accepted = 0; bonus = None; rejected = False
         if ql is None:
-            # point-mass lookup proposals: accept draft d_i with prob p_i[d_i]
-            for i in range(K):
-                pi = p[i]
-                pd = float(pi[drafts[i]].item())
-                if float(us[i]) <= pd:
-                    accepted += 1; continue
-                resid = pi.clone(); resid[drafts[i]] = 0.0
-                tot = float(resid.sum().item())
-                if tot <= 1e-12:
+            # point-mass lookup proposals: accept draft d_i with prob p_i[d_i].
+            # Check all K acceptances in one tiny gather/all so the common
+            # strong-Lookup all-accept round costs one sync instead of K syncs.
+            draft_idx = torch.tensor(drafts[:K], dtype=torch.long, device=p.device)
+            pvals = p[:K].gather(1, draft_idx[:, None]).squeeze(1)
+            accmask = us_dev[:K] <= pvals
+            if K == 0 or bool(accmask.all().item()):
+                accepted = K
+                bonus = int(torch.multinomial(p[K], 1, generator=generator).item())
+            else:
+                mask_host = accmask.tolist()
+                bad = next(i for i, ok in enumerate(mask_host) if not ok)
+                accepted = bad
+                rejected = True
+                pi = p[bad]
+                resid = pi.clone(); resid[drafts[bad]] = 0.0
+                # torch.multinomial accepts unnormalized non-negative weights;
+                # avoid an extra division kernel on the rejection path.
+                if float(resid.sum().item()) <= 1e-12:
                     bonus = int(torch.argmax(pi).item())
                 else:
-                    bonus = int(torch.multinomial(resid / tot, 1, generator=generator).item())
-                rejected = True; break
-            if not rejected:
-                bonus = int(torch.multinomial(p[K], 1, generator=generator).item())
+                    bonus = int(torch.multinomial(resid, 1, generator=generator).item())
         else:
             # distributional DFlash-2 shortlist proposals q_i over sl
+            us = us_dev.tolist()
             qsc = ql.float()
             qprob = torch.softmax(qsc, dim=-1)
             sl_ids = sl.to(device=p.device, dtype=torch.long)
