@@ -1,0 +1,1 @@
+{"kind": "klsens_summary164", "layers": 52, "max_layer_kl": 0.05479303307420626, "mean_layer_kl": 0.00947462123609134, "median_layer_kl": 0.004637870028263002, "min_layer_kl": 0.00039717050151914123, "tokens": 512, "total_layer_kl_sum": 0.49268030427674964, "wall_s": 715.0, "zero_leakage": true}

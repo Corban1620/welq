@@ -33,6 +33,15 @@ class NemotronEngine:
                  offload_policy=None, lookup=None):
         self.ckpt = Path(ckpt_dir)
         self.wcfg = json.load(open(self.ckpt / 'welq_config.json'))
+        _h2d = self.wcfg.get('hadamard2d') or {}
+        self._h2d_spine = dict(blk=int((_h2d.get('spine') or {}).get('blk', 128)),
+                               blk_out=int((_h2d.get('spine') or {}).get('blk_out', 128)))
+        self._h2d_up = dict(blk=int((_h2d.get('expert_up') or {}).get('blk', 128)),
+                            blk_out=int((_h2d.get('expert_up') or {}).get('blk_out', 128)))
+        self._h2d_down = dict(blk=int((_h2d.get('expert_down') or {}).get('blk', 128)),
+                              blk_out=int((_h2d.get('expert_down') or {}).get('blk_out', 128)))
+        self._h2d_head = dict(blk=int((_h2d.get('lm_head') or {}).get('blk', 128)),
+                              blk_out=int((_h2d.get('lm_head') or {}).get('blk_out', 128)))
         self.cfg = NemotronConfig.from_json(self.ckpt / 'welq_config.json') if False else NemotronConfig(**{})
         dcfg = self.wcfg['config']
         self.cfg = NemotronConfig.from_json(self.ckpt / 'welq_config.json') if False else None
@@ -120,7 +129,7 @@ class NemotronEngine:
         self.din_4096 = deterministic_signs(4096, 42, self.dev)
         self.idx0 = torch.zeros(6, dtype=torch.int32, device=self.dev)
         self.xrot_spine = torch.zeros(6 * 4096, dtype=torch.float32, device=self.dev)
-        self.part_spine = torch.zeros(64 * 4096, dtype=torch.float32, device=self.dev)
+        self.part_spine = torch.zeros(64 * 10240, dtype=torch.float32, device=self.dev)
         # ---- exp143 offload config / prescan ----
         from welq.engine.offload.config import OffloadConfig
         self._offload_cfg = OffloadConfig(
@@ -197,6 +206,8 @@ class NemotronEngine:
                     d[name + '_k'] = int(ent['k']); d[name + '_k2'] = int(ent.get('k_alt', 0) or 0)
                     d[name + '_dout'] = deterministic_signs(M, 42, self.dev)
                     d[name + '_din'] = deterministic_signs(N, 42, self.dev)
+                    d[name + '_blk'] = int(ent.get('blk', self._h2d_spine['blk']))
+                    d[name + '_blk_out'] = int(ent.get('blk_out', self._h2d_spine['blk_out']))
                     d['spine_fmt'][name] = 'col128'
                 else:
                     raise KeyError((L, name))
@@ -276,6 +287,8 @@ class NemotronEngine:
                     d[f'{outkey}_k_list'] = karr; d[f'{outkey}_k2_list'] = k2arr; d[f'{outkey}_l_list'] = larr
                     d[f'{outkey}_delta_list'] = de_list
                     del packed_list, su_list, sv_list
+                d['up_blk'] = self._h2d_up['blk']; d['up_blk_out'] = self._h2d_up['blk_out']
+                d['down_blk'] = self._h2d_down['blk']; d['down_blk_out'] = self._h2d_down['blk_out']
                 if self._offload_active:
                     self._offload_store.store_layer(moe_li_cur,
                         local_cpu['up'].numpy(), local_cpu['down'].numpy())
@@ -287,6 +300,15 @@ class NemotronEngine:
             if self.verbose and (L + 1) % 8 == 0:
                 print(f'[nemotron_engine] loaded L{L+1}/52 wall {time.time()-t0:.1f}s '
                       f'vram {torch.cuda.memory_allocated()/2**30:.2f}GiB', flush=True)
+        # exp164: contiguous recurrent state views so snapshot/restore is two bulk copies.
+        if self.mamba_layers:
+            self._conv_all = torch.zeros((len(self.mamba_layers), 6144, 4), dtype=torch.float32, device=self.dev)
+            self._ssm_all = torch.zeros((len(self.mamba_layers), 64, 64, 128), dtype=torch.float32, device=self.dev)
+            for i, d in enumerate(self.mamba_layers):
+                d['conv_state'] = self._conv_all[i]
+                d['ssm_state'] = self._ssm_all[i]
+            self._snap_conv_all = torch.empty_like(self._conv_all)
+            self._snap_ssm_all = torch.empty_like(self._ssm_all)
         # static decode buffers
         self.hidden = torch.zeros(HIDDEN, dtype=torch.float32, device=self.dev)
         self.hnorm = torch.zeros(HIDDEN, dtype=torch.float32, device=self.dev)
@@ -324,6 +346,7 @@ class NemotronEngine:
         self.pos_buf = torch.zeros(1, dtype=torch.int32, device=self.dev)
         self.pos = 0
         self.graph = None
+        self.graph_long = None
         if self._offload_active and self._offload_store is not None:
             from welq.engine.offload.nemotron_runtime import NemotronOffload
             self._offload_store.finish()
@@ -360,21 +383,49 @@ class NemotronEngine:
 
     # exp153 M=2..4/burst8 multi-token verify with Mamba-2 state rollback
     def snapshot_recurrent(self):
-        return [(d['conv_state'].clone(), d['ssm_state'].clone())
-                for d in self.mamba_layers]
+        if getattr(self, '_conv_all', None) is None:
+            return [(d['conv_state'].clone(), d['ssm_state'].clone()) for d in self.mamba_layers]
+        self._snap_conv_all.copy_(self._conv_all)
+        self._snap_ssm_all.copy_(self._ssm_all)
+        return (self._snap_conv_all, self._snap_ssm_all)
 
     def restore_recurrent(self, snap):
-        for d, (cs, ss) in zip(self.mamba_layers, snap):
-            d['conv_state'].copy_(cs); d['ssm_state'].copy_(ss)
+        if getattr(self, '_conv_all', None) is None:
+            for d, (cs, ss) in zip(self.mamba_layers, snap):
+                d['conv_state'].copy_(cs); d['ssm_state'].copy_(ss)
+            return
+        cs, ss = snap
+        self._conv_all.copy_(cs); self._ssm_all.copy_(ss)
+
+    def _verify_use_graph(self):
+        return bool(self.graph is not None and self.offload is None)
 
     @torch.no_grad()
     def verify_tokens(self, inputs, compute_logits=True):
+        """Verify M tokens sequentially on the captured graph (no eager Python ops).
+
+        Graph replay + device-side argmax/logit capture avoids per-token host syncs;
+        callers synchronize once after sampling the returned rows. Lossless relative
+        to target eager/greedy decode (same math, same graph as K=0).
+        """
         rows = []
+        use_g = self._verify_use_graph()
         for tok in inputs:
-            self.step(int(tok), use_graph=False)
+            self.step(int(tok), use_graph=use_g)
             if compute_logits:
                 rows.append(self.logits.detach().clone())
         return torch.stack(rows, 0) if rows else self.logits.new_empty((0, self.logits.numel()))
+
+    @torch.no_grad()
+    def verify_greedy_tokens(self, inputs):
+        """Fast greedy verify: capture only device-side argmax ids (no logits clones/host sync)."""
+        n = len(inputs)
+        out = torch.empty((n,), dtype=torch.int64, device=self.dev)
+        use_g = self._verify_use_graph()
+        for i, tok in enumerate(inputs):
+            self.step(int(tok), use_graph=use_g)
+            out[i] = self._argmax_buf.reshape(())
+        return out
 
     @torch.no_grad()
     def rollback_verify(self, inputs, pos0, P, snap):
@@ -384,8 +435,9 @@ class NemotronEngine:
             return
         self.restore_recurrent(snap)
         self.pos = int(pos0)
+        use_g = self._verify_use_graph()
         for tok in [int(x) for x in inputs[:P]]:
-            self.step(tok, use_graph=False)
+            self.step(tok, use_graph=use_g)
         self.pos = int(pos0) + P
 
     def _spine_linear(self, e, d, name, x, out, M, N, add_to=None):
@@ -401,8 +453,12 @@ class NemotronEngine:
                 e.add_inplace(add_to, out, N)
         else:
             sk = 48 if N == 2688 else (64 if N == 3712 else 40)
-            e.col128_prep_x1_v2(x, d[name + '_din'], d[name + '_sv'], self.idx0,
-                             self.xrot_spine, N)
+            if int(d.get(name + '_blk', 128)) == 64:
+                e.col128_prep_x1_v2_b64(x, d[name + '_din'], d[name + '_sv'], self.idx0,
+                                        self.xrot_spine, N)
+            else:
+                e.col128_prep_x1_v2(x, d[name + '_din'], d[name + '_sv'], self.idx0,
+                                    self.xrot_spine, N)
             e.col128_dense_dot_splitk(d[name + '_pk'], self.xrot_spine, self.part_spine,
                                       M // 128, N // 8, N, self.lut, self.tab16, d[name + '_k'], sk)
             if add_to is not None:
@@ -439,10 +495,11 @@ class NemotronEngine:
                     e.attention_int4(self.qbuf, d['kc'], d['vc'], d['ks'], d['vs'], self.attnbuf, self.pos_buf, self.max_ctx)
                 else:
                     e.kv_append(self.kbuf, self.vbuf, d['kc'], d['vc'], self.pos_buf, self.max_ctx)
-                    if self.pos >= 16384:
+                    # exp164: strict >16K gate; <=16384 stays on fast ns32 (no ns64 split/combine overhead).
+                    if self.pos > 16384:
                         e.attention_ns64(self.qbuf, d['kc'], d['vc'], self.attnbuf, self.attn_part, self.attn_m, self.attn_l, self.pos_buf, self.max_ctx)
                     else:
-                        e.attention(self.qbuf, d['kc'], d['vc'], self.attnbuf, self.attn_part, self.attn_m, self.attn_l, self.pos_buf, self.max_ctx)
+                        e.attention_ns32_opt2g(self.qbuf, d['kc'], d['vc'], self.attnbuf, self.attn_part, self.attn_m, self.attn_l, self.pos_buf, self.max_ctx)
                 self._spine_linear(e, d, 'o_proj', self.attnbuf, self.outtmp, HIDDEN, 4096, add_to=self.hidden)
             else:
                 if _off is not None:
@@ -456,10 +513,18 @@ class NemotronEngine:
                     e.col128_prep_x_v2(self.hnorm, self.din_up, d['up_sv'], self.top_idx, self.xrot_up, HIDDEN, 0)
                     e.col128_dot(d['up_packed'], d['up_offs'], self.top_idx, d['up_k'], d['up_k2'], d['up_l'],
                                  self.xrot_up, self.part_up, 15, HIDDEN // 8, 1920, 16, HIDDEN, self.tab, self.lut)
-                    e.col128_row_transform_512(self.part_up, d['up_su'], d['up_delta'], self.top_idx,
-                                               self.dout_up, self.dummy_w, self.x_down, 1920, 16, 0, 1856, 1920)
-                    e.col128_prep_x_v2(self.x_down, self.din_down, d['down_sv'], self.top_idx,
-                                    self.xrot_down, 1920, 1)
+                    if int(d.get('up_blk_out', 128)) == 64:
+                        e.col128_row_transform_512_b64(self.part_up, d['up_su'], d['up_delta'], self.top_idx,
+                                                       self.dout_up, self.dummy_w, self.x_down, 1920, 16, 0, 1856, 1920)
+                    else:
+                        e.col128_row_transform_512(self.part_up, d['up_su'], d['up_delta'], self.top_idx,
+                                                   self.dout_up, self.dummy_w, self.x_down, 1920, 16, 0, 1856, 1920)
+                    if int(d.get('down_blk', 128)) == 64:
+                        e.col128_prep_x_v2_b64(self.x_down, self.din_down, d['down_sv'], self.top_idx,
+                                               self.xrot_down, 1920, 1)
+                    else:
+                        e.col128_prep_x_v2(self.x_down, self.din_down, d['down_sv'], self.top_idx,
+                                           self.xrot_down, 1920, 1)
                     e.col128_dot(d['down_packed'], d['down_offs'], self.top_idx, d['down_k'], d['down_k2'], d['down_l'],
                                  self.xrot_down, self.part_down, HIDDEN // 128, 1920 // 8, HIDDEN, 8, 1920, self.tab, self.lut)
                     e.col128_row_transform(self.part_down, d['down_su'], d['down_delta'], self.top_idx,
@@ -490,20 +555,30 @@ class NemotronEngine:
     def forward_eager(self):
         self._ops()
 
-    def capture_graph(self):
-        if self.offload is not None:
-            self.graph = _NemOffloadReplay(self)
-            return
-        s = torch.cuda.Stream()
-        s.wait_stream(torch.cuda.current_stream())
+    def _capture_one_graph(self, pos_hint):
+        old_pos = int(self.pos); old_pb = int(self.pos_buf.item())
+        self.pos = int(pos_hint); self.pos_buf[0] = int(pos_hint)
+        s = torch.cuda.Stream(); s.wait_stream(torch.cuda.current_stream())
         with torch.cuda.stream(s):
             self._ops()
         torch.cuda.current_stream().wait_stream(s)
         torch.cuda.synchronize()
-        self.graph = torch.cuda.CUDAGraph()
-        with torch.cuda.graph(self.graph):
+        g = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(g):
             self._ops()
         torch.cuda.synchronize()
+        self.pos = old_pos; self.pos_buf[0] = old_pb
+        return g
+
+    def capture_graph(self):
+        if self.offload is not None:
+            self.graph = _NemOffloadReplay(self)
+            return
+        # Two exact graphs: ns32 for <=16384 (fast, no split/combine overhead)
+        # and ns64 for >16384 (strict exp164 gate), switched at replay by pos.
+        self.graph = self._capture_one_graph(0)
+        # Only capture the >16K ns64 graph when the KV cache supports that context.
+        self.graph_long = self._capture_one_graph(16385) if int(self.max_ctx) > 16385 else None
 
     def pre_step(self, tok_id: int):
         self.tok_buf[0] = int(tok_id)
@@ -512,7 +587,8 @@ class NemotronEngine:
     def step(self, tok_id: int, use_graph=True):
         self.pre_step(tok_id)
         if use_graph and self.graph is not None:
-            self.graph.replay()
+            g = self.graph_long if (self.pos > 16384 and self.graph_long is not None) else self.graph
+            g.replay()
         else:
             self._ops()
         self.pos += 1

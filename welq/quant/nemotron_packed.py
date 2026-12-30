@@ -71,7 +71,8 @@ def _decode_spine(ld, name, device='cuda:0', dtype=torch.bfloat16, build_dir=Non
         M = int(pk.shape[0]) * 128; N = int(pk.shape[1]) * 8
         meta = dict(M=M, N=N, k=int(ent['k']), k_alt=int(ent.get('k_alt', 0) or 0),
                     L=int(ent.get('L', 8)), n_lut=int(ent.get('n_lut', 1024)),
-                    bpw=float(ent.get('bpw', ent.get('rate', 4.0))), blk=128, blk_out=128)
+                    bpw=float(ent.get('bpw', ent.get('rate', 4.0))),
+                    blk=int(ent.get('blk', 128)), blk_out=int(ent.get('blk_out', 128)))
         return decode_welq_col128(pk, ent['su'], ent['sv'], ent['Delta'], meta, device,
                                   build_dir, out_dtype=dtype)
     raise KeyError(('spine', name, sorted(ld.keys())))
@@ -106,10 +107,12 @@ def dequantize_layer(ld, L, cfg, device='cuda:0', build_dir=None):
             ed = ld['welq']['expert_down'][str(e)]
             mu = dict(M=1920, N=HIDDEN, k=meta_k(eu, 'up', L, e), L=meta_L(eu, 'up', L, e),
                       k_alt=meta_ka(eu, 'up', L, e), n_lut=1024,
-                      bpw=meta_bpw(eu, 'up', L, e), blk=128, blk_out=128)
+                      bpw=meta_bpw(eu, 'up', L, e), blk=meta_blk(eu, 'up', L, e),
+                      blk_out=meta_blk_out(eu, 'up', L, e))
             md = dict(M=HIDDEN, N=1920, k=meta_k(ed, 'down', L, e), L=meta_L(ed, 'down', L, e),
                       k_alt=meta_ka(ed, 'down', L, e), n_lut=1024,
-                      bpw=meta_bpw(ed, 'down', L, e), blk=128, blk_out=128)
+                      bpw=meta_bpw(ed, 'down', L, e), blk=meta_blk(ed, 'down', L, e),
+                      blk_out=meta_blk_out(ed, 'down', L, e))
             Wu = decode_welq_col128(eu['packed'], eu['su'], eu['sv'], eu['Delta'], mu, device, build_dir)
             Wd = decode_welq_col128(ed['packed'], ed['su'], ed['sv'], ed['Delta'], md, device, build_dir)
             up[e] = Wu[:MOE_INTER].contiguous()
@@ -138,6 +141,8 @@ def meta_k(t, direction, L, e): return int(_mget(e, direction, L, e)['k'])
 def meta_ka(t, direction, L, e): return int(_mget(e, direction, L, e).get('k_alt', 0) or 0)
 def meta_L(t, direction, L, e): return int(_mget(e, direction, L, e)['L'])
 def meta_bpw(t, direction, L, e): return float(_mget(e, direction, L, e)['bpw'])
+def meta_blk(t, direction, L, e): return int(_mget(e, direction, L, e).get('blk', 128))
+def meta_blk_out(t, direction, L, e): return int(_mget(e, direction, L, e).get('blk_out', 128))
 
 
 # ---------------- INT5 lm_head (row-symmetric, 5-bit) ----------------

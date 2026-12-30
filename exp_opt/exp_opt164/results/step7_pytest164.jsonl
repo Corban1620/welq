@@ -1,0 +1,2 @@
+{"deselected": 0, "failed": 0, "kind": "pytest_run164", "pass_all": true, "passed": 183, "returncode": 0, "skipped": 3, "stdout_tail": "........................................................................ [ 38%]\n.........................................................s...s.......... [ 77%]\n......................s...................                               [100%]\n183 passed, 3 skipped in 50.33s", "wall_s": 51.353}
+{"failed": 0, "kind": "pytest_summary164", "pass_all": true, "passed": 183, "skipped": 3, "wall_s": 51.353}

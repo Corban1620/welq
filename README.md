@@ -15,6 +15,7 @@ Native gfx1201 inference engine, CLI and OpenAI-compatible server for strictly-p
 - **Locked NemoChonk-Nano-95B-A7B checkpoints** (exp162, read-only): 2.50 / 2.80 / 3.00 bpw under `exp_opt/exp_opt162/work/ckpt/`; exact text bytes 31,002,134,974 / 34,383,792,574 / 36,839,033,278 (<= exact ceilings, SHA256SUMS verified).
 - **Engine/CLI/server**: raw post-DFlash headroom `--spec-mode auto` (lookup when raw <1.0 GiB else dflash), consistent spec telemetry, new `welq info <ckpt> [--json]`, `welq --version` = 1.0.0, clean startup banner/health/models/chat endpoints.
 - **Honest quality limitation (locked exp162)**: 2.50 loses WT2 PPL/median KL to sc260 and WT2 PPL to v146; 3.00 loses WT2 PPL to sc312 (`6.8546` vs `6.8005`) while winning all other metrics/domains vs sc312/ab302; all 11-domain Mean/Median/Top-1 and byte ceilings pass. Full table in `RELEASE_v1.0.md` / `exp_opt/exp_opt163/README.md`.
+- **exp164 Cascade-3 repair (HONEST PARTIAL, checkpoint rejected/removed)**: strict `pos > 16384` ns64 gate + 16K faster ns32 branch + fast-verify 128/128 lossless/net speedup PASS; 2D zero-padding Hadamard kernels/quantizer parity + KL-weighted surgical spine rebuild under ceilings (`bit_error=0`) + ReLU² Stage-3 strict held-out KL guard (2.0 accepted -0.81% val KL; 2.25/2.5 reverted) run; quality loses exp151 on all 9 metrics/0-3 domains and 32K NIAH 0/3, so exp164 checkpoints were removed and exp151 retained. Full expert 2D re-encode remains open. Details in `exp_opt/exp_opt164/README.md`.
 
 ## Hero benchmark (v1.0 locked NemoChonk tiers, RX 9070 XT 16 GB, gfx1201)
 
@@ -52,14 +53,14 @@ CLI use: `welq run --checkpoint <ckpt> --offload tiered --vram-budget-gb 14 --ra
 ## Docs & layout
 
 - `welq/` — production package: `engine/` (NemoChonk, Qwen4, Muse, Cascade, offload, lookup), `kernels/` HIP, `quant/`, `codebooks/`, `models/`, `eval/`, `cli.py`, `server.py`.
-- `exp_opt/exp_opt163/` — v1.0 raw-auto policy, CLI/server packaging verification, scripts/results/README. `exp_opt/exp_opt162/` — locked 3-tier checkpoints + quality. `exp_opt/exp_opt1`…`exp_opt161/` — prior experiments (`results/`, generated `README.md`).
+- `exp_opt/exp_opt163/` — v1.0 raw-auto policy, CLI/server packaging verification, scripts/results/README. `exp_opt/exp_opt164/` — strict >16K Cascade-3 engine gate, 2D Hadamard kernels, KL-weighted surgical rebuild, ReLU² Stage-3 KL guard; rejected checkpoints removed (honest partial). `exp_opt/exp_opt162/` — locked 3-tier checkpoints + quality. `exp_opt/exp_opt1`…`exp_opt161/` — prior experiments (`results/`, generated `README.md`).
 - `docs/` — model cards (`MODEL_CARD_12GB.md`, `MODEL_CARD_16GB.md`), `HISTORY.md` (Phase 1–11A history + older tables). `tests/` — fast + GPU regression suite.
 
 ## Honest limitations
 
 - **Quality is the locked exp162 HONEST PARTIAL** (not a v1.0 quality improvement): 2.50 WT2 PPL/median misses vs sc260/v146; 3.00 WT2 PPL miss vs sc312; strict WT2 ladder fails only 2.50 WT2 PPL. All 11-domain Mean/Median/Top-1 and byte ceilings pass.
 - **Auto policy = raw physical VRAM headroom** (no bitrate/tier scaling): on the canonical 16 GB speculative runtime (6.60 GiB T1 reserve, 14.80 GiB dynamic-T1 budget, 64 MiB safety) raw ~0.90 GiB <1.0 -> lookup all 3. Explicit `--spec-mode dflash` bypasses auto. Matched-suite no-regression covers 5 domains x 128 tokens across T=0/T=1 seeds, not every workload.
-- **v1.0.0 tag pending**: this commit lands exp163/NemoChonk release readiness; no `v1.0.0` tag is created until the Cascade 3 and Glimmer engine passes are complete.
+- **v1.0.0 tag pending**: exp163 landed NemoChonk release readiness; exp164 delivered the Cascade-3 strict >16K engine repair (quant repair quality failed and was removed); no `v1.0.0` tag is created until the Cascade 3 and Glimmer passes are complete.
 - `--spec-mode auto` canonical runtime config differs from the K=0 long-prefill config (T1 reserve 7.30 GiB / dynamic budget 14.58 GiB). No checkpoint or quantisation changes in v1.0.
 
 ## License

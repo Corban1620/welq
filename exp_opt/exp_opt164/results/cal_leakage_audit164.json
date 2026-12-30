@@ -1,0 +1,23 @@
+{
+  "cal": "cal_sc_cascade3",
+  "cal_alnum_windows": 1652958,
+  "cal_char64_windows": 1831706,
+  "cal_npz": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt151/work/cal_sc_cascade3/cal_sc_cascade3.npz",
+  "cal_npz_sha256": "574cbea12d6c7bbac3ca11122d9438fcb4da35eeb9831000aa92c596c5ee7261",
+  "cal_tokens_sha256": "146e726aa5d5d63bdef52ee00776709bed67ddefa44b18b829299c098732e884",
+  "eval_alnum_windows": 151003,
+  "eval_char64_windows": 165270,
+  "eval_suite_sha256": "c8b87cd9ccc34863eb617c87b06d4a8fc59f9d4fde6de5c6d464acb4627a15a8",
+  "kind": "cal_leakage_audit164",
+  "onpolicy_fraction": 0.873,
+  "overlap_eval_alnum": 0,
+  "overlap_eval_char64": 0,
+  "overlap_wt2_alnum": 0,
+  "overlap_wt2_char64": 0,
+  "sha256_text_overlap": 0,
+  "total_tokens": 516096,
+  "wall_s": 2.3,
+  "wt2_alnum_windows": 74830,
+  "wt2_char64_windows": 80656,
+  "zero_leakage": true
+}

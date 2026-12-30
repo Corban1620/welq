@@ -51,7 +51,10 @@ def linear_spine_bf16(ext, d, name, x, eng, T, W=None):
     if fmt == 'col128':
         N = int(d[name + '_N'])
         xr = torch.empty((T, N), dtype=torch.bfloat16, device=x.device)
-        ext.prefill_had_in(x.contiguous(), d[name + '_din'], xr, T, N)
+        if int(d.get(name + '_blk', 128)) == 64:
+            ext.prefill_had_in_b64(x.contiguous(), d[name + '_din'], xr, T, N)
+        else:
+            ext.prefill_had_in(x.contiguous(), d[name + '_din'], xr, T, N)
         y = F.linear(xr, W)
         del xr
     else:
@@ -71,9 +74,14 @@ def dequant_spine_w(ext, d, name, dev, eng=None):
     # Col128 spine/shared (N divisible by 128, block128 input rotation)
     M, N = d[name + '_M'], d[name + '_N']
     outT = torch.empty((N, M), dtype=torch.bfloat16, device=dev)
-    ext.dequant_col128_wprime(d[name + '_pk'], d[name + '_su'], d[name + '_dout'],
-                              d[name + '_sv'], outT, M, N, d[name + '_k'], d[name + '_k2'],
-                              8, d[name + '_delta'], eng.tab)
+    if int(d.get(name + '_blk_out', 128)) == 64:
+        ext.dequant_col128_wprime_b64(d[name + '_pk'], d[name + '_su'], d[name + '_dout'],
+                                      d[name + '_sv'], outT, M, N, d[name + '_k'], d[name + '_k2'],
+                                      8, d[name + '_delta'], eng.tab)
+    else:
+        ext.dequant_col128_wprime(d[name + '_pk'], d[name + '_su'], d[name + '_dout'],
+                                  d[name + '_sv'], outT, M, N, d[name + '_k'], d[name + '_k2'],
+                                  8, d[name + '_delta'], eng.tab)
     return outT.t().contiguous()
 
 
@@ -187,15 +195,28 @@ def prefill_forward(eng: NemotronEngine, ids, write_state=True, return_logits=Fa
                 rows = sorted_tok[start:end]
                 slot_idx = order[start:end]
                 start = end
-                ext.dequant_col128_wprime(pk_u, d['up_su'][e], eng.dout_up, d['up_sv'][e], tmp_up,
-                                          1920, HIDDEN, ku, k2u, d['up_l_list'][e],
-                                          d['up_delta_list'][e], eng.tab)
+                if int(d.get('up_blk_out', 128)) == 64:
+                    ext.dequant_col128_wprime_b64(pk_u, d['up_su'][e], eng.dout_up, d['up_sv'][e], tmp_up,
+                                                  1920, HIDDEN, ku, k2u, d['up_l_list'][e],
+                                                  d['up_delta_list'][e], eng.tab)
+                else:
+                    ext.dequant_col128_wprime(pk_u, d['up_su'][e], eng.dout_up, d['up_sv'][e], tmp_up,
+                                              1920, HIDDEN, ku, k2u, d['up_l_list'][e],
+                                              d['up_delta_list'][e], eng.tab)
                 y = torch.matmul(xrot_up.index_select(0, rows), tmp_up)  # [n,1920] bf16
                 xrot_dn = torch.empty((n, 1920), dtype=torch.bfloat16, device=dev)
-                ext.prefill_moe_down_had(y, din_down, xrot_dn, n, 1920, MOE_INTER)
-                ext.dequant_col128_wprime(pk_d, d['down_su'][e], eng.dout_down, d['down_sv'][e], tmp_dn,
-                                          HIDDEN, 1920, kd, k2d, d['down_l_list'][e],
-                                          d['down_delta_list'][e], eng.tab)
+                if int(d.get('down_blk', 128)) == 64:
+                    ext.prefill_moe_down_had_b64(y, din_down, xrot_dn, n, 1920, MOE_INTER)
+                else:
+                    ext.prefill_moe_down_had(y, din_down, xrot_dn, n, 1920, MOE_INTER)
+                if int(d.get('down_blk_out', 128)) == 64:
+                    ext.dequant_col128_wprime_b64(pk_d, d['down_su'][e], eng.dout_down, d['down_sv'][e], tmp_dn,
+                                                  HIDDEN, 1920, kd, k2d, d['down_l_list'][e],
+                                                  d['down_delta_list'][e], eng.tab)
+                else:
+                    ext.dequant_col128_wprime(pk_d, d['down_su'][e], eng.dout_down, d['down_sv'][e], tmp_dn,
+                                              HIDDEN, 1920, kd, k2d, d['down_l_list'][e],
+                                              d['down_delta_list'][e], eng.tab)
                 yd = torch.matmul(xrot_dn, tmp_dn)  # [n,2688] bf16
                 slot_out.index_copy_(0, slot_idx, yd)
                 del pk_u, pk_d, y, xrot_dn, yd
@@ -367,10 +388,18 @@ def prefill_chunked_long(eng: NemotronEngine, ids, chunk=2048, write_state=True,
                 n_el_d = (1920 * HIDDEN * (kd + k2d)) // 64 if k2d else (1920 * HIDDEN * kd) // 32
                 pk_u = d['up_packed'][off_u:off_u + n_el_u]; off_u += n_el_u
                 pk_d = d['down_packed'][off_d:off_d + n_el_d]; off_d += n_el_d
-                ext.dequant_col128_wprime(pk_u, d['up_su'][e], eng.dout_up, d['up_sv'][e], Wup_buf[e],
-                                          1920, HIDDEN, ku, k2u, d['up_l_list'][e], d['up_delta_list'][e], eng.tab)
-                ext.dequant_col128_wprime(pk_d, d['down_su'][e], eng.dout_down, d['down_sv'][e], Wdn_buf[e],
-                                          HIDDEN, 1920, kd, k2d, d['down_l_list'][e], d['down_delta_list'][e], eng.tab)
+                if int(d.get('up_blk_out', 128)) == 64:
+                    ext.dequant_col128_wprime_b64(pk_u, d['up_su'][e], eng.dout_up, d['up_sv'][e], Wup_buf[e],
+                                                  1920, HIDDEN, ku, k2u, d['up_l_list'][e], d['up_delta_list'][e], eng.tab)
+                else:
+                    ext.dequant_col128_wprime(pk_u, d['up_su'][e], eng.dout_up, d['up_sv'][e], Wup_buf[e],
+                                              1920, HIDDEN, ku, k2u, d['up_l_list'][e], d['up_delta_list'][e], eng.tab)
+                if int(d.get('down_blk_out', 128)) == 64:
+                    ext.dequant_col128_wprime_b64(pk_d, d['down_su'][e], eng.dout_down, d['down_sv'][e], Wdn_buf[e],
+                                                  HIDDEN, 1920, kd, k2d, d['down_l_list'][e], d['down_delta_list'][e], eng.tab)
+                else:
+                    ext.dequant_col128_wprime(pk_d, d['down_su'][e], eng.dout_down, d['down_sv'][e], Wdn_buf[e],
+                                              HIDDEN, 1920, kd, k2d, d['down_l_list'][e], d['down_delta_list'][e], eng.tab)
             din_down = eng.din_down
             for s0 in range(0, T, chunk):
                 s1 = min(T, s0 + chunk); C = s1 - s0
@@ -390,7 +419,7 @@ def prefill_chunked_long(eng: NemotronEngine, ids, chunk=2048, write_state=True,
                     a = F.relu(y[:, :MOE_INTER]).square()
                     apad = torch.zeros(y.shape[0], 1920, dtype=torch.bfloat16, device=dev)
                     apad[:, :MOE_INTER] = a
-                    xrot_dn = had_lastdim(apad.float() * din_down, 128).to(torch.bfloat16)
+                    xrot_dn = had_lastdim(apad.float() * din_down, int(d.get('down_blk', 128))).to(torch.bfloat16)
                     yd = torch.matmul(xrot_dn, Wdn_buf[e])
                     ew = tw[rows, ranks].unsqueeze(1)
                     out_flat.index_add_(0, rows, yd.float() * ew)

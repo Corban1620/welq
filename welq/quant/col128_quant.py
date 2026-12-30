@@ -89,6 +89,65 @@ def had_cols_block(x: torch.Tensor, blk: int):
     return (y * (blk ** -0.5)).reshape(E, M, N)
 
 
+def choose_hadamard_blocks(M: int, N: int, active_M: int | None = None,
+                           active_N: int | None = None,
+                           max_blk: int = 128):
+    """Choose exact 2D Hadamard block sizes isolating zero padding.
+
+    Cascade-3 routed experts are stored padded to 1920 rows/cols while only
+    1856 are active (64 zero pad).  A 64-row/col block places the 64 pad rows/cols
+    in their own zero block, so the 2D transform never mixes active and padding
+    coordinates and the pad scales stay zero.  Non-padded dimensions use the
+    largest power-of-two block <= max_blk dividing the active dimension.
+    """
+    def pick(dim_total, active):
+        a = int(dim_total if active is None else active)
+        b = 1
+        while b * 2 <= max_blk and a % (b * 2) == 0 and dim_total % (b * 2) == 0:
+            b *= 2
+        # if active is smaller than padded total, ensure blocks align to active
+        if active is not None and int(active) % b != 0:
+            b = 1
+            while b * 2 <= max_blk and int(active) % (b * 2) == 0 and int(dim_total) % (b * 2) == 0:
+                b *= 2
+        assert b >= 8 and int(dim_total) % b == 0, (dim_total, active, b)
+        return int(b)
+    return pick(M, active_M), pick(N, active_N)
+
+
+def had2d_block(x: torch.Tensor, blk_m: int = 128, blk_n: int = 128):
+    """Exact normalized separable 2D Sylvester Hadamard on [E,M,N] blocks.
+
+    Applies H_{blk_m} along output rows and H_{blk_n} along input columns; the
+    transform is its own inverse (orthogonal, unit Frobenius norm) when both
+    dimensions divide the matrix shape.  No padding is allocated.
+    """
+    assert x.dim() == 3
+    E, M, N = x.shape
+    assert M % blk_m == 0 and N % blk_n == 0, (M, N, blk_m, blk_n)
+    y = had_rows_block(x, blk_m)
+    y = had_cols_block(y, blk_n)
+    return y
+
+
+def had2d_zero_padded(x: torch.Tensor, blk_m: int = 128, blk_n: int = 128):
+    """Zero-padded 2D Hadamard helper for arbitrary [E,M,N] shapes.
+
+    Pads rows/cols with zeros to multiples of (blk_m, blk_n), applies the
+    exact block 2D Hadamard, and crops back.  For Cascade-3 shapes (e.g.
+    1856+64 pad, 2688) the pad forms its own block so active coordinates are
+    untouched and the padded transform is exactly block-orthogonal.
+    """
+    assert x.dim() == 3
+    E, M, N = x.shape
+    pm = (-M) % int(blk_m); pn = (-N) % int(blk_n)
+    y = x
+    if pm or pn:
+        y = torch.nn.functional.pad(y, (0, pn, 0, pm))
+    y = had2d_block(y, int(blk_m), int(blk_n))
+    return y[..., :M, :N]
+
+
 def block_ldl_batch(H: torch.Tensor, b: int = 64):
     """Batched block LDL factor L with identity diagonal blocks (b | N)."""
     E, N, _ = H.shape

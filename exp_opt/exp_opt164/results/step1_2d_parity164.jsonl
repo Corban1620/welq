@@ -1,0 +1,6 @@
+{"case": "dequant_b64_up_1920x2688", "kind": "had2d_kernel_parity164", "max_abs": 0.00044339895248413086, "min_cos": 0.9999986886978149, "pad_zero": 0.0, "pass_": true}
+{"case": "prep_x_v2_b64_down_1920", "kind": "had2d_kernel_parity164", "max_abs": 0.0, "min_cos": 1.0000001192092896, "pass_": true}
+{"case": "row_transform_b64_up_1920", "kind": "had2d_kernel_parity164", "max_abs": 0.0, "min_cos": 1.0000001192092896, "pass_": true}
+{"case": "prefill_had_in_b64_1920", "kind": "had2d_kernel_parity164", "max_abs": 0.00780487060546875, "min_cos": 0.9999987483024597, "pass_": true}
+{"case": "prefill_moe_down_had_b64_1920", "kind": "had2d_kernel_parity164", "max_abs": 0.013666152954101562, "min_cos": 0.9999986290931702, "pass_": true}
+{"kind": "had2d_kernel_parity_summary164", "pass_all": true}
