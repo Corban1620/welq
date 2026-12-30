@@ -10,7 +10,7 @@ Legacy `python -m welq.cli --checkpoint ...` (no subcommand) maps to `run`.
 """
 from __future__ import annotations
 import os
-import argparse, sys, time
+import argparse, sys, time, hashlib
 from pathlib import Path
 import torch
 
@@ -470,22 +470,142 @@ def _quantize_cmd(args):
     return 0
 
 
+def _info_cmd(args):
+    """Lightweight checkpoint inspection (no weights loaded, no GPU needed)."""
+    import json
+    from pathlib import Path
+    ck = Path(args.ckpt_dir).expanduser()
+    if not ck.exists():
+        raise SystemExit(f'checkpoint directory not found: {ck}')
+    wpath = ck / 'welq_config.json'
+    wcfg = {}
+    if wpath.exists():
+        try:
+            wcfg = json.loads(wpath.read_text())
+        except Exception:
+            wcfg = {}
+    dpath = ck / 'welq_dflash2_int8_config.json'
+    dcfg = {}
+    if not wcfg and dpath.exists():
+        try:
+            dcfg = json.loads(dpath.read_text())
+        except Exception:
+            dcfg = {}
+    family = None
+    try:
+        from welq.models.registry import detect_model_family
+        family = detect_model_family(ck)
+    except Exception:
+        family = wcfg.get('model_family') or ('dflash2_int8' if dcfg else 'unknown')
+    files = sorted([p for p in ck.iterdir() if p.is_file() and p.name != 'SHA256SUMS'])
+    total_disk = sum(int(p.stat().st_size) for p in files)
+    sums_p = ck / 'SHA256SUMS'
+    sums_entries = 0
+    if sums_p.exists():
+        sums_entries = sum(1 for ln in sums_p.read_text().splitlines()
+                           if ln.strip() and len(ln.split()) >= 2)
+    rate_counts = {}
+    lr = wcfg.get('layer_rate_counts') or {}
+    for dd in lr.values():
+        for d in ('w1', 'w2'):
+            for rate_s, cnt in (dd.get(d) or {}).items():
+                rate_counts[str(rate_s)] = rate_counts.get(str(rate_s), 0) + int(cnt)
+    buckets = wcfg.get('buckets') or {}
+    recipe = wcfg.get('recipe') or {}
+    sha_meta = {}
+    for fn in ('welq_config.json', 'SHA256SUMS', 'config.json',
+               'welq_dflash2_int8_config.json'):
+        fp = ck / fn
+        if fp.exists():
+            h = hashlib.sha256()
+            with open(fp, 'rb') as fh:
+                for blk in iter(lambda: fh.read(8 * 1024 * 1024), b''):
+                    h.update(blk)
+            sha_meta[fn] = h.hexdigest()
+    info = dict(
+        welq_version=_welq_version(),
+        checkpoint=str(ck),
+        model_family=family,
+        format=wcfg.get('format') or wcfg.get('kind') or ('dflash2_int8' if dcfg else None),
+        tier=wcfg.get('tier'),
+        n_layers=wcfg.get('n_layers'),
+        text_bytes=wcfg.get('total_text_bytes'),
+        total_text_ceiling=wcfg.get('total_text_ceiling'),
+        total_text_slack=wcfg.get('total_text_slack'),
+        buckets=buckets,
+        expert_rate_counts=rate_counts,
+        allowed_expert_rates=recipe.get('allowed_expert_rates'),
+        calibration=recipe.get('cal'),
+        recipe_mode=recipe.get('mode'),
+        file_count=len(files),
+        total_disk_bytes=int(total_disk),
+        sha256sums_entries=int(sums_entries),
+        metadata_sha256=sha_meta,
+        drafter=({k: dcfg.get(k) for k in ('kind', 'format', 'bits', 'counts')
+                  if k in dcfg} if dcfg else None),
+    )
+    if args.json:
+        print(json.dumps(info, indent=2, sort_keys=True))
+        return 0
+    print(f"checkpoint: {info['checkpoint']}")
+    print(f"welq_version: {info['welq_version']}  model_family: {info['model_family']}"
+          + (f"  format: {info['format']}" if info['format'] else ''))
+    if info['tier'] is not None:
+        print(f"tier: {info['tier']} bpw  layers: {info['n_layers']}  "
+              f"files: {info['file_count']}  disk_bytes: {info['total_disk_bytes']} "
+              f"sha256sums_entries: {info['sha256sums_entries']}")
+        print(f"text_bytes: {info['text_bytes']}  ceiling: {info['total_text_ceiling']}  "
+              f"slack: {info['total_text_slack']}")
+        print(f"buckets: {json.dumps(info['buckets'], sort_keys=True)}")
+        if info['expert_rate_counts']:
+            print(f"expert_rate_counts: {json.dumps(info['expert_rate_counts'], sort_keys=True)}")
+        if info['calibration']:
+            print(f"calibration: {info['calibration']}")
+    else:
+        print(f"files: {info['file_count']}  disk_bytes: {info['total_disk_bytes']}  "
+              f"sha256sums_entries: {info['sha256sums_entries']}")
+        if info.get('drafter'):
+            print(f"drafter: {json.dumps(info['drafter'], sort_keys=True)}")
+    for k, v in info['metadata_sha256'].items():
+        print(f"sha256[{k}]: {v}")
+    return 0
+
+
+def _welq_version():
+    try:
+        from welq import __version__
+        return __version__
+    except Exception:
+        return '1.0.0'
+
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] in ('--version', '-V'):
+        print(f'welq {_welq_version()}')
+        return 0
     if not argv or argv[0] in ('-h', '--help'):
         ap = argparse.ArgumentParser(
-            prog='welq', description='Native WELQ Qwen4-35B-A3B engine CLI',
-            epilog='Subcommands: welq run | bench | chat | serve | convert | pull | quantize')
-        ap.add_argument('subcommand', choices=['run', 'bench', 'chat', 'serve', 'convert', 'pull', 'quantize'],
-                        help='run=decode, bench=decode+benchmark, chat=interactive, serve=OpenAI server, convert=pt->safetensors, pull=HF download, quantize=WELQ QUANTIZER V2')
+            prog='welq', description='WELQ v1.0 native inference engine CLI (NemoChonk/Qwen4/Muse/Cascade)',
+            epilog='Subcommands: welq run | bench | chat | serve | info | convert | pull | quantize')
+        ap.add_argument('subcommand', choices=['run', 'bench', 'chat', 'serve', 'info', 'convert', 'pull', 'quantize'],
+                        help='run=decode, bench=decode+benchmark, chat=interactive, serve=OpenAI server, info=checkpoint metadata, convert=pt->safetensors, pull=HF download, quantize=WELQ QUANTIZER V2')
+        ap.add_argument('--version', '-V', action='store_true', help='print WELQ version')
         print(ap.format_help(), end='')
         return 0
-    if argv[0] in ('run', 'bench', 'chat', 'serve', 'convert', 'pull', 'quantize'):
+    if argv[0] in ('run', 'bench', 'chat', 'serve', 'info', 'convert', 'pull', 'quantize'):
         cmd = argv[0]; rest = argv[1:]
     elif not argv[0].startswith('-'):
-        raise SystemExit(f"unknown command {argv[0]!r}; choose from run, bench, chat, serve, convert, pull, quantize")
+        raise SystemExit(f"unknown command {argv[0]!r}; choose from run, bench, chat, serve, info, convert, pull, quantize")
     else:
         cmd = 'run'; rest = argv
+    if cmd == 'info':
+        ap = argparse.ArgumentParser(
+            prog='welq info', description='Inspect a WELQ checkpoint directory without loading weights')
+        ap.add_argument('ckpt_dir', help='Checkpoint directory (e.g. exp162 welq_nemochonk_95b_2.50bpw)')
+        ap.add_argument('--json', action='store_true', help='Emit deterministic JSON metadata')
+        return _info_cmd(ap.parse_args(rest))
     # multi-architecture dispatch (exp139 Nemotron-Cascade-3)
     if cmd in ('run', 'bench', 'chat', 'serve'):
         ck = None
@@ -506,7 +626,11 @@ def main(argv=None):
                 return serve_main(rest) if cmd == 'serve' else run_main(rest)
             if fam == 'nemochonk':
                 from welq.engine.nemochonk_cli import run_main, serve_main
-                return serve_main(rest) if cmd == 'serve' else run_main(rest)
+                if cmd == 'serve':
+                    return serve_main(rest)
+                if cmd == 'bench' and '--bench' not in rest:
+                    rest = list(rest) + ['--bench']
+                return run_main(rest)
     if cmd == 'convert':
         ap = argparse.ArgumentParser(prog='welq convert', description='Stream legacy .pt checkpoint to zero-pickle safetensors directory')
         ap.add_argument('--src', required=True)

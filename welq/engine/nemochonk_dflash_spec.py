@@ -211,6 +211,7 @@ DFLASH_FOOTPRINT_GIB = 0.95
 # strictly <= 14.800 GiB peak reserved on all three 16 GB tiers.
 SPEC_SESSION_SAFETY_MB = 64
 SPEC_SESSION_DYN_T1_BUDGET_GIB = '14.80'
+SPEC_AUTO_LOOKUP_HEADROOM_GIB = 1.0
 
 
 def install_spec_session_vram_defaults(env=None, requested='auto'):
@@ -228,6 +229,25 @@ def install_spec_session_vram_defaults(env=None, requested='auto'):
             env['WELQ_DYN_T1_BUDGET_GIB'] = SPEC_SESSION_DYN_T1_BUDGET_GIB
         if not env.get('WELQ_DYN_T1_SAFETY_MB'):
             env['WELQ_DYN_T1_SAFETY_MB'] = str(SPEC_SESSION_SAFETY_MB)
+    return env
+
+
+def install_spec_runtime_defaults(env=None, requested='auto'):
+    """Apply canonical 16 GB speculative runtime defaults before engine construction.
+
+    The v1.0 16 GB spec configuration places T1 at the 6.60 GiB runtime
+    reserve and enables the 14.80 GiB dynamic-T1 budget with the 64 MiB safety
+    clamp, so the raw post-DFlash headroom on all three tiers is ~0.90 GiB
+    (< 1.0 GiB -> auto resolves to lookup).  Explicit environment values win.
+    """
+    env = os.environ if env is None else env
+    req = str(requested or 'auto').strip().lower()
+    if req in ('auto', 'lookup', 'dflash'):
+        env.setdefault('WELQ_TIER_RUNTIME_RESERVE_GIB', '6.60')
+        env.setdefault('WELQ_DYN_T1_BUDGET_GIB', SPEC_SESSION_DYN_T1_BUDGET_GIB)
+        env.setdefault('WELQ_DYN_T1_SAFETY_MB', str(SPEC_SESSION_SAFETY_MB))
+        env.setdefault('WELQ_PF_RECENCY_MAX', '0')
+        env.setdefault('WELQ_DFLASH_RESERVE', '0')
     return env
 
 
@@ -249,20 +269,19 @@ def _model_mean_expert_bpw(engine):
 
 
 def project_post_dflash_dyn_t1_gib(engine, dflash_footprint_gib=None):
-    """Project post-DFlash dynamic T1 headroom (bitrate-normalised GiB).
+    """Return raw projected post-DFlash dynamic-T1 VRAM headroom (GiB).
 
-    Raw VRAM headroom = dynamic-T1 budget - current GPU reservation - safety
-    margin - estimated frozen DFlash footprint.  On the 16 GB target all three
-    exp159 checkpoints share almost the same raw GPU footprint, so the raw
-    value (~0.91-0.93 GiB) cannot by itself distinguish them; the projection
-    normalises by checkpoint mean expert bpw (2.20 bpw reference) so lower-rate
-    checkpoints (which benefit more from the full freed T1 slab) select lookup
-    without hardcoding tier names.  Returns effective projected GiB.
+    raw = max(0, DYN_T1_BUDGET_GIB - current_reserved_GiB - safety_GiB - dflash_footprint_GiB)
+
+    No bitrate/tier normalisation is applied: auto policy is based purely on
+    physical post-DFlash headroom.  A previous prompt's dynamic T1 slab is
+    excluded from current reservation because it is dropped on reset_state.
     """
     try:
         import torch as _torch
         budget = float(os.environ.get('WELQ_DYN_T1_BUDGET_GIB', '14.80') or 14.80)
-        safety = float(os.environ.get('WELQ_DYN_T1_SAFETY_MB', str(SPEC_SESSION_SAFETY_MB)) or SPEC_SESSION_SAFETY_MB) / 1024.0
+        safety = float(os.environ.get('WELQ_DYN_T1_SAFETY_MB',
+                                      str(SPEC_SESSION_SAFETY_MB)) or SPEC_SESSION_SAFETY_MB) / 1024.0
         if budget <= 0.0:
             return 0.0
         try:
@@ -270,19 +289,18 @@ def project_post_dflash_dyn_t1_gib(engine, dflash_footprint_gib=None):
         except Exception:
             pass
         cur = float(_torch.cuda.memory_reserved()) / float(2 ** 30)
-        # If a previous prompt's dynamic T1 slab is still resident it will be
-        # dropped at the next reset_state before prefill; exclude it here.
         dyn_b = float(getattr(engine, '_dyn_t1_bytes', 0.0) or 0.0) / float(2 ** 30)
         if dyn_b > 0.0:
             cur = max(0.0, cur - dyn_b)
         fp = float(DFLASH_FOOTPRINT_GIB if dflash_footprint_gib is None
                    else dflash_footprint_gib)
-        raw = max(0.0, budget - cur - safety - fp)
-        mean_bpw = _model_mean_expert_bpw(engine)
-        ref = float(os.environ.get('WELQ_SPEC_AUTO_REF_BPW', '2.20') or 2.20)
-        return raw * (mean_bpw / max(ref, 1e-6))
+        return max(0.0, budget - cur - safety - fp)
     except Exception:
         return 0.0
+
+
+# Explicit descriptive alias for new telemetry/consumers.
+raw_post_dflash_headroom_gib = project_post_dflash_dyn_t1_gib
 
 
 def resolve_spec_mode(engine, requested='auto', dflash_factory=None, projected=None):
@@ -294,7 +312,7 @@ def resolve_spec_mode(engine, requested='auto', dflash_factory=None, projected=N
         return req
     if dflash_factory is None:
         return 'lookup' if getattr(engine, 'lookup_engine', None) is not None or True else 'dflash'
-    threshold = float(os.environ.get('WELQ_SPEC_AUTO_LOOKUP_HEADROOM_GIB', '1.0') or 1.0)
+    threshold = float(os.environ.get('WELQ_SPEC_AUTO_LOOKUP_HEADROOM_GIB', str(SPEC_AUTO_LOOKUP_HEADROOM_GIB)) or SPEC_AUTO_LOOKUP_HEADROOM_GIB)
     if projected is None:
         projected = project_post_dflash_dyn_t1_gib(engine)
     return 'lookup' if float(projected) < threshold else 'dflash'
@@ -319,7 +337,9 @@ class NemoChonkDFlashSession:
         # values are preserved for reproducible benchmarks.
         install_spec_session_vram_defaults(os.environ, requested)
         self._startup_projected_t1_gib = project_post_dflash_dyn_t1_gib(engine)
+        self._startup_raw_headroom_gib = self._startup_projected_t1_gib
         self.spec_mode_requested = requested
+        self.requested_spec_mode = requested
         self._dflash_factory = dflash_factory
         self._explicit_dflash = dflash
         self._startup_lookup = bool(lookup)
@@ -329,6 +349,7 @@ class NemoChonkDFlashSession:
         self._dflash_disabled = requested in ('lookup', 'off')
         self._pending_auto = (requested == 'auto')
         self.spec_mode = 'lookup' if requested == 'auto' else requested
+        self.resolved_spec_mode = self.spec_mode
         self._lazy_mode = bool(self.spec_mode == 'dflash'
                                and self.dflash is None and dflash_factory is not None)
         # exp160: Lookup burst gating (confirm M4 before M8, cooldown after a
@@ -410,13 +431,15 @@ class NemoChonkDFlashSession:
             if resolved == 'dflash' and dflash_factory is None and self._explicit_dflash is None:
                 resolved = 'lookup'
             self.spec_mode = resolved
+            self.resolved_spec_mode = resolved
             self.dflash = self._explicit_dflash if resolved == 'dflash' else None
             self._dflash_disabled = resolved != 'dflash'
             self._lazy_mode = bool(resolved == 'dflash' and self.dflash is None
                                    and dflash_factory is not None)
             self._pending_auto = False
             engine.capture_dflash_taps = bool(self.dflash is not None)
-        self.projected_post_dflash_t1_gib = self._startup_projected_t1_gib
+        self.raw_post_dflash_headroom_gib = self._startup_raw_headroom_gib
+        self.projected_post_dflash_t1_gib = self._startup_raw_headroom_gib
         self.model_mean_expert_bpw = _model_mean_expert_bpw(engine)
         # Warm the neural-draft graph for the configured base width before the
         # first timed fallback round (avoids first-use graph capture latency).
@@ -450,6 +473,23 @@ class NemoChonkDFlashSession:
         # Pre-capture the B=8 (need=7) draft graph and ingest graphs via a dummy call is
         # deferred until first draft so prefill can set the live context first.
         self._draft_graph_warm = False
+
+    def spec_telemetry(self):
+        """Consistent speculation metadata for CLI/server/bench telemetry."""
+        req = getattr(self, 'requested_spec_mode', getattr(self, 'spec_mode_requested', None))
+        res = getattr(self, 'resolved_spec_mode', None)
+        if res is None:
+            res = getattr(self, 'spec_mode', None)
+        return dict(
+            requested_spec_mode=req,
+            resolved_spec_mode=res,
+            spec_mode_requested=req,
+            spec_mode=res,
+            raw_post_dflash_headroom_gib=float(getattr(self, 'raw_post_dflash_headroom_gib', 0.0)),
+            projected_post_dflash_t1_gib=float(getattr(self, 'projected_post_dflash_t1_gib', 0.0)),
+            lookup_enabled=bool(getattr(self, 'lookup', None) is not None),
+            dflash_loaded=bool(getattr(self, 'dflash', None) is not None),
+        )
 
     def _prewarm_dflash_graphs(self):
         if self.dflash is None or not hasattr(self.dflash, 'prewarm_graph'):

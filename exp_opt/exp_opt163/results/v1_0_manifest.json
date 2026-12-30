@@ -1,0 +1,664 @@
+{
+  "checks": {
+    "auto_speed": true,
+    "cleanup_disk": true,
+    "cli_audit": true,
+    "core_engine": true,
+    "explicit_300_dflash": true,
+    "fp32_parity": true,
+    "hip_kernel_audit": true,
+    "live_serving": true,
+    "niah_32k": true,
+    "parity": true,
+    "protected_assets": true,
+    "pytest": true,
+    "source_audit": true,
+    "spec_peak": true,
+    "v146_regression": true
+  },
+  "dflash2_int8": {
+    "config_sha256": "dba14d1f62acb78ee098b718f74e0244ee178e0bc0be7c5681455b629345b27d",
+    "format": "welq-dflash2-int8-row",
+    "frozen_read_only_ok": true,
+    "model_bytes": 972815744,
+    "model_file": "model_int8.safetensors",
+    "model_md5": "1c0a377f74a7ca493f8ddba21bfc9e73",
+    "model_sha256": "6e0eab3488a4ed57792514d94d1fcd42cc9cc2f38570e840f08512dacadef1a1",
+    "path": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt153/work/welq_nemochonk_dflash2_int8",
+    "repo_relative": "exp_opt/exp_opt153/work/welq_nemochonk_dflash2_int8",
+    "source": "TensorFold/NemoChonk-Nano-95B-A7B-DFlash2"
+  },
+  "gate_pass_all": true,
+  "gates_file": "exp_opt/exp_opt163/results/gates163.json",
+  "gates_sha256": "e5d8f93cb5e04617a19b1c3f9b950e41590f1cfe45528b21b336dfd1c8859f33",
+  "generated_utc": "2026-12-30T17:23:40Z",
+  "git_head_at_generation": "4dbe1b600c8bc5a2f31a72341dccd90e910ea941f3dfa057fad29be38f23e317",
+  "hardware": {
+    "gpu": "AMD Radeon RX 9070 XT (gfx1201, 16 GB)",
+    "gpu_arch": "gfx1201",
+    "host_ram_gb": 32,
+    "platform": "Linux-7.4.0-6-cachyos-x86_64-with-glibc2.44"
+  },
+  "honest_limitations": [
+    "Quality remains the locked exp162 HONEST PARTIAL verdict: 2.50 loses WT2 PPL/median KL to sc260 and v146; 3.00 loses WT2 PPL to sc312; strict WT2 ladder fails only 2.50 WT2 PPL. All 11-domain Mean/Median/Top-1 and byte ceilings pass.",
+    "v1.0.0 git tag is intentionally NOT created/pushed in exp163: NemoChonk is release-ready, tagging is pending the Cascade 3 and Glimmer engine passes.",
+    "Raw post-DFlash headroom is physical VRAM headroom (no bitrate/tier normalization). On the canonical 16 GB spec runtime (6.60 GiB T1 reserve, 14.80 GiB dynamic-T1 budget, 64 MiB safety) raw headroom is ~0.88-0.90 GiB, so auto resolves to lookup on all three tiers."
+  ],
+  "key_measurements": {
+    "auto_gate": {
+      "2.50": {
+        "auto_canon": 66.4,
+        "auto_canon_ce": 90.0,
+        "auto_med": 66.113,
+        "auto_requested": [
+          "auto"
+        ],
+        "auto_resolved": [
+          "lookup"
+        ],
+        "cond_ratios": {
+          "canonical": 1.07989,
+          "greedy": 1.45651,
+          "seed42": 1.39574,
+          "seed43": 1.07387,
+          "seed44": 1.0552
+        },
+        "k0_canon": 61.488,
+        "k0_med": 60.598,
+        "min_cond_ratio": 1.0552,
+        "min_domain_cond_ratio": 0.89174,
+        "strict_canon": true,
+        "strict_med": true,
+        "tolerance_995": true
+      },
+      "2.80": {
+        "auto_canon": 56.084,
+        "auto_canon_ce": 71.48,
+        "auto_med": 55.312,
+        "auto_requested": [
+          "auto"
+        ],
+        "auto_resolved": [
+          "lookup"
+        ],
+        "cond_ratios": {
+          "canonical": 1.06591,
+          "greedy": 1.02594,
+          "seed42": 1.32509,
+          "seed43": 1.02573,
+          "seed44": 1.00056
+        },
+        "k0_canon": 52.616,
+        "k0_med": 51.747,
+        "min_cond_ratio": 1.00056,
+        "min_domain_cond_ratio": 0.96833,
+        "strict_canon": true,
+        "strict_med": true,
+        "tolerance_995": true
+      },
+      "3.00": {
+        "auto_canon": 51.02,
+        "auto_canon_ce": 66.75,
+        "auto_med": 49.778,
+        "auto_requested": [
+          "auto"
+        ],
+        "auto_resolved": [
+          "lookup"
+        ],
+        "cond_ratios": {
+          "canonical": 1.03758,
+          "greedy": 1.07062,
+          "seed42": 1.01623,
+          "seed43": 1.00041,
+          "seed44": 1.3282
+        },
+        "k0_canon": 49.172,
+        "k0_med": 48.752,
+        "min_cond_ratio": 1.00041,
+        "min_domain_cond_ratio": 0.89862,
+        "strict_canon": true,
+        "strict_med": true,
+        "tolerance_995": true
+      }
+    },
+    "core": {
+      "2.50": {
+        "graph_eager_maxdiff": 0.0,
+        "k0": {
+          "128": 82.29,
+          "2048": 78.0,
+          "8192": 78.91
+        },
+        "k0_min": 78.0,
+        "peak_reserved_gib": 14.7988,
+        "prefill2k_tok_s": 1756.46,
+        "rss_gib": 18.663,
+        "t3_zero": true
+      },
+      "2.80": {
+        "graph_eager_maxdiff": 0.0,
+        "k0": {
+          "128": 71.36,
+          "2048": 67.89,
+          "8192": 70.35
+        },
+        "k0_min": 67.89,
+        "peak_reserved_gib": 14.7988,
+        "prefill2k_tok_s": 1687.11,
+        "rss_gib": 21.733,
+        "t3_zero": true
+      },
+      "3.00": {
+        "graph_eager_maxdiff": 0.0,
+        "k0": {
+          "128": 68.49,
+          "2048": 65.08,
+          "8192": 67.22
+        },
+        "k0_min": 65.08,
+        "peak_reserved_gib": 14.7988,
+        "prefill2k_tok_s": 1393.03,
+        "rss_gib": 23.977,
+        "t3_zero": true
+      },
+      "v146": {
+        "graph_eager_maxdiff": null,
+        "k0": {
+          "128": 92.78,
+          "2048": 89.09,
+          "8192": 88.17
+        },
+        "k0_min": 88.17,
+        "peak_reserved_gib": 14.8223,
+        "prefill2k_tok_s": 1692.14,
+        "rss_gib": 23.245,
+        "t3_zero": false
+      }
+    },
+    "disk_free_gib": 288.6879,
+    "explicit_300_dflash": {
+      "canonical_ce": 155.76,
+      "ok": true,
+      "peak_gib": 14.7891,
+      "resolved": [
+        "dflash"
+      ]
+    },
+    "fp32_parity": {
+      "2.50": {
+        "greedy_match_pct": 100.0,
+        "kind": "parity_summary163_fp32",
+        "label": "welq250",
+        "load_s": 25.07,
+        "matches": 64,
+        "max_logit_err": 0.00024890899658203125,
+        "min_cos": 0.9999998807907104,
+        "n_prompts": 1,
+        "status": "PASS",
+        "tier": "2.50",
+        "total_tokens": 64
+      },
+      "2.80": {
+        "greedy_match_pct": 100.0,
+        "kind": "parity_summary163_fp32",
+        "label": "welq280",
+        "load_s": 51.14,
+        "matches": 64,
+        "max_logit_err": 0.00014257431030273438,
+        "min_cos": 0.9999998211860657,
+        "n_prompts": 1,
+        "status": "PASS",
+        "tier": "2.80",
+        "total_tokens": 64
+      },
+      "3.00": {
+        "greedy_match_pct": 100.0,
+        "kind": "parity_summary163_fp32",
+        "label": "welq300",
+        "load_s": 769.67,
+        "matches": 64,
+        "max_logit_err": 0.00010633468627929688,
+        "min_cos": 0.9999998807907104,
+        "n_prompts": 1,
+        "status": "PASS",
+        "tier": "3.00",
+        "total_tokens": 64
+      }
+    },
+    "hip_functions": 1440,
+    "live_serving": 24,
+    "niah": {
+      "2.50": "PASS",
+      "2.80": "PASS",
+      "3.00": "PASS"
+    },
+    "parity": {
+      "2.50": {
+        "auto_raw_headroom_gib": 0.8991,
+        "auto_resolved": "lookup",
+        "graph_eager_maxdiff": 0.0,
+        "graph_vs_eager_equal": true,
+        "kind": "parity_summary163",
+        "matches": 384,
+        "pass_": true,
+        "tier": "2.50",
+        "total": 384
+      },
+      "2.80": {
+        "auto_raw_headroom_gib": 0.8991,
+        "auto_resolved": "lookup",
+        "graph_eager_maxdiff": 0.0,
+        "graph_vs_eager_equal": true,
+        "kind": "parity_summary163",
+        "matches": 384,
+        "pass_": true,
+        "tier": "2.80",
+        "total": 384
+      },
+      "3.00": {
+        "auto_raw_headroom_gib": 0.8814,
+        "auto_resolved": "lookup",
+        "graph_eager_maxdiff": 0.0,
+        "graph_vs_eager_equal": true,
+        "kind": "parity_summary163",
+        "matches": 384,
+        "pass_": true,
+        "tier": "3.00",
+        "total": 384
+      }
+    },
+    "pytest": {
+      "failed": 0,
+      "kind": "pytest163",
+      "pass_all": true,
+      "passed": 179,
+      "rc": 0,
+      "skipped": 3,
+      "tail": [
+        "........................................................................ [ 39%]",
+        ".........................................................s...s.......... [ 79%]",
+        "..................s...................                                   [100%]",
+        "179 passed, 3 skipped in 140.35s (0:02:20)",
+        ""
+      ],
+      "wall_s": 141.4
+    },
+    "spec_peak_max_gib": 14.7891
+  },
+  "locked_checkpoints": {
+    "2.50": {
+      "buckets": {
+        "embed_tokens": 1610612736,
+        "lm_head": 805830656,
+        "text_final": 6150,
+        "text_layers": 28585685432
+      },
+      "disk_bytes": 31058408215,
+      "file_count": 53,
+      "format": "welq_nemochonk_v162_config",
+      "metadata_sha256": {
+        "SHA256SUMS": {
+          "bytes": 4414,
+          "sha256": "4646d243ed150dec0004335c34229f36b2aadb01f56da888ee2ffbb4001be664"
+        },
+        "chat_template.jinja": {
+          "bytes": 3117,
+          "sha256": "e4e23e1b23855c04f60e1b70371cf91e6d1f925e7e720b816a5df4ec5bcbf093"
+        },
+        "config.json": {
+          "bytes": 3408,
+          "sha256": "3fd9a94bfee93cfed66adb442b2913a5d5e63e38f86b3abd17476aa395ce4ef6"
+        },
+        "configuration_nemochonk.py": {
+          "bytes": 9549,
+          "sha256": "d3efd0a53cb5de29206597c3703fa65739d244d3248291127ae062eed6df6545"
+        },
+        "generation_config.json": {
+          "bytes": 168,
+          "sha256": "cb53cc295b30798eca63e152db641fd89ef51bc06908fb1d99327d1a90998906"
+        },
+        "tekken.json": {
+          "bytes": 33528416,
+          "sha256": "27aeaa4a09f008272de4fb4636d39e11822ac0fe6b6c7431344a191d8f1bb70c"
+        },
+        "tokenizer.json": {
+          "bytes": 22176222,
+          "sha256": "d1a79d6979bfe8037c6ef5cb42812ce9e0740261cdcdcd3e42e6e0d7d81547e3"
+        },
+        "tokenizer_config.json": {
+          "bytes": 237,
+          "sha256": "2d171e0b4de9e8064a80bd6a4e3b50e419d32dff0bc2b1a84581bfda941e9347"
+        },
+        "welq_config.json": {
+          "bytes": 18451,
+          "sha256": "0d8b8f326c29d0be4ab0257cf55a5dc2a09bd5a53004188b8cab655fe89a6dba"
+        }
+      },
+      "model_family": "nemochonk",
+      "n_layers": 40,
+      "path": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt162/work/ckpt/welq_nemochonk_95b_2.50bpw",
+      "read_only_checksum_pass": true,
+      "repo_relative": "exp_opt/exp_opt162/work/ckpt/welq_nemochonk_95b_2.50bpw",
+      "sha256sums_entries": 51,
+      "sha256sums_ok": true,
+      "sha256sums_verified": 51,
+      "text_bytes": 31002134974,
+      "tier": "2.50",
+      "total_text_ceiling": 31002202991,
+      "total_text_slack": 68017
+    },
+    "2.80": {
+      "buckets": {
+        "embed_tokens": 1610612736,
+        "lm_head": 805830656,
+        "text_final": 6150,
+        "text_layers": 31967343032
+      },
+      "disk_bytes": 34440098139,
+      "file_count": 53,
+      "format": "welq_nemochonk_v162_config",
+      "metadata_sha256": {
+        "SHA256SUMS": {
+          "bytes": 4414,
+          "sha256": "19a177d5f0af16c0ed7543ce914562732cf5dd08bbc500c4bd9a8daaea8f370b"
+        },
+        "chat_template.jinja": {
+          "bytes": 3117,
+          "sha256": "e4e23e1b23855c04f60e1b70371cf91e6d1f925e7e720b816a5df4ec5bcbf093"
+        },
+        "config.json": {
+          "bytes": 3408,
+          "sha256": "3fd9a94bfee93cfed66adb442b2913a5d5e63e38f86b3abd17476aa395ce4ef6"
+        },
+        "configuration_nemochonk.py": {
+          "bytes": 9549,
+          "sha256": "d3efd0a53cb5de29206597c3703fa65739d244d3248291127ae062eed6df6545"
+        },
+        "generation_config.json": {
+          "bytes": 168,
+          "sha256": "cb53cc295b30798eca63e152db641fd89ef51bc06908fb1d99327d1a90998906"
+        },
+        "tekken.json": {
+          "bytes": 33528416,
+          "sha256": "27aeaa4a09f008272de4fb4636d39e11822ac0fe6b6c7431344a191d8f1bb70c"
+        },
+        "tokenizer.json": {
+          "bytes": 22176222,
+          "sha256": "d1a79d6979bfe8037c6ef5cb42812ce9e0740261cdcdcd3e42e6e0d7d81547e3"
+        },
+        "tokenizer_config.json": {
+          "bytes": 237,
+          "sha256": "2d171e0b4de9e8064a80bd6a4e3b50e419d32dff0bc2b1a84581bfda941e9347"
+        },
+        "welq_config.json": {
+          "bytes": 19599,
+          "sha256": "bc19d97b94e117202da5771b5c99869f1fc65af164e4efafa67ccd096b9917c2"
+        }
+      },
+      "model_family": "nemochonk",
+      "n_layers": 40,
+      "path": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt162/work/ckpt/welq_nemochonk_95b_2.80bpw",
+      "read_only_checksum_pass": true,
+      "repo_relative": "exp_opt/exp_opt162/work/ckpt/welq_nemochonk_95b_2.80bpw",
+      "sha256sums_entries": 51,
+      "sha256sums_ok": true,
+      "sha256sums_verified": 51,
+      "text_bytes": 34383792574,
+      "tier": "2.80",
+      "total_text_ceiling": 34383875730,
+      "total_text_slack": 83156
+    },
+    "3.00": {
+      "buckets": {
+        "embed_tokens": 1610612736,
+        "lm_head": 805830656,
+        "text_final": 6150,
+        "text_layers": 34422583736
+      },
+      "disk_bytes": 36895366763,
+      "file_count": 53,
+      "format": "welq_nemochonk_v162_config",
+      "metadata_sha256": {
+        "SHA256SUMS": {
+          "bytes": 4414,
+          "sha256": "51a19236e3e61366607b14b8a8541d8a3603764b0370a15066fa53c96ab743e3"
+        },
+        "chat_template.jinja": {
+          "bytes": 3117,
+          "sha256": "e4e23e1b23855c04f60e1b70371cf91e6d1f925e7e720b816a5df4ec5bcbf093"
+        },
+        "config.json": {
+          "bytes": 3408,
+          "sha256": "3fd9a94bfee93cfed66adb442b2913a5d5e63e38f86b3abd17476aa395ce4ef6"
+        },
+        "configuration_nemochonk.py": {
+          "bytes": 9549,
+          "sha256": "d3efd0a53cb5de29206597c3703fa65739d244d3248291127ae062eed6df6545"
+        },
+        "generation_config.json": {
+          "bytes": 168,
+          "sha256": "cb53cc295b30798eca63e152db641fd89ef51bc06908fb1d99327d1a90998906"
+        },
+        "tekken.json": {
+          "bytes": 33528416,
+          "sha256": "27aeaa4a09f008272de4fb4636d39e11822ac0fe6b6c7431344a191d8f1bb70c"
+        },
+        "tokenizer.json": {
+          "bytes": 22176222,
+          "sha256": "d1a79d6979bfe8037c6ef5cb42812ce9e0740261cdcdcd3e42e6e0d7d81547e3"
+        },
+        "tokenizer_config.json": {
+          "bytes": 237,
+          "sha256": "2d171e0b4de9e8064a80bd6a4e3b50e419d32dff0bc2b1a84581bfda941e9347"
+        },
+        "welq_config.json": {
+          "bytes": 20535,
+          "sha256": "40b20a527f1d7f409b8cd239ea902dd267b2421b28363c5dc8d512124341ef7c"
+        }
+      },
+      "model_family": "nemochonk",
+      "n_layers": 40,
+      "path": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt162/work/ckpt/welq_nemochonk_95b_3.00bpw",
+      "read_only_checksum_pass": true,
+      "repo_relative": "exp_opt/exp_opt162/work/ckpt/welq_nemochonk_95b_3.00bpw",
+      "sha256sums_entries": 51,
+      "sha256sums_ok": true,
+      "sha256sums_verified": 51,
+      "text_bytes": 36839033278,
+      "tier": "3.00",
+      "total_text_ceiling": 36839048866,
+      "total_text_slack": 15588
+    }
+  },
+  "manifest_format": "welq-release-manifest-v1",
+  "nemo_chonk_release_ready": true,
+  "protected": {
+    "all_ok": true,
+    "all_unchanged": true,
+    "dflash_metadata_ok": true,
+    "exp153_dflash_ok": true,
+    "exp162_ckpts_ok": true,
+    "tags_unchanged": 19,
+    "v146_metadata_ok": true
+  },
+  "quality": {
+    "2.50": {
+      "bytes": 31002134974,
+      "label": "welq250",
+      "mean_kl": 0.012876930889258448,
+      "median_kl": 0.0005751779535785317,
+      "p90_kl": 0.031557220965623856,
+      "quant_ppl": 1.886589999798761,
+      "top1_pct": 97.00991025477435,
+      "wt2_mean_kl": 0.059757237784724894,
+      "wt2_median_kl": 0.022989674471318722,
+      "wt2_quant_ppl": 7.075044760306572
+    },
+    "2.80": {
+      "bytes": 34383792574,
+      "label": "welq280",
+      "mean_kl": 0.00801601368563086,
+      "median_kl": 0.0003426552575547248,
+      "p90_kl": 0.018432587385177612,
+      "quant_ppl": 1.8865028379732707,
+      "top1_pct": 97.54582961167114,
+      "wt2_mean_kl": 0.03919614647628577,
+      "wt2_median_kl": 0.01369828823953867,
+      "wt2_quant_ppl": 6.923191910698738
+    },
+    "3.00": {
+      "bytes": 36839033278,
+      "label": "welq300",
+      "mean_kl": 0.0058713552321475295,
+      "median_kl": 0.00026105393772013485,
+      "p90_kl": 0.013647522777318954,
+      "quant_ppl": 1.8848009219223276,
+      "top1_pct": 97.93288248054102,
+      "wt2_mean_kl": 0.028418693293946102,
+      "wt2_median_kl": 0.010014453902840614,
+      "wt2_quant_ppl": 6.854561301068729
+    }
+  },
+  "quality_locked_exp162_quality_gate": "HONEST_PARTIAL_QUALITY_LIMITATIONS",
+  "quality_references": {
+    "ab302": {
+      "bytes": 38151859874,
+      "label": "ab302",
+      "mean_kl": 0.010683307693846811,
+      "median_kl": 0.0004951501032337546,
+      "p90_kl": 0.022803235799074173,
+      "quant_ppl": 1.8970438390948852,
+      "top1_pct": 97.1545234145719,
+      "wt2_mean_kl": 0.03704239271058377,
+      "wt2_median_kl": 0.012415325734764338,
+      "wt2_quant_ppl": 6.855587290656049
+    },
+    "sc260": {
+      "bytes": 31861196450,
+      "label": "sc260",
+      "mean_kl": 0.01826252151114185,
+      "median_kl": 0.0008782122749835253,
+      "p90_kl": 0.0462576225399971,
+      "quant_ppl": 1.9050318735026606,
+      "top1_pct": 96.16775126536515,
+      "wt2_mean_kl": 0.04602621844172272,
+      "wt2_median_kl": 0.02218484878540039,
+      "wt2_quant_ppl": 6.953374439604354
+    },
+    "sc312": {
+      "bytes": 37912790690,
+      "label": "sc312",
+      "mean_kl": 0.008986218382079303,
+      "median_kl": 0.0004298852873034775,
+      "p90_kl": 0.0233626589179039,
+      "quant_ppl": 1.8860402030651036,
+      "top1_pct": 97.3586831695802,
+      "wt2_mean_kl": 0.023789812377640735,
+      "wt2_median_kl": 0.012268200516700745,
+      "wt2_quant_ppl": 6.800450079538744
+    },
+    "v146": {
+      "bytes": 28142828818,
+      "label": "v146",
+      "mean_kl": 0.01966993001662609,
+      "median_kl": 0.0010046043898910284,
+      "p90_kl": 0.053592078387737274,
+      "quant_ppl": 1.8968595843859148,
+      "top1_pct": 96.07417804431968,
+      "wt2_mean_kl": 0.060715689570162656,
+      "wt2_median_kl": 0.02725489530712366,
+      "wt2_quant_ppl": 7.051623230063336
+    }
+  },
+  "release": "WELQ v1.0.0",
+  "release_docs": {
+    "README.md": {
+      "bytes": 6517,
+      "lines": 67,
+      "sha256": "8c6048dad11b5d6dcfd9c31bd1679e4d0acee36aedd61302f3fa026db4e3abb9"
+    },
+    "RELEASE_v1.0.md": {
+      "bytes": 9257,
+      "lines": 109,
+      "sha256": "1887fe77fd0998dffe1ff12bed49a3dfd98e49e6ee54d2fee21fb08a2e3d1478"
+    },
+    "exp_opt/exp_opt163/README.md": {
+      "bytes": 13261,
+      "lines": 131,
+      "sha256": "4082715cd0a6ba3a219398ff4c06642f6d215f7f24cb89db4faf43c0f7f03b19"
+    }
+  },
+  "release_tag": null,
+  "release_tag_status": "not_created_pending_cascade3_and_glimmer_engine_passes",
+  "software": {
+    "hip": "7.17.26434",
+    "pinned_engine_commit": "ba4019097d2b117145d1830500af6686980c48e5",
+    "python": "3.14.10",
+    "torch": "2.15.0+rocm10.2.0"
+  },
+  "source_audit": {
+    "active_hip_streams": 2,
+    "disk_free_gib": 288.6879,
+    "disk_free_over_280gib": true,
+    "exp_runtime_loaded": [],
+    "forbidden_details": [],
+    "forbidden_imports_or_syspath": 0,
+    "import_errors": [],
+    "import_ok": true,
+    "kind": "source_audit163",
+    "malloc_arena_max": "1",
+    "n_files": 129,
+    "n_scripts": 17,
+    "pass_all": true,
+    "pt_files": [],
+    "safe_loader_zero_torch_load": true,
+    "script_guard_missing": [],
+    "stream_construction_sites": 20,
+    "streams_le_2": true,
+    "zero_exp_runtime_loaded": true,
+    "zero_expandable_segments": true,
+    "zero_forbidden": true,
+    "zero_pt_files": true
+  },
+  "status": "PASS",
+  "v146_reference": {
+    "metadata_match": true,
+    "metadata_sha256": {
+      "chat_template.jinja": {
+        "bytes": 3117,
+        "sha256": "e4e23e1b23855c04f60e1b70371cf91e6d1f925e7e720b816a5df4ec5bcbf093"
+      },
+      "config.json": {
+        "bytes": 3408,
+        "sha256": "3fd9a94bfee93cfed66adb442b2913a5d5e63e38f86b3abd17476aa395ce4ef6"
+      },
+      "configuration_nemochonk.py": {
+        "bytes": 9549,
+        "sha256": "d3efd0a53cb5de29206597c3703fa65739d244d3248291127ae062eed6df6545"
+      },
+      "tekken.json": {
+        "bytes": 33528416,
+        "sha256": "27aeaa4a09f008272de4fb4636d39e11822ac0fe6b6c7431344a191d8f1bb70c"
+      },
+      "tokenizer.json": {
+        "bytes": 22176222,
+        "sha256": "d1a79d6979bfe8037c6ef5cb42812ce9e0740261cdcdcd3e42e6e0d7d81547e3"
+      },
+      "tokenizer_config.json": {
+        "bytes": 237,
+        "sha256": "2d171e0b4de9e8064a80bd6a4e3b50e419d32dff0bc2b1a84581bfda941e9347"
+      },
+      "welq_config.json": {
+        "bytes": 9156,
+        "sha256": "fad412a3667d8f8ec4ea6460b8ce18f5122bf1ed8c23509cd0d0012ac904aaf4"
+      }
+    },
+    "path": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt146/work/welq_nemochonk_v146",
+    "repo_relative": "exp_opt/exp_opt146/work/welq_nemochonk_v146",
+    "text_bytes": 28142828818,
+    "total_text_ceiling": 28162207394,
+    "total_text_slack": 19378576
+  },
+  "version": "1.0.0"
+}

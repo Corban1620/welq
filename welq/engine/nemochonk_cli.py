@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from pathlib import Path
 
@@ -76,6 +77,74 @@ def generate_text(eng, tok, ids, max_tokens, temperature=0.0, top_p=0.95, top_k=
     return out
 
 
+
+def _layout_snapshot(eng):
+    """Best-effort T1/T2/T3 tier layout snapshot without loading anything."""
+    pl = getattr(eng, '_tier_placement', None)
+    if pl is None:
+        ctx = getattr(eng, '_tier_ctx', None) or {}
+        pl = ctx.get('placement')
+    if not pl:
+        return dict(n_t1=0, n_t2=0, n_t3=0, bytes_t1=0, bytes_t2=0, bytes_t3=0,
+                    t1_gib=0.0, t2_gib=0.0, t3_gib=0.0, t3_zero=True)
+    def _g(k):
+        return round(int(pl.get(k, 0) or 0) / 2**30, 4)
+    return dict(n_t1=int(pl.get('n_t1', 0) or 0), n_t2=int(pl.get('n_t2', 0) or 0),
+                n_t3=int(pl.get('n_t3', 0) or 0),
+                bytes_t1=int(pl.get('bytes_t1', 0) or 0), bytes_t2=int(pl.get('bytes_t2', 0) or 0),
+                bytes_t3=int(pl.get('bytes_t3', 0) or 0),
+                t1_gib=_g('bytes_t1'), t2_gib=_g('bytes_t2'), t3_gib=_g('bytes_t3'),
+                t3_zero=bool(int(pl.get('n_t3', 0) or 0) == 0))
+
+
+def runtime_info(eng, sess=None, requested_spec_mode=None):
+    """Consistent CLI/server startup + /health runtime metadata."""
+    wcfg = getattr(eng, 'wcfg', None) or {}
+    buckets = wcfg.get('buckets') or {}
+    if sess is not None and hasattr(sess, 'spec_telemetry'):
+        spec = sess.spec_telemetry()
+    else:
+        req = str(requested_spec_mode or 'off').lower()
+        spec = dict(requested_spec_mode=req, resolved_spec_mode=req,
+                    spec_mode_requested=req, spec_mode=req,
+                    raw_post_dflash_headroom_gib=None,
+                    projected_post_dflash_t1_gib=None,
+                    lookup_enabled=bool(getattr(eng, 'lookup_engine', None) is not None),
+                    dflash_loaded=False)
+    try:
+        peak_budget = float(os.environ.get('WELQ_DYN_T1_BUDGET_GIB', '14.80') or 14.80)
+    except Exception:
+        peak_budget = 14.80
+    return dict(
+        checkpoint=str(getattr(eng, 'ckpt', '')),
+        tier=wcfg.get('tier'), text_bytes=wcfg.get('total_text_bytes'),
+        total_text_ceiling=wcfg.get('total_text_ceiling'),
+        total_text_slack=wcfg.get('total_text_slack'),
+        buckets=buckets,
+        t1_t2_layout=_layout_snapshot(eng),
+        requested_spec_mode=spec.get('requested_spec_mode'),
+        resolved_spec_mode=spec.get('resolved_spec_mode'),
+        raw_post_dflash_headroom_gib=spec.get('raw_post_dflash_headroom_gib'),
+        lookup_enabled=bool(spec.get('lookup_enabled')),
+        dflash_loaded=bool(spec.get('dflash_loaded')),
+        peak_budget_gib=peak_budget,
+    )
+
+
+def format_runtime_banner(info):
+    """Human-readable startup banner (tier bytes, T1/T2 layout, spec mode, peak budget)."""
+    lay = info.get('t1_t2_layout') or {}
+    raw = info.get('raw_post_dflash_headroom_gib')
+    raw_s = 'n/a' if raw is None else f'{float(raw):.4f}'
+    return (f"startup: checkpoint={info.get('checkpoint')} tier={info.get('tier')} "
+            f"text_bytes={info.get('text_bytes')} ceiling={info.get('total_text_ceiling')} "
+            f"slack={info.get('total_text_slack')} "
+            f"T1/T2/T3={lay.get('t1_gib', 0.0):.3f}/{lay.get('t2_gib', 0.0):.3f}/{lay.get('t3_gib', 0.0):.3f} GiB "
+            f"(n={lay.get('n_t1', 0)}/{lay.get('n_t2', 0)}/{lay.get('n_t3', 0)}) "
+            f"spec_mode={info.get('requested_spec_mode')}->{info.get('resolved_spec_mode')} "
+            f"raw_post_dflash_headroom_gib={raw_s} peak_budget_gib={info.get('peak_budget_gib', 0.0):.2f} "
+            f"lookup_enabled={bool(info.get('lookup_enabled'))} dflash_loaded={bool(info.get('dflash_loaded'))}")
+
 def _default_dflash_path():
     import os
     env = (os.environ.get('WELQ_NEMO_DFLASH_PATH')
@@ -124,11 +193,16 @@ def run_main(argv=None):
     ap.add_argument('--raw-prompt', action='store_true',
                     help='Tokenize --prompt directly instead of applying a chat template')
     ap.add_argument('--spec-mode', choices=['auto', 'dflash', 'lookup', 'off'], default='off',
-                    help='Session speculation mode (default off for legacy target decode)')
+                    help='Session speculation mode: auto=raw post-DFlash VRAM headroom '
+                         '(<1.0 GiB -> lookup, else dflash); dflash=explicit DFlash-2+Lookup; '
+                         'lookup=zero-VRAM suffix lookup; off=target-only (run default off)')
     ap.add_argument('--dflash-path', default=None, help='Frozen DFlash-2 directory override')
     add_offload_args(ap)
     a = ap.parse_args(argv)
     oc = config_from_args(a)
+    if str(getattr(a, 'spec_mode', 'off')).lower() != 'off':
+        from .nemochonk_dflash_spec import install_spec_runtime_defaults
+        install_spec_runtime_defaults(os.environ, getattr(a, 'spec_mode', 'auto'))
     tok = load_tok(a.model_dir or a.checkpoint)
     t_load = time.perf_counter()
     eng = _make_engine(a, oc)
@@ -137,6 +211,8 @@ def run_main(argv=None):
     sess = None
     if getattr(a, 'spec_mode', 'off') != 'off':
         sess = _make_spec_session(eng, a.spec_mode, getattr(a, 'dflash_path', None))
+    _ri = runtime_info(eng, sess, getattr(a, 'spec_mode', 'off'))
+    print(format_runtime_banner(_ri), flush=True)
     if a.raw_prompt:
         ids = [int(x) for x in tok(a.prompt, add_special_tokens=True)['input_ids']]
     else:
@@ -191,6 +267,10 @@ def run_main(argv=None):
     print('offload: ' + json.dumps({k: st[k] for k in st if k in (
         'offload_mode', 'adaptive_hit_pct', 'n_hits', 'n_misses', 'vram_gib', 'rss_gib')},
         sort_keys=True))
+    _ri = runtime_info(eng, sess, getattr(a, 'spec_mode', 'off'))
+    print('spec: ' + json.dumps({k: _ri[k] for k in (
+        'requested_spec_mode', 'resolved_spec_mode', 'raw_post_dflash_headroom_gib',
+        'lookup_enabled', 'dflash_loaded', 'peak_budget_gib')}, sort_keys=True))
     if a.bench:
         n = 16
         cur = tok0
@@ -219,9 +299,11 @@ def serve_main(argv=None):
     ap.add_argument('--kv-dtype', choices=['bf16', 'fp8', 'int4', 'fp32'], default='bf16')
     ap.add_argument('--default-max-tokens', type=int, default=512)
     ap.add_argument('--max-tokens', type=int, default=4096)
-    ap.add_argument('--lookup', action='store_true', help='Enable exp152 universal suffix lookup hooks')
+    ap.add_argument('--lookup', action='store_true', help='Enable Lookup suffix hooks (legacy shorthand for --spec-mode lookup)')
     ap.add_argument('--spec-mode', choices=['auto', 'dflash', 'lookup', 'off'], default='auto',
-                    help='Session speculation mode (default auto: VRAM-based lookup/dflash)')
+                    help='Session speculation mode: auto=raw post-DFlash VRAM headroom '
+                         '(<1.0 GiB -> lookup, else dflash); dflash=explicit DFlash-2+Lookup; '
+                         'lookup=zero-VRAM suffix lookup; off=target-only (serve default auto)')
     ap.add_argument('--dflash-path', default=None, help='Frozen DFlash-2 directory override')
     add_offload_args(ap)
     a, _unknown = ap.parse_known_args(argv)

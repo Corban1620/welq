@@ -1658,7 +1658,7 @@ def main(argv=None):
     ap.add_argument('--vision', action='store_true', help='Enable shared Qwen4 vision tower for image_url inputs')
     ap.add_argument('--vision-path', default=None, help='Path to shared vision_welq.pt/.safetensors')
     ap.add_argument('--vision-cpu-offload', action='store_true', help='Keep vision tower in pinned host RAM and stage to GPU only during image encode')
-    ap.add_argument('--lookup', action='store_true', help='Enable exp152 shared zero-VRAM suffix lookup hooks')
+    ap.add_argument('--lookup', action='store_true', help='Enable Lookup suffix hooks (legacy shorthand for NemoChonk --spec-mode lookup)')
     ap.add_argument('--chunk-size', '--prefill-chunk', dest='chunk_size', type=int, default=256)
     ap.add_argument('--mtp', action='store_true', help='Enable native MTP speculative decoding')
     ap.add_argument('--mtp-path', default=None,
@@ -1673,11 +1673,13 @@ def main(argv=None):
     ap.add_argument('--spec-mode',
                     choices=['mtp', 'dflash2', 'dmtp', 'dspine2', 'auto', 'dflash', 'lookup', 'off'],
                     default=None,
-                    help='Speculative mode (Qwen: mtp/dflash2/dmtp/dspine2; NemoChonk: auto/dflash/lookup/off)')
+                    help='Speculative mode. Qwen: mtp/dflash2/dmtp/dspine2. NemoChonk v1.0: '
+                         'auto=raw post-DFlash VRAM headroom (<1.0 GiB -> lookup, else dflash), '
+                         'dflash=explicit DFlash-2+Lookup, lookup=zero-VRAM suffix lookup, off=target-only')
     ap.add_argument('--dflash2', action='store_true', help='Shorthand for --spec-mode dflash2')
     ap.add_argument('--dflash2-path', default=None, help='DFlash-2 directory')
     ap.add_argument('--dflash2-quant', choices=['bf16', 'int8'], default='bf16')
-    ap.add_argument('--dflash-path', default=None, help='NemoChonk frozen DFlash-2 directory override')
+    ap.add_argument('--dflash-path', default=None, help='NemoChonk frozen DFlash-2 directory override (default frozen exp153 DFlash-2)')
     ap.add_argument('--dspark-thresh', type=float, default=None,
                     help='DSpark cumulative confidence threshold')
     ap.add_argument('--dspine2-path', default=None,

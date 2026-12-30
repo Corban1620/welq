@@ -8,13 +8,13 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 EXP = ROOT / 'exp_opt' / 'exp_opt161'
-CKPT = ROOT / 'exp_opt' / 'exp_opt159' / 'work' / 'ckpt' / 'welq_nemochonk_95b_2.50bpw'
+CKPT = ROOT / 'exp_opt' / 'exp_opt162' / 'work' / 'ckpt' / 'welq_nemochonk_95b_2.50bpw'
 
 
 @pytest.fixture(scope='module')
 def tok():
     if not CKPT.exists():
-        pytest.skip('exp159 tokenizer checkpoint missing')
+        pytest.skip('exp162 tokenizer checkpoint missing')
     from welq.engine.nemochonk_cli import load_tok
     return load_tok(str(CKPT))
 

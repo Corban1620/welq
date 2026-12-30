@@ -1,0 +1,1 @@
+{"disk_free_after_gib": 288.6879, "disk_free_before_gib": 288.6879, "disk_free_over_280gib": true, "exp162_ckpt_present": true, "freed_bytes": {"work_scratch": 10786}, "kind": "cleanup163", "pass_all": true, "pt_files": [], "total_freed_bytes": 10786, "zero_pt_files": true}

@@ -1,0 +1,36 @@
+{"exact_equal": true, "kind": "graph_eager163", "max_abs_diff": 0.0, "tier": "2.50", "tokens": 64}
+{"dflash_loaded": false, "kind": "auto_resolution163", "lookup_enabled": true, "raw_post_dflash_headroom_gib": 0.8991, "requested_spec_mode": "auto", "resolved_spec_mode": "lookup", "threshold_gib": 1.0, "tier": "2.50"}
+{"dflash_loaded": false, "kind": "mode_init163", "lookup_enabled": true, "mode": "lookup", "raw_post_dflash_headroom_gib": 0.696, "requested_spec_mode": "lookup", "resolved_spec_mode": "lookup", "tier": "2.50"}
+{"kind": "parity_mode163", "matches": 64, "mode": "lookup", "prompt": "capital", "status": "PASS", "tier": "2.50", "total": 64}
+{"kind": "parity_mode163", "matches": 64, "mode": "lookup", "prompt": "code", "status": "PASS", "tier": "2.50", "total": 64}
+{"dflash_loaded": false, "kind": "mode_init163", "lookup_enabled": true, "mode": "dflash", "raw_post_dflash_headroom_gib": 0.6976, "requested_spec_mode": "dflash", "resolved_spec_mode": "dflash", "tier": "2.50"}
+{"kind": "parity_mode163", "matches": 64, "mode": "dflash", "prompt": "capital", "status": "PASS", "tier": "2.50", "total": 64}
+{"kind": "parity_mode163", "matches": 64, "mode": "dflash", "prompt": "code", "status": "PASS", "tier": "2.50", "total": 64}
+{"dflash_loaded": false, "kind": "mode_init163", "lookup_enabled": true, "mode": "auto", "raw_post_dflash_headroom_gib": 0.5102, "requested_spec_mode": "auto", "resolved_spec_mode": "lookup", "tier": "2.50"}
+{"kind": "parity_mode163", "matches": 64, "mode": "auto", "prompt": "capital", "status": "PASS", "tier": "2.50", "total": 64}
+{"kind": "parity_mode163", "matches": 64, "mode": "auto", "prompt": "code", "status": "PASS", "tier": "2.50", "total": 64}
+{"auto_raw_headroom_gib": 0.8991, "auto_resolved": "lookup", "graph_eager_maxdiff": 0.0, "graph_vs_eager_equal": true, "kind": "parity_summary163", "matches": 384, "pass_": true, "tier": "2.50", "total": 384}
+{"exact_equal": true, "kind": "graph_eager163", "max_abs_diff": 0.0, "tier": "2.80", "tokens": 64}
+{"dflash_loaded": false, "kind": "auto_resolution163", "lookup_enabled": true, "raw_post_dflash_headroom_gib": 0.8991, "requested_spec_mode": "auto", "resolved_spec_mode": "lookup", "threshold_gib": 1.0, "tier": "2.80"}
+{"dflash_loaded": false, "kind": "mode_init163", "lookup_enabled": true, "mode": "lookup", "raw_post_dflash_headroom_gib": 0.696, "requested_spec_mode": "lookup", "resolved_spec_mode": "lookup", "tier": "2.80"}
+{"kind": "parity_mode163", "matches": 64, "mode": "lookup", "prompt": "capital", "status": "PASS", "tier": "2.80", "total": 64}
+{"kind": "parity_mode163", "matches": 64, "mode": "lookup", "prompt": "code", "status": "PASS", "tier": "2.80", "total": 64}
+{"dflash_loaded": false, "kind": "mode_init163", "lookup_enabled": true, "mode": "dflash", "raw_post_dflash_headroom_gib": 0.6966, "requested_spec_mode": "dflash", "resolved_spec_mode": "dflash", "tier": "2.80"}
+{"kind": "parity_mode163", "matches": 64, "mode": "dflash", "prompt": "capital", "status": "PASS", "tier": "2.80", "total": 64}
+{"kind": "parity_mode163", "matches": 64, "mode": "dflash", "prompt": "code", "status": "PASS", "tier": "2.80", "total": 64}
+{"dflash_loaded": false, "kind": "mode_init163", "lookup_enabled": true, "mode": "auto", "raw_post_dflash_headroom_gib": 0.5113, "requested_spec_mode": "auto", "resolved_spec_mode": "lookup", "tier": "2.80"}
+{"kind": "parity_mode163", "matches": 64, "mode": "auto", "prompt": "capital", "status": "PASS", "tier": "2.80", "total": 64}
+{"kind": "parity_mode163", "matches": 64, "mode": "auto", "prompt": "code", "status": "PASS", "tier": "2.80", "total": 64}
+{"auto_raw_headroom_gib": 0.8991, "auto_resolved": "lookup", "graph_eager_maxdiff": 0.0, "graph_vs_eager_equal": true, "kind": "parity_summary163", "matches": 384, "pass_": true, "tier": "2.80", "total": 384}
+{"exact_equal": true, "kind": "graph_eager163", "max_abs_diff": 0.0, "tier": "3.00", "tokens": 64}
+{"dflash_loaded": false, "kind": "auto_resolution163", "lookup_enabled": true, "raw_post_dflash_headroom_gib": 0.8814, "requested_spec_mode": "auto", "resolved_spec_mode": "lookup", "threshold_gib": 1.0, "tier": "3.00"}
+{"dflash_loaded": false, "kind": "mode_init163", "lookup_enabled": true, "mode": "lookup", "raw_post_dflash_headroom_gib": 0.6782, "requested_spec_mode": "lookup", "resolved_spec_mode": "lookup", "tier": "3.00"}
+{"kind": "parity_mode163", "matches": 64, "mode": "lookup", "prompt": "capital", "status": "PASS", "tier": "3.00", "total": 64}
+{"kind": "parity_mode163", "matches": 64, "mode": "lookup", "prompt": "code", "status": "PASS", "tier": "3.00", "total": 64}
+{"dflash_loaded": false, "kind": "mode_init163", "lookup_enabled": true, "mode": "dflash", "raw_post_dflash_headroom_gib": 0.6782, "requested_spec_mode": "dflash", "resolved_spec_mode": "dflash", "tier": "3.00"}
+{"kind": "parity_mode163", "matches": 64, "mode": "dflash", "prompt": "capital", "status": "PASS", "tier": "3.00", "total": 64}
+{"kind": "parity_mode163", "matches": 64, "mode": "dflash", "prompt": "code", "status": "PASS", "tier": "3.00", "total": 64}
+{"dflash_loaded": false, "kind": "mode_init163", "lookup_enabled": true, "mode": "auto", "raw_post_dflash_headroom_gib": 0.4937, "requested_spec_mode": "auto", "resolved_spec_mode": "lookup", "tier": "3.00"}
+{"kind": "parity_mode163", "matches": 64, "mode": "auto", "prompt": "capital", "status": "PASS", "tier": "3.00", "total": 64}
+{"kind": "parity_mode163", "matches": 64, "mode": "auto", "prompt": "code", "status": "PASS", "tier": "3.00", "total": 64}
+{"auto_raw_headroom_gib": 0.8814, "auto_resolved": "lookup", "graph_eager_maxdiff": 0.0, "graph_vs_eager_equal": true, "kind": "parity_summary163", "matches": 384, "pass_": true, "tier": "3.00", "total": 384}

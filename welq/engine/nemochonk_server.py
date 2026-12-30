@@ -2,7 +2,7 @@
 
 Endpoints: GET /health, GET /v1/models, POST /v1/chat/completions (streaming + non-streaming).
 Canonical Mistral-v15 request formatting/parsing lives in ``welq.chat.nemochonk_v15``
-and is shared with the exp159 evaluator/calibration path.
+and is shared with the eval/calibration path.
 """
 from __future__ import annotations
 
@@ -16,7 +16,8 @@ from pathlib import Path
 
 import torch
 
-from .nemochonk_cli import sample_tok, prompt_logits, load_tok
+from .nemochonk_cli import (sample_tok, prompt_logits, load_tok,
+                           runtime_info, format_runtime_banner)
 from welq.chat.nemochonk_v15 import (
     encode_chat, validate_reasoning_effort, NemoChonkOutputParser,
 )
@@ -48,6 +49,12 @@ class NemoChonkServer:
             self.tokdir = getattr(args, 'model_dir', None) or args.checkpoint
         oc = config_from_args(args)
         self.oc = oc
+        _req_spec = getattr(args, 'spec_mode', None)
+        if _req_spec is None:
+            _req_spec = 'lookup' if getattr(args, 'lookup', False) else 'off'
+        if str(_req_spec or 'off').lower() != 'off':
+            from .nemochonk_dflash_spec import install_spec_runtime_defaults
+            install_spec_runtime_defaults(os.environ, _req_spec)
         self.eng = NemoChonkEngine(
             args.checkpoint, max_ctx=args.max_ctx, kv_dtype=args.kv_dtype, verbose=False,
             offload=oc.mode, vram_budget_gb=oc.vram_budget_gb, ram_budget_gb=oc.ram_budget_gb,
@@ -62,9 +69,15 @@ class NemoChonkServer:
         self.lock = threading.Lock()
         self.model_id = 'nemochonk-nano-95b-welq'
         self.spec_mode = 'off'
+        self.requested_spec_mode = None
+        self.resolved_spec_mode = 'off'
+        self.raw_post_dflash_headroom_gib = None
         self.sess = None
         self._init_spec_session()
         self.load_s = round(time.perf_counter() - self.t0, 2)
+        self.runtime_info = runtime_info(self.eng, self.sess, self.requested_spec_mode)
+        self.runtime_banner = format_runtime_banner(self.runtime_info)
+        print(self.runtime_banner, flush=True)
         self.ready = True
 
     def _init_spec_session(self):
@@ -72,6 +85,8 @@ class NemoChonkServer:
         if requested is None:
             requested = 'lookup' if getattr(self.args, 'lookup', False) else 'off'
         requested = str(requested or 'off').lower()
+        self.requested_spec_mode = requested
+        self.resolved_spec_mode = requested
         if requested == 'off':
             self.spec_mode = 'off'
             return
@@ -85,11 +100,17 @@ class NemoChonkServer:
             self.sess = NemoChonkDFlashSession(
                 self.eng, None, max_draft=7, lookup=True, verbose=False,
                 dflash_factory=factory, spec_mode=requested)
-            self.spec_mode = getattr(self.sess, 'spec_mode', requested)
+            tel = self.sess.spec_telemetry()
+            self.spec_mode = tel['resolved_spec_mode']
+            self.resolved_spec_mode = tel['resolved_spec_mode']
+            self.requested_spec_mode = tel['requested_spec_mode']
+            self.raw_post_dflash_headroom_gib = tel['raw_post_dflash_headroom_gib']
+            self.runtime_spec = tel
         except Exception as e:
             # Never break basic serving on an unavailable optional drafter.
             self.sess = None
             self.spec_mode = 'off'
+            self.resolved_spec_mode = 'off'
             self._spec_error = f'{type(e).__name__}: {e}'
 
     def _generator(self, temperature, seed):
@@ -158,17 +179,29 @@ class NemoChonkServer:
         vram = self.eng.vram_gib()
         lookup_on = (self.sess is not None and getattr(self.sess, 'lookup', None) is not None) \
             or (self.eng.lookup_engine is not None)
+        dflash_loaded = bool(self.sess is not None and getattr(self.sess, 'dflash', None) is not None)
         return dict(
             status='ok', model_family='nemochonk', family='nemochonk',
             checkpoint=str(self.args.checkpoint), model=self.model_id,
             kv_dtype=self.args.kv_dtype, max_ctx=int(self.args.max_ctx),
             offload_mode=self.eng.offload_mode,
             offload=st, adaptive_hit_pct=st.get('adaptive_hit_pct', 0.0),
-            spec_mode=self.spec_mode,
+            # legacy spec_mode alias kept as resolved mode
+            spec_mode=self.resolved_spec_mode,
+            requested_spec_mode=self.requested_spec_mode,
+            resolved_spec_mode=self.resolved_spec_mode,
+            raw_post_dflash_headroom_gib=self.raw_post_dflash_headroom_gib,
+            peak_budget_gib=self.runtime_info.get('peak_budget_gib'),
+            tier=self.runtime_info.get('tier'),
+            text_bytes=self.runtime_info.get('text_bytes'),
+            total_text_ceiling=self.runtime_info.get('total_text_ceiling'),
+            total_text_slack=self.runtime_info.get('total_text_slack'),
+            buckets=self.runtime_info.get('buckets'),
+            t1_t2_layout=self.runtime_info.get('t1_t2_layout'),
             lookup_enabled=bool(lookup_on),
             lookup_stats=(self.sess.lookup.stats() if (self.sess is not None and self.sess.lookup is not None)
                           else self.eng.lookup_stats()),
-            dflash_loaded=bool(self.sess is not None and self.sess.dflash is not None),
+            dflash_loaded=dflash_loaded,
             n_hits=st.get('n_hits', 0), n_misses=st.get('n_misses', 0),
             vram=vram, vram_gib=vram.get('alloc'), peak_vram_gib=vram.get('peak_reserved'),
             rss_gib=st.get('rss_gib'), load_s=self.load_s, ready=True)
@@ -311,7 +344,9 @@ class NemoChonkServer:
 
         srv = ThreadingHTTPServer((server.args.host, server.args.port), Handler)
         print(f'[welq.server:nemochonk] listening http://{server.args.host}:{server.args.port} '
-              f'family={server.family} spec_mode={server.spec_mode}', flush=True)
+              f'family={server.family} requested_spec_mode={server.requested_spec_mode} '
+              f'resolved_spec_mode={server.resolved_spec_mode} '
+              f'raw_post_dflash_headroom_gib={server.raw_post_dflash_headroom_gib}', flush=True)
         srv.serve_forever()
 
 
