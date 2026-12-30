@@ -1670,11 +1670,14 @@ def main(argv=None):
                     help='Confidence-gated early-stop threshold (default 0.94)')
     ap.add_argument('--suffix-draft', action=argparse.BooleanOptionalAction, default=True,
                     help='Enable zero-VRAM prompt/history suffix-lookup hybrid drafter')
-    ap.add_argument('--spec-mode', choices=['mtp', 'dflash2', 'dmtp', 'dspine2'], default=None,
-                    help='Speculative mode: mtp, dflash2, dmtp, or dspine2')
+    ap.add_argument('--spec-mode',
+                    choices=['mtp', 'dflash2', 'dmtp', 'dspine2', 'auto', 'dflash', 'lookup', 'off'],
+                    default=None,
+                    help='Speculative mode (Qwen: mtp/dflash2/dmtp/dspine2; NemoChonk: auto/dflash/lookup/off)')
     ap.add_argument('--dflash2', action='store_true', help='Shorthand for --spec-mode dflash2')
     ap.add_argument('--dflash2-path', default=None, help='DFlash-2 directory')
     ap.add_argument('--dflash2-quant', choices=['bf16', 'int8'], default='bf16')
+    ap.add_argument('--dflash-path', default=None, help='NemoChonk frozen DFlash-2 directory override')
     ap.add_argument('--dspark-thresh', type=float, default=None,
                     help='DSpark cumulative confidence threshold')
     ap.add_argument('--dspine2-path', default=None,
@@ -1697,6 +1700,8 @@ def main(argv=None):
         from welq.engine.muse_server import run_muse_server
         return run_muse_server(args)
     if detect_model_family(args.checkpoint) == 'nemochonk':
+        if getattr(args, 'spec_mode', None) is None:
+            args.spec_mode = 'lookup' if getattr(args, 'lookup', False) else 'auto'
         from welq.engine.nemochonk_server import run_nemochonk_server
         return run_nemochonk_server(args)
     srv = WELQServer(args)

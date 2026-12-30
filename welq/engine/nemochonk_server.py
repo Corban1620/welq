@@ -1,19 +1,35 @@
-"""OpenAI-compatible SSE server for NemoChonk-Nano-95B WELQ checkpoints (exp146).
+"""OpenAI-compatible SSE server for NemoChonk-Nano-95B WELQ checkpoints.
 
-Selected by welq.server.main when welq_config.json model_family == 'nemochonk'.
 Endpoints: GET /health, GET /v1/models, POST /v1/chat/completions (streaming + non-streaming).
+Canonical Mistral-v15 request formatting/parsing lives in ``welq.chat.nemochonk_v15``
+and is shared with the exp159 evaluator/calibration path.
 """
 from __future__ import annotations
 
 import json
+import os
 import time
 import threading
 import uuid
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from pathlib import Path
 
 import torch
 
-from .nemochonk_cli import encode_chat, sample_tok, prompt_logits, load_tok
+from .nemochonk_cli import sample_tok, prompt_logits, load_tok
+from welq.chat.nemochonk_v15 import (
+    encode_chat, validate_reasoning_effort, NemoChonkOutputParser,
+)
+
+
+def default_dflash_dir():
+    env = (os.environ.get('WELQ_NEMO_DFLASH_PATH')
+           or os.environ.get('WELQ_DFLASH153') or '')
+    if env:
+        return Path(env)
+    root = Path(__file__).resolve().parents[2]
+    cand = root / 'exp_opt/exp_opt153/work/welq_nemochonk_dflash2_int8'
+    return cand
 
 
 class NemoChonkServer:
@@ -44,9 +60,37 @@ class NemoChonkServer:
         self.eng.capture_graph()
         self.eng.reset_state()
         self.lock = threading.Lock()
-        self.load_s = round(time.perf_counter() - self.t0, 2)
         self.model_id = 'nemochonk-nano-95b-welq'
+        self.spec_mode = 'off'
+        self.sess = None
+        self._init_spec_session()
+        self.load_s = round(time.perf_counter() - self.t0, 2)
         self.ready = True
+
+    def _init_spec_session(self):
+        requested = getattr(self.args, 'spec_mode', None)
+        if requested is None:
+            requested = 'lookup' if getattr(self.args, 'lookup', False) else 'off'
+        requested = str(requested or 'off').lower()
+        if requested == 'off':
+            self.spec_mode = 'off'
+            return
+        try:
+            from .nemochonk_dflash_spec import NemoChonkDFlashSession
+            from .dflash2_nemochonk import NemoChonkDFlash2
+            path = Path(getattr(self.args, 'dflash_path', None) or default_dflash_dir())
+            factory = None
+            if requested in ('dflash', 'auto') and path.exists():
+                factory = lambda: NemoChonkDFlash2(self.eng, str(path), verbose=False)
+            self.sess = NemoChonkDFlashSession(
+                self.eng, None, max_draft=7, lookup=True, verbose=False,
+                dflash_factory=factory, spec_mode=requested)
+            self.spec_mode = getattr(self.sess, 'spec_mode', requested)
+        except Exception as e:
+            # Never break basic serving on an unavailable optional drafter.
+            self.sess = None
+            self.spec_mode = 'off'
+            self._spec_error = f'{type(e).__name__}: {e}'
 
     def _generator(self, temperature, seed):
         if not temperature or float(temperature) <= 0.0:
@@ -56,9 +100,42 @@ class NemoChonkServer:
         return g
 
     @torch.no_grad()
+    def _stream_spec(self, ids, max_tokens, temperature=0.0, top_p=0.95, top_k=0, seed=None):
+        sess = self.sess
+        sess.reset_state()
+        gen = self._generator(temperature, seed)
+        eos = int(getattr(self.tok, 'eos_token_id', None) or 2)
+        sampled = bool(temperature and float(temperature) > 0.0)
+        if sampled:
+            sess.prefill_cached(ids, sample=True, temperature=temperature, top_p=top_p,
+                                top_k=top_k, min_p=0.0, generator=gen)
+        else:
+            sess.prefill_cached(ids, sample=False)
+        emitted = 0
+        while emitted < int(max_tokens):
+            if sampled:
+                em, _rec = sess.step_sampled(
+                    temperature=temperature, top_p=top_p, top_k=top_k, min_p=0.0,
+                    generator=gen, max_new=int(max_tokens) - emitted)
+            else:
+                em, _rec = sess.step_greedy()
+            if not em:
+                return
+            for tok in em:
+                if int(tok) == eos:
+                    return
+                yield int(tok)
+                emitted += 1
+                if emitted >= int(max_tokens):
+                    return
+
+    @torch.no_grad()
     def stream(self, ids, max_tokens, temperature=0.0, top_p=0.95, top_k=0, seed=None):
         if len(ids) > self.eng.max_ctx:
             raise ValueError(f'prompt {len(ids)} tokens > max_ctx {self.eng.max_ctx}')
+        if self.sess is not None:
+            yield from self._stream_spec(ids, max_tokens, temperature, top_p, top_k, seed)
+            return
         gen = self._generator(temperature, seed)
         logits = prompt_logits(self.eng, ids)
         if self.eng.lookup_engine is not None:
@@ -79,17 +156,37 @@ class NemoChonkServer:
     def health(self):
         st = self.eng.offload_stats()
         vram = self.eng.vram_gib()
+        lookup_on = (self.sess is not None and getattr(self.sess, 'lookup', None) is not None) \
+            or (self.eng.lookup_engine is not None)
         return dict(
             status='ok', model_family='nemochonk', family='nemochonk',
             checkpoint=str(self.args.checkpoint), model=self.model_id,
             kv_dtype=self.args.kv_dtype, max_ctx=int(self.args.max_ctx),
             offload_mode=self.eng.offload_mode,
             offload=st, adaptive_hit_pct=st.get('adaptive_hit_pct', 0.0),
-            lookup_enabled=bool(self.eng.lookup_engine is not None),
-            lookup_stats=self.eng.lookup_stats(),
+            spec_mode=self.spec_mode,
+            lookup_enabled=bool(lookup_on),
+            lookup_stats=(self.sess.lookup.stats() if (self.sess is not None and self.sess.lookup is not None)
+                          else self.eng.lookup_stats()),
+            dflash_loaded=bool(self.sess is not None and self.sess.dflash is not None),
             n_hits=st.get('n_hits', 0), n_misses=st.get('n_misses', 0),
             vram=vram, vram_gib=vram.get('alloc'), peak_vram_gib=vram.get('peak_reserved'),
             rss_gib=st.get('rss_gib'), load_s=self.load_s, ready=True)
+
+    @staticmethod
+    def _encode_request(server, req):
+        msgs = req.get('messages') or []
+        if not isinstance(msgs, list):
+            raise ValueError('messages must be a list')
+        tools = req.get('tools')
+        if tools is not None and not isinstance(tools, list):
+            raise ValueError('tools must be a list of OpenAI tool definitions')
+        effort = req.get('reasoning_effort')
+        if effort is None and isinstance(req.get('chat_template_kwargs'), dict):
+            effort = req['chat_template_kwargs'].get('reasoning_effort')
+        effort = validate_reasoning_effort(effort)
+        return encode_chat(server.tok, msgs, add_generation_prompt=True,
+                           reasoning_effort=effort, tools=tools)
 
     def run(self):
         server = self
@@ -110,6 +207,10 @@ class NemoChonkServer:
                     self.wfile.write(body)
                 except Exception:
                     pass
+
+            def _sse(self, obj):
+                self.wfile.write(('data: ' + json.dumps(obj, ensure_ascii=False) + '\n\n').encode('utf-8'))
+                self.wfile.flush()
 
             def do_GET(self):
                 try:
@@ -133,10 +234,9 @@ class NemoChonkServer:
                 try:
                     n = int(self.headers.get('Content-Length', '0'))
                     req = json.loads(self.rfile.read(n).decode('utf-8') if n else '{}')
-                    msgs = req.get('messages') or []
-                    if not isinstance(msgs, list):
-                        raise ValueError('messages must be a list')
-                    ids = encode_chat(server.tok, msgs, add_generation_prompt=True)
+                    if not isinstance(req, dict):
+                        raise ValueError('request body must be a JSON object')
+                    ids = server._encode_request(server, req)
                     stream = bool(req.get('stream', False))
                     max_tokens = int(req.get('max_tokens') or getattr(server.args, 'default_max_tokens', 512))
                     max_tokens = min(max_tokens, int(getattr(server.args, 'max_tokens', 4096)))
@@ -150,11 +250,20 @@ class NemoChonkServer:
                     if not stream:
                         with server.lock:
                             toks = list(server.stream(ids, max_tokens, temperature, top_p, top_k, seed))
-                        text = server.tok.decode(toks, skip_special_tokens=True)
+                        text = server.tok.decode(toks, skip_special_tokens=False)
+                        parsed = NemoChonkOutputParser()
+                        parsed.feed(text); final_deltas, finish_reason = parsed.finish()
+                        msg = {
+                            'role': 'assistant',
+                            'content': parsed.content,
+                            'reasoning_content': parsed.reasoning_content,
+                        }
+                        if parsed.tool_calls:
+                            msg['tool_calls'] = parsed.tool_calls
                         self._send_json(200, dict(
                             id=cid, object='chat.completion', created=created, model=model,
-                            choices=[dict(index=0, message=dict(role='assistant', content=text),
-                                           finish_reason='stop')],
+                            choices=[dict(index=0, message=msg,
+                                           finish_reason=finish_reason)],
                             usage=dict(prompt_tokens=len(ids), completion_tokens=len(toks),
                                        total_tokens=len(ids) + len(toks))))
                         return
@@ -165,22 +274,31 @@ class NemoChonkServer:
                     self.end_headers()
                     first = dict(id=cid, object='chat.completion.chunk', created=created, model=model,
                                  choices=[dict(index=0, delta=dict(role='assistant'), finish_reason=None)])
-                    self.wfile.write(('data: ' + json.dumps(first, ensure_ascii=False) + '\n\n').encode('utf-8'))
-                    self.wfile.flush()
+                    self._sse(first)
+                    parser = NemoChonkOutputParser()
                     nt = 0
                     with server.lock:
                         for tok in server.stream(ids, max_tokens, temperature, top_p, top_k, seed):
                             nt += 1
-                            piece = server.tok.decode([tok], skip_special_tokens=True)
-                            chunk = dict(id=cid, object='chat.completion.chunk', created=created,
-                                         model=model, choices=[dict(index=0,
-                                         delta=dict(content=piece), finish_reason=None)])
-                            self.wfile.write(('data: ' + json.dumps(chunk, ensure_ascii=False) + '\n\n').encode('utf-8'))
-                            self.wfile.flush()
+                            piece = server.tok.decode([tok], skip_special_tokens=False)
+                            for delta in parser.feed(piece):
+                                chunk = dict(id=cid, object='chat.completion.chunk', created=created,
+                                             model=model, choices=[dict(index=0, delta=delta,
+                                                                        finish_reason=None)])
+                                self._sse(chunk)
+                    final_deltas, finish_reason = parser.finish()
+                    for delta in final_deltas:
+                        chunk = dict(id=cid, object='chat.completion.chunk', created=created,
+                                     model=model, choices=[dict(index=0, delta=delta,
+                                                                finish_reason=None)])
+                        self._sse(chunk)
+                    tail = dict(id=cid, object='chat.completion.chunk', created=created, model=model,
+                                choices=[dict(index=0, delta={}, finish_reason=finish_reason)])
+                    self._sse(tail)
                     usage_chunk = dict(id=cid, object='chat.completion.chunk', created=created, model=model,
                                        choices=[], usage=dict(prompt_tokens=len(ids),
                                        completion_tokens=nt, total_tokens=len(ids) + nt))
-                    self.wfile.write(('data: ' + json.dumps(usage_chunk, ensure_ascii=False) + '\n\n').encode('utf-8'))
+                    self._sse(usage_chunk)
                     self.wfile.write(b'data: [DONE]\n\n'); self.wfile.flush()
                 except (BrokenPipeError, ConnectionResetError):
                     return
@@ -193,7 +311,7 @@ class NemoChonkServer:
 
         srv = ThreadingHTTPServer((server.args.host, server.args.port), Handler)
         print(f'[welq.server:nemochonk] listening http://{server.args.host}:{server.args.port} '
-              f'family={server.family}', flush=True)
+              f'family={server.family} spec_mode={server.spec_mode}', flush=True)
         srv.serve_forever()
 
 

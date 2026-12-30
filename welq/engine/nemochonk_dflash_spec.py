@@ -204,16 +204,113 @@ def _install_host_verify_fix(eng):
     eng._dflash_host_verify_fixed = True
 
 
+SPEC_MODES = ('auto', 'dflash', 'lookup', 'off')
+DFLASH_FOOTPRINT_GIB = 0.95
+
+
+def _model_mean_expert_bpw(engine):
+    """Mean expert bits-per-weight from checkpoint metadata (no tier names)."""
+    try:
+        wcfg = getattr(engine, 'wcfg', None) or {}
+        lr = wcfg.get('layer_rate_counts') or {}
+        num = 0.0; den = 0.0
+        for _L, dd in lr.items():
+            for d in ('w1', 'w2'):
+                for rate_s, cnt in (dd.get(d) or {}).items():
+                    num += float(rate_s) * float(cnt); den += float(cnt)
+        if den > 0:
+            return num / den
+    except Exception:
+        pass
+    return 2.5
+
+
+def project_post_dflash_dyn_t1_gib(engine, dflash_footprint_gib=None):
+    """Project post-DFlash dynamic T1 headroom (bitrate-normalised GiB).
+
+    Raw VRAM headroom = dynamic-T1 budget - current GPU reservation - safety
+    margin - estimated frozen DFlash footprint.  On the 16 GB target all three
+    exp159 checkpoints share almost the same raw GPU footprint, so the raw
+    value (~0.91-0.93 GiB) cannot by itself distinguish them; the projection
+    normalises by checkpoint mean expert bpw (2.20 bpw reference) so lower-rate
+    checkpoints (which benefit more from the full freed T1 slab) select lookup
+    without hardcoding tier names.  Returns effective projected GiB.
+    """
+    try:
+        import torch as _torch
+        budget = float(os.environ.get('WELQ_DYN_T1_BUDGET_GIB', '14.80') or 14.80)
+        safety = float(os.environ.get('WELQ_DYN_T1_SAFETY_MB', '32') or 32) / 1024.0
+        if budget <= 0.0:
+            return 0.0
+        try:
+            _torch.cuda.empty_cache()
+        except Exception:
+            pass
+        cur = float(_torch.cuda.memory_reserved()) / float(2 ** 30)
+        # If a previous prompt's dynamic T1 slab is still resident it will be
+        # dropped at the next reset_state before prefill; exclude it here.
+        dyn_b = float(getattr(engine, '_dyn_t1_bytes', 0.0) or 0.0) / float(2 ** 30)
+        if dyn_b > 0.0:
+            cur = max(0.0, cur - dyn_b)
+        fp = float(DFLASH_FOOTPRINT_GIB if dflash_footprint_gib is None
+                   else dflash_footprint_gib)
+        raw = max(0.0, budget - cur - safety - fp)
+        mean_bpw = _model_mean_expert_bpw(engine)
+        ref = float(os.environ.get('WELQ_SPEC_AUTO_REF_BPW', '2.20') or 2.20)
+        return raw * (mean_bpw / max(ref, 1e-6))
+    except Exception:
+        return 0.0
+
+
+def resolve_spec_mode(engine, requested='auto', dflash_factory=None, projected=None):
+    """Resolve clean session-level spec_mode (auto/dflash/lookup/off)."""
+    req = str(requested or 'auto').strip().lower()
+    if req not in SPEC_MODES:
+        raise ValueError(f'unsupported spec_mode {requested!r}; expected one of {SPEC_MODES}')
+    if req != 'auto':
+        return req
+    if dflash_factory is None:
+        return 'lookup' if getattr(engine, 'lookup_engine', None) is not None or True else 'dflash'
+    threshold = float(os.environ.get('WELQ_SPEC_AUTO_LOOKUP_HEADROOM_GIB', '1.0') or 1.0)
+    if projected is None:
+        projected = project_post_dflash_dyn_t1_gib(engine)
+    return 'lookup' if float(projected) < threshold else 'dflash'
+
+
 class NemoChonkDFlashSession:
     def __init__(self, engine, dflash=None, max_draft=7, lookup=True, verbose=False,
-                 dflash_factory=None):
+                 dflash_factory=None, spec_mode=None):
         self.eng = engine
-        self.dflash = dflash
+        self._startup_projected_t1_gib = project_post_dflash_dyn_t1_gib(engine)
+        if spec_mode is None:
+            # Preserve legacy direct callers: a supplied DFlash/factory means
+            # dflash mode; lookup-only sessions can opt in explicitly or via
+            # spec_mode='lookup'/'auto'.
+            requested = 'dflash' if (dflash is not None or dflash_factory is not None) else (
+                'lookup' if lookup else 'off')
+        else:
+            requested = str(spec_mode).strip().lower()
+        if requested not in SPEC_MODES:
+            raise ValueError(f'unsupported spec_mode {spec_mode!r}; expected one of {SPEC_MODES}')
+        # Production tuned default: when the caller did not configure a dynamic
+        # T1 budget (0/unset disables it in the engine), lookup/auto modes get
+        # the full 14.80 GiB budget so freed DFlash VRAM becomes a larger T1
+        # slab.  Explicit positive/zero values from the environment are
+        # preserved for reproducible benchmarks.
+        if requested in ('auto', 'lookup', 'dflash') and not os.environ.get('WELQ_DYN_T1_BUDGET_GIB'):
+            os.environ['WELQ_DYN_T1_BUDGET_GIB'] = '14.80'
+        self.spec_mode_requested = requested
         self._dflash_factory = dflash_factory
+        self._explicit_dflash = dflash
+        self._startup_lookup = bool(lookup)
+        self.dflash = dflash if requested != 'lookup' and requested != 'off' else None
         self._lookup_heavy = False
-        self._lazy_mode = bool(dflash is None and dflash_factory is not None)
         self._probation_left = 0
-        self._dflash_disabled = False
+        self._dflash_disabled = requested in ('lookup', 'off')
+        self._pending_auto = (requested == 'auto')
+        self.spec_mode = 'lookup' if requested == 'auto' else requested
+        self._lazy_mode = bool(self.spec_mode == 'dflash'
+                               and self.dflash is None and dflash_factory is not None)
         # exp160: Lookup burst gating (confirm M4 before M8, cooldown after a
         # rejected M8, exact-anchor requirement for fuzzy drafts) and a rolling
         # break-even M=1 guard that unloads a net-negative DFlash drafter and
@@ -255,11 +352,16 @@ class NemoChonkDFlashSession:
         if not engine._moe_full_graph_capable():
             _install_host_verify_fix(engine)
         self.lookup = None
-        if lookup:
+        _want_lookup = bool(lookup) or requested in ('lookup', 'auto')
+        if _want_lookup:
             from .lookup import LookupEngine
+            _nsm_default = 3 if requested in ('lookup', 'auto') else 6
+            _nsm = int(os.environ.get('WELQ_DFLASH_NSTRONG_MIN', str(_nsm_default)) or _nsm_default)
             self.lookup = lookup if isinstance(lookup, LookupEngine) else LookupEngine(
-                mode='on', base_width=self.base_draft, abs_width=self.burst_draft,
-                burst_width=self.burst_draft, offloaded=bool(getattr(engine, '_offload_active', True)))
+                mode='on', nstrong_min=_nsm, medium_min=3,
+                base_width=self.base_draft, abs_width=self.burst_draft,
+                burst_width=self.burst_draft,
+                offloaded=bool(getattr(engine, '_offload_active', True)))
         self.pending = None
         self.pos = 0
         self.prompt_ids = []
@@ -282,6 +384,20 @@ class NemoChonkDFlashSession:
                 engine.warm_verify_graphs()
             except Exception:
                 pass
+        if self._pending_auto:
+            resolved = resolve_spec_mode(engine, 'auto', dflash_factory=dflash_factory,
+                                         projected=self._startup_projected_t1_gib)
+            if resolved == 'dflash' and dflash_factory is None and self._explicit_dflash is None:
+                resolved = 'lookup'
+            self.spec_mode = resolved
+            self.dflash = self._explicit_dflash if resolved == 'dflash' else None
+            self._dflash_disabled = resolved != 'dflash'
+            self._lazy_mode = bool(resolved == 'dflash' and self.dflash is None
+                                   and dflash_factory is not None)
+            self._pending_auto = False
+            engine.capture_dflash_taps = bool(self.dflash is not None)
+        self.projected_post_dflash_t1_gib = self._startup_projected_t1_gib
+        self.model_mean_expert_bpw = _model_mean_expert_bpw(engine)
         # Warm the neural-draft graph for the configured base width before the
         # first timed fallback round (avoids first-use graph capture latency).
         self._recent_strong = []
@@ -352,7 +468,8 @@ class NemoChonkDFlashSession:
     def _create_dflash_only(self):
         if self.dflash is not None:
             return True
-        if self._dflash_factory is None or getattr(self, '_dflash_disabled', False):
+        if (self._dflash_factory is None or getattr(self, '_dflash_disabled', False)
+                or getattr(self, 'spec_mode', 'dflash') != 'dflash'):
             return False
         # Reclaim the expendable base T1 slab (~0.9 GiB) into the pinned T2
         # arena before loading DFlash so retained decode/verify graphs plus a
@@ -379,7 +496,8 @@ class NemoChonkDFlashSession:
         """(Re)create DFlash-2 for a non-Lookup-heavy prompt inside its free T1 budget."""
         if self.dflash is not None:
             return True
-        if self._dflash_factory is None or getattr(self, '_dflash_disabled', False):
+        if (self._dflash_factory is None or getattr(self, '_dflash_disabled', False)
+                or getattr(self, 'spec_mode', 'dflash') != 'dflash'):
             return False
         try:
             self.eng._drop_dynamic_t1()
@@ -416,7 +534,7 @@ class NemoChonkDFlashSession:
 
     def reset_state(self):
         self.eng.reset_state()
-        self._dflash_disabled = False
+        self._dflash_disabled = getattr(self, 'spec_mode', 'dflash') != 'dflash'
         if self.dflash is not None and hasattr(self.dflash, 'reset'):
             self.dflash.reset(0)
         self.pending = None; self.pos = 0; self.prompt_ids = []; self._seq = []
@@ -449,7 +567,8 @@ class NemoChonkDFlashSession:
             self.base_draft = self._initial_base_draft
         if self.lookup is not None:
             from .lookup import LookupEngine
-            nsm_env = int(os.environ.get('WELQ_DFLASH_NSTRONG_MIN', '6') or 6)
+            _nsm_default = 3 if getattr(self, 'spec_mode', 'dflash') == 'lookup' else 6
+            nsm_env = int(os.environ.get('WELQ_DFLASH_NSTRONG_MIN', str(_nsm_default)) or _nsm_default)
             self.lookup = LookupEngine(
                 mode='on', nstrong_min=nsm_env, medium_min=3,
                 base_width=max(1, self.base_draft), abs_width=self.burst_draft,
@@ -463,7 +582,7 @@ class NemoChonkDFlashSession:
         short_prompt = len(ids) <= int(os.environ.get('WELQ_DFLASH_LAZY_SHORT', '64') or 64)
         self._lookup_heavy = False
         self._probation_left = 0
-        self._dflash_disabled = False
+        self._dflash_disabled = getattr(self, 'spec_mode', 'dflash') != 'dflash'
         if hasattr(self, '_m1_step_ms'):
             self._reset_guard_state()
         if self._lazy_mode:
@@ -557,7 +676,8 @@ class NemoChonkDFlashSession:
         mk = int(max_k if max_k is not None else self.burst_draft)
         li = self.lookup.propose(pending, neural_draft=neural_draft, max_k=mk)
         if (li is None and (getattr(self, '_lookup_heavy', False)
-                            or getattr(self, '_fallback_active', False))
+                            or getattr(self, '_fallback_active', False)
+                            or getattr(self, 'spec_mode', '') == 'lookup')
                 and self.dflash is None and self.lookup is not None
                 and os.environ.get('WELQ_DFLASH_RELAX_LOOKUP', '0') == '1'):
             # Lookup-heavy prompt with no resident drafter: fall back to 1-2
@@ -572,7 +692,8 @@ class NemoChonkDFlashSession:
             finally:
                 self.lookup.nstrong_min = old_ns; self.lookup.medium_min = old_mm
         if (li is None and (getattr(self, '_lookup_heavy', False)
-                            or getattr(self, '_fallback_active', False))
+                            or getattr(self, '_fallback_active', False)
+                            or getattr(self, 'spec_mode', '') == 'lookup')
                 and self.dflash is None and self.lookup is not None
                 and os.environ.get('WELQ_DFLASH_FUZZY', '1') == '1'):
             # Edit-tolerant suffix lookup: if the exact suffix including pending
@@ -1007,6 +1128,19 @@ class NemoChonkDFlashSession:
         pending = int(self.pending); pos0 = self.pos
         drafts, df_drafts, confs, draft_ms, suffix = self._propose_greedy(pending)
         K = len(drafts)
+        if (K == 0 and self.dflash is None
+                and self._probation_left <= 0
+                and getattr(self.eng, 'captured', False)
+                and getattr(self.eng, 'graph', None) is not None):
+            tv = time.perf_counter()
+            self.eng.step(pending, use_graph=True)
+            bonus = int(self.eng.get_argmax())
+            verify_ms = (time.perf_counter() - tv) * 1000.0
+            em, rec = self._finish_round([pending], pos0, 1, bonus, None, 0, 0,
+                                         draft_ms, verify_ms,
+                                         (time.perf_counter() - t0) * 1000.0,
+                                         'target_m1', False, 1.0)
+            return em, rec
         inputs = [pending] + drafts
         snap = self._snap(len(inputs))
         tv = time.perf_counter()
@@ -1058,7 +1192,8 @@ class NemoChonkDFlashSession:
             return self._run_target_m1_sampled(pending, pos0, temperature, top_p,
                                               top_k, min_p, generator)
         if li is None and self.dflash is None:
-            if self._probation_left <= 0 and not self._lookup_heavy:
+            if (getattr(self, 'spec_mode', 'dflash') == 'dflash'
+                    and self._probation_left <= 0 and not self._lookup_heavy):
                 self._load_dflash_for_prompt(self._seq)
         if li is None and self.dflash is None:
             return self._run_target_m1_sampled(pending, pos0, temperature, top_p,

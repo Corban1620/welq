@@ -737,9 +737,11 @@ class NemoChonkEngine:
                  offload_cpu_threads=0, prefill_head_alias=False, engram_direct_io=False,
                  offload_experts=None, offload_admit_margin=0.0, offload_policy=None,
                  build_dir=None, kernel_build_dir=None, gemv_build_root=None,
-                 tokenizer_dir=None, prefill_chunk_size=2048, lookup=None, **kwargs):
+                 tokenizer_dir=None, prefill_chunk_size=2048, lookup=None,
+                 spec_mode=None, **kwargs):
         t0 = time.time()
         self.ckpt = Path(ckpt_dir)
+        self.spec_mode = spec_mode
         self.verbose = bool(verbose)
         self.wcfg = json.loads((self.ckpt / 'welq_config.json').read_text())
         if self.wcfg.get('model_family') != 'nemochonk':

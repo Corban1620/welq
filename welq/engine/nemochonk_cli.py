@@ -22,25 +22,13 @@ def load_tok(ckpt):
         return AutoTokenizer.from_pretrained(str(ck), trust_remote_code=True)
 
 
-def encode_chat(tok, messages, add_generation_prompt=True):
-    msgs = []
-    for m in messages or []:
-        if not isinstance(m, dict):
-            continue
-        role = str(m.get('role', 'user'))
-        content = m.get('content')
-        if not isinstance(content, str):
-            content = str(content if content is not None else '')
-        msgs.append({'role': role, 'content': content})
-    try:
-        txt = tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=add_generation_prompt)
-        return [int(x) for x in tok(txt, add_special_tokens=False)['input_ids']]
-    except Exception:
-        lines = [f"{m['role']}: {m['content']}" for m in msgs]
-        if add_generation_prompt:
-            lines.append('assistant:')
-        txt = '\n'.join(lines)
-        return [int(x) for x in tok(txt, add_special_tokens=False)['input_ids']]
+def encode_chat(tok, messages, add_generation_prompt=True, reasoning_effort='high',
+                tools=None, extra_tools=None):
+    """Canonical Mistral-v15 chat encoding shared with eval/serving."""
+    from welq.chat.nemochonk_v15 import encode_chat as _encode_chat
+    return _encode_chat(tok, messages, add_generation_prompt=add_generation_prompt,
+                        reasoning_effort=reasoning_effort, tools=tools,
+                        extra_tools=extra_tools)
 
 
 def sample_tok(logits, temperature=0.0, top_p=0.95, top_k=0, generator=None):
@@ -88,6 +76,26 @@ def generate_text(eng, tok, ids, max_tokens, temperature=0.0, top_p=0.95, top_k=
     return out
 
 
+def _default_dflash_path():
+    import os
+    env = (os.environ.get('WELQ_NEMO_DFLASH_PATH')
+           or os.environ.get('WELQ_DFLASH153') or '')
+    if env:
+        return Path(env)
+    return Path(__file__).resolve().parents[2] / 'exp_opt/exp_opt153/work/welq_nemochonk_dflash2_int8'
+
+
+def _make_spec_session(eng, spec_mode, dflash_path=None):
+    from .nemochonk_dflash_spec import NemoChonkDFlashSession
+    from .dflash2_nemochonk import NemoChonkDFlash2
+    path = Path(dflash_path) if dflash_path else _default_dflash_path()
+    factory = None
+    if spec_mode in ('auto', 'dflash') and path.exists():
+        factory = lambda: NemoChonkDFlash2(eng, str(path), verbose=False)
+    return NemoChonkDFlashSession(eng, None, max_draft=7, lookup=True, verbose=False,
+                                  dflash_factory=factory, spec_mode=spec_mode)
+
+
 def _make_engine(a, oc):
     from welq.engine.nemochonk_engine import NemoChonkEngine
     return NemoChonkEngine(
@@ -115,6 +123,9 @@ def run_main(argv=None):
     ap.add_argument('--bench', action='store_true')
     ap.add_argument('--raw-prompt', action='store_true',
                     help='Tokenize --prompt directly instead of applying a chat template')
+    ap.add_argument('--spec-mode', choices=['auto', 'dflash', 'lookup', 'off'], default='off',
+                    help='Session speculation mode (default off for legacy target decode)')
+    ap.add_argument('--dflash-path', default=None, help='Frozen DFlash-2 directory override')
     add_offload_args(ap)
     a = ap.parse_args(argv)
     oc = config_from_args(a)
@@ -123,6 +134,9 @@ def run_main(argv=None):
     eng = _make_engine(a, oc)
     eng.capture_graph(); eng.reset_state()
     load_s = time.perf_counter() - t_load
+    sess = None
+    if getattr(a, 'spec_mode', 'off') != 'off':
+        sess = _make_spec_session(eng, a.spec_mode, getattr(a, 'dflash_path', None))
     if a.raw_prompt:
         ids = [int(x) for x in tok(a.prompt, add_special_tokens=True)['input_ids']]
     else:
@@ -133,22 +147,37 @@ def run_main(argv=None):
         raise SystemExit(f'prompt is {len(ids)} tokens > --max-ctx {a.max_ctx}')
     eos = int(getattr(tok, 'eos_token_id', None) or 2)
     t0 = time.perf_counter()
-    logits = prompt_logits(eng, ids)
-    tok0 = int(logits.argmax().item())
-    prefill_s = time.perf_counter() - t0
-    gen = []
-    cur = tok0
-    decode_s = 0.0
-    for i in range(a.max_tokens):
-        if cur == eos:
-            break
-        gen.append(cur)
-        if i + 1 < a.max_tokens:
-            td = time.perf_counter()
-            eng.step(cur, use_graph=eng.captured)
-            decode_s += time.perf_counter() - td
-            cur = eng.get_argmax()
-    text = tok.decode(gen, skip_special_tokens=True)
+    if sess is not None:
+        sess.reset_state()
+        sess.prefill_cached(ids, sample=False)
+        prefill_s = time.perf_counter() - t0
+        gen = []; decode_s = 0.0
+        while len(gen) < int(a.max_tokens):
+            em, _rec = sess.step_greedy()
+            for t in em:
+                if int(t) == eos or len(gen) >= int(a.max_tokens):
+                    break
+                gen.append(int(t))
+            if gen and gen[-1] == eos:
+                break
+        tok0 = gen[0] if gen else 0
+    else:
+        logits = prompt_logits(eng, ids)
+        tok0 = int(logits.argmax().item())
+        prefill_s = time.perf_counter() - t0
+        gen = []
+        cur = tok0
+        decode_s = 0.0
+        for i in range(a.max_tokens):
+            if cur == eos:
+                break
+            gen.append(cur)
+            if i + 1 < a.max_tokens:
+                td = time.perf_counter()
+                eng.step(cur, use_graph=eng.captured)
+                decode_s += time.perf_counter() - td
+                cur = eng.get_argmax()
+    text = tok.decode(gen, skip_special_tokens=False)
     print(f'checkpoint: {a.checkpoint}')
     print(f'family: nemochonk  kv_dtype: {a.kv_dtype}  max_ctx: {a.max_ctx}  prompt_tokens: {len(ids)}')
     print(f'response: {text}')
@@ -191,6 +220,11 @@ def serve_main(argv=None):
     ap.add_argument('--default-max-tokens', type=int, default=512)
     ap.add_argument('--max-tokens', type=int, default=4096)
     ap.add_argument('--lookup', action='store_true', help='Enable exp152 universal suffix lookup hooks')
+    ap.add_argument('--spec-mode', choices=['auto', 'dflash', 'lookup', 'off'], default='auto',
+                    help='Session speculation mode (default auto: VRAM-based lookup/dflash)')
+    ap.add_argument('--dflash-path', default=None, help='Frozen DFlash-2 directory override')
     add_offload_args(ap)
     a, _unknown = ap.parse_known_args(argv)
+    if getattr(a, 'lookup', False) and not any(x == '--spec-mode' or x.startswith('--spec-mode=') for x in (argv or [])):
+        a.spec_mode = 'lookup'
     return run_nemochonk_server(a)
