@@ -206,6 +206,29 @@ def _install_host_verify_fix(eng):
 
 SPEC_MODES = ('auto', 'dflash', 'lookup', 'off')
 DFLASH_FOOTPRINT_GIB = 0.95
+# exp162: trim the speculative dynamic-T1 slab by 32 MiB relative to the
+# engine default (32 -> 64 MiB safety) so lookup/dflash/auto sessions stay
+# strictly <= 14.800 GiB peak reserved on all three 16 GB tiers.
+SPEC_SESSION_SAFETY_MB = 64
+SPEC_SESSION_DYN_T1_BUDGET_GIB = '14.80'
+
+
+def install_spec_session_vram_defaults(env=None, requested='auto'):
+    """Install tuned dynamic-T1 budget/safety defaults without overriding explicit env.
+
+    The engine disables dynamic T1 when WELQ_DYN_T1_BUDGET_GIB is unset/0; for
+    speculative sessions we default it to 14.80 GiB and the safety margin to
+    64 MiB (32 MiB more than the engine default) to keep peak reserved VRAM
+    <=14.800 GiB during auto/lookup/dflash runs.
+    """
+    env = os.environ if env is None else env
+    req = str(requested or 'auto').strip().lower()
+    if req in ('auto', 'lookup', 'dflash'):
+        if not env.get('WELQ_DYN_T1_BUDGET_GIB'):
+            env['WELQ_DYN_T1_BUDGET_GIB'] = SPEC_SESSION_DYN_T1_BUDGET_GIB
+        if not env.get('WELQ_DYN_T1_SAFETY_MB'):
+            env['WELQ_DYN_T1_SAFETY_MB'] = str(SPEC_SESSION_SAFETY_MB)
+    return env
 
 
 def _model_mean_expert_bpw(engine):
@@ -239,7 +262,7 @@ def project_post_dflash_dyn_t1_gib(engine, dflash_footprint_gib=None):
     try:
         import torch as _torch
         budget = float(os.environ.get('WELQ_DYN_T1_BUDGET_GIB', '14.80') or 14.80)
-        safety = float(os.environ.get('WELQ_DYN_T1_SAFETY_MB', '32') or 32) / 1024.0
+        safety = float(os.environ.get('WELQ_DYN_T1_SAFETY_MB', str(SPEC_SESSION_SAFETY_MB)) or SPEC_SESSION_SAFETY_MB) / 1024.0
         if budget <= 0.0:
             return 0.0
         try:
@@ -281,7 +304,6 @@ class NemoChonkDFlashSession:
     def __init__(self, engine, dflash=None, max_draft=7, lookup=True, verbose=False,
                  dflash_factory=None, spec_mode=None):
         self.eng = engine
-        self._startup_projected_t1_gib = project_post_dflash_dyn_t1_gib(engine)
         if spec_mode is None:
             # Preserve legacy direct callers: a supplied DFlash/factory means
             # dflash mode; lookup-only sessions can opt in explicitly or via
@@ -292,13 +314,11 @@ class NemoChonkDFlashSession:
             requested = str(spec_mode).strip().lower()
         if requested not in SPEC_MODES:
             raise ValueError(f'unsupported spec_mode {spec_mode!r}; expected one of {SPEC_MODES}')
-        # Production tuned default: when the caller did not configure a dynamic
-        # T1 budget (0/unset disables it in the engine), lookup/auto modes get
-        # the full 14.80 GiB budget so freed DFlash VRAM becomes a larger T1
-        # slab.  Explicit positive/zero values from the environment are
-        # preserved for reproducible benchmarks.
-        if requested in ('auto', 'lookup', 'dflash') and not os.environ.get('WELQ_DYN_T1_BUDGET_GIB'):
-            os.environ['WELQ_DYN_T1_BUDGET_GIB'] = '14.80'
+        # Production tuned defaults: when unset, use the full 14.80 GiB
+        # dynamic-T1 budget and 64 MiB safety clamp; explicit environment
+        # values are preserved for reproducible benchmarks.
+        install_spec_session_vram_defaults(os.environ, requested)
+        self._startup_projected_t1_gib = project_post_dflash_dyn_t1_gib(engine)
         self.spec_mode_requested = requested
         self._dflash_factory = dflash_factory
         self._explicit_dflash = dflash

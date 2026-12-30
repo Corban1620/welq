@@ -1,0 +1,27 @@
+{"exact_equal": true, "kind": "graph_eager162", "max_abs_diff": 0.0, "tier": "2.50", "tokens": 64}
+{"dflash_loaded": false, "kind": "auto_resolution162", "model_mean_expert_bpw": 2.2037, "projected_effective_gib": 0.9006, "requested": "auto", "resolved": "lookup", "tier": "2.50"}
+{"dflash_loaded": false, "kind": "mode_init162", "mode": "lookup", "resolved": "lookup", "tier": "2.50"}
+{"kind": "parity_mode162", "matches": 64, "mode": "lookup", "prompt": "capital", "status": "PASS", "tier": "2.50", "total": 64}
+{"kind": "parity_mode162", "matches": 64, "mode": "lookup", "prompt": "code", "status": "PASS", "tier": "2.50", "total": 64}
+{"dflash_loaded": false, "kind": "mode_init162", "mode": "dflash", "resolved": "dflash", "tier": "2.50"}
+{"kind": "parity_mode162", "matches": 64, "mode": "dflash", "prompt": "capital", "status": "PASS", "tier": "2.50", "total": 64}
+{"kind": "parity_mode162", "matches": 64, "mode": "dflash", "prompt": "code", "status": "PASS", "tier": "2.50", "total": 64}
+{"auto_resolved": "lookup", "graph_eager_maxdiff": 0.0, "graph_vs_eager_equal": true, "kind": "parity_summary162", "matches": 256, "pass_": true, "tier": "2.50", "total": 256}
+{"exact_equal": true, "kind": "graph_eager162", "max_abs_diff": 0.0, "tier": "2.80", "tokens": 64}
+{"dflash_loaded": false, "kind": "auto_resolution162", "model_mean_expert_bpw": 2.5036, "projected_effective_gib": 1.0232, "requested": "auto", "resolved": "dflash", "tier": "2.80"}
+{"dflash_loaded": false, "kind": "mode_init162", "mode": "lookup", "resolved": "lookup", "tier": "2.80"}
+{"kind": "parity_mode162", "matches": 64, "mode": "lookup", "prompt": "capital", "status": "PASS", "tier": "2.80", "total": 64}
+{"kind": "parity_mode162", "matches": 64, "mode": "lookup", "prompt": "code", "status": "PASS", "tier": "2.80", "total": 64}
+{"dflash_loaded": false, "kind": "mode_init162", "mode": "dflash", "resolved": "dflash", "tier": "2.80"}
+{"kind": "parity_mode162", "matches": 64, "mode": "dflash", "prompt": "capital", "status": "PASS", "tier": "2.80", "total": 64}
+{"kind": "parity_mode162", "matches": 64, "mode": "dflash", "prompt": "code", "status": "PASS", "tier": "2.80", "total": 64}
+{"auto_resolved": "dflash", "graph_eager_maxdiff": 0.0, "graph_vs_eager_equal": true, "kind": "parity_summary162", "matches": 256, "pass_": true, "tier": "2.80", "total": 256}
+{"exact_equal": true, "kind": "graph_eager162", "max_abs_diff": 0.0, "tier": "3.00", "tokens": 64}
+{"dflash_loaded": false, "kind": "auto_resolution162", "model_mean_expert_bpw": 2.7214, "projected_effective_gib": 1.0903, "requested": "auto", "resolved": "dflash", "tier": "3.00"}
+{"dflash_loaded": false, "kind": "mode_init162", "mode": "lookup", "resolved": "lookup", "tier": "3.00"}
+{"kind": "parity_mode162", "matches": 64, "mode": "lookup", "prompt": "capital", "status": "PASS", "tier": "3.00", "total": 64}
+{"kind": "parity_mode162", "matches": 64, "mode": "lookup", "prompt": "code", "status": "PASS", "tier": "3.00", "total": 64}
+{"dflash_loaded": false, "kind": "mode_init162", "mode": "dflash", "resolved": "dflash", "tier": "3.00"}
+{"kind": "parity_mode162", "matches": 64, "mode": "dflash", "prompt": "capital", "status": "PASS", "tier": "3.00", "total": 64}
+{"kind": "parity_mode162", "matches": 64, "mode": "dflash", "prompt": "code", "status": "PASS", "tier": "3.00", "total": 64}
+{"auto_resolved": "dflash", "graph_eager_maxdiff": 0.0, "graph_vs_eager_equal": true, "kind": "parity_summary162", "matches": 256, "pass_": true, "tier": "3.00", "total": 256}
