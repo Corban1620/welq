@@ -1,0 +1,32 @@
+{
+  "kind": "fp32_margin_280",
+  "mismatches": [
+    {
+      "abs_diff": 3.075599670410156e-05,
+      "engine_logit_at_fp32_top1": 9.16455364227295,
+      "engine_top1": 1879,
+      "fp32_logit_top1": 9.164556503295898,
+      "fp32_logit_top2": 9.14643669128418,
+      "fp32_margin": 0.01811981201171875,
+      "fp32_top1": 1879,
+      "generated_token": 26048,
+      "pos": 52,
+      "prompt": "The capital of France is",
+      "sample_idx": 48
+    }
+  ],
+  "prompt": "The capital of France is",
+  "summaries": [
+    {
+      "kind": "summary",
+      "max_abs_diff": 0.00018978118896484375,
+      "min_fp32_margin": 0.0152587890625,
+      "min_margin_step": 2,
+      "mismatches": 1,
+      "prompt": "The capital of France is",
+      "tokens": 64
+    }
+  ],
+  "tier": "2.80",
+  "tokens": 64
+}

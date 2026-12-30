@@ -213,6 +213,25 @@ class NemoChonkDFlashSession:
         self._lookup_heavy = False
         self._lazy_mode = bool(dflash is None and dflash_factory is not None)
         self._probation_left = 0
+        self._dflash_disabled = False
+        # exp160: Lookup burst gating (confirm M4 before M8, cooldown after a
+        # rejected M8, exact-anchor requirement for fuzzy drafts) and a rolling
+        # break-even M=1 guard that unloads a net-negative DFlash drafter and
+        # hands its VRAM to the dynamic T1 slab while keeping Lookup armed.
+        self._lookup_confirm = os.environ.get('WELQ_DFLASH_LOOKUP_CONFIRM', '1') != '0'
+        self._m8_cooldown_steps = max(0, int(os.environ.get('WELQ_DFLASH_M8_COOLDOWN', '8') or 0))
+        self._fuzzy_min_anchor = max(3, int(os.environ.get('WELQ_DFLASH_FUZZY_MIN_ANCHOR', '6') or 6))
+        self._m8_cooldown_left = 0
+        self._lookup_confirmed = False
+        self._force_m1_env = os.environ.get('WELQ_DFLASH_FALLBACK_M1', '0') == '1'
+        self._breakeven_enabled = os.environ.get('WELQ_DFLASH_BREAKEVEN', '1') != '0'
+        self._breakeven_win = max(2, int(os.environ.get('WELQ_DFLASH_BREAKEVEN_WIN', '12') or 12))
+        self._breakeven_margin = float(os.environ.get('WELQ_DFLASH_BREAKEVEN_MARGIN', '1.15') or 1.15)
+        self._dflash_hist = []
+        self._m1_step_hist = []
+        self._m1_step_ms = None
+        self._fallback_active = False
+        self._m1_calib_done = False
         self.requested_max_draft = max(1, min(7, int(max_draft)))
         off = getattr(engine, 'offload', None)
         self.tiered_offload = bool(getattr(off, 'tiered', False) or
@@ -252,7 +271,7 @@ class NemoChonkDFlashSession:
         # The speculative session verifies through the M=4/M=8 verify graphs;
         # the single-token decode graph is unused here.  Drop it (and its private
         # graph-pool cache) so the short-prompt dynamic T1 slab can use that VRAM.
-        if os.environ.get('WELQ_DFLASH_RELEASE_K0', '1') != '0' and hasattr(engine, 'release_decode_graph'):
+        if os.environ.get('WELQ_DFLASH_RELEASE_K0', '0') != '0' and hasattr(engine, 'release_decode_graph'):
             try:
                 engine.release_decode_graph()
             except Exception:
@@ -317,11 +336,12 @@ class NemoChonkDFlashSession:
         self.dflash = None
         self._ingest_pending = None
         self._free_taps_ring()
-        try:
-            self.eng._graph_pool = None
-        except Exception:
-            pass
+        # Keep eng._graph_pool alive: it is shared with the retained decode
+        # graph, and reuse lets a later prompt's DFlash reload reuse pool memory.
         self.eng.capture_dflash_taps = False
+        self._ingest_pending = None
+        self._probation_left = 0
+        self._dflash_disabled = True
         gc.collect()
         try:
             torch.cuda.synchronize()
@@ -332,8 +352,24 @@ class NemoChonkDFlashSession:
     def _create_dflash_only(self):
         if self.dflash is not None:
             return True
-        if self._dflash_factory is None:
+        if self._dflash_factory is None or getattr(self, '_dflash_disabled', False):
             return False
+        # Reclaim the expendable base T1 slab (~0.9 GiB) into the pinned T2
+        # arena before loading DFlash so retained decode/verify graphs plus a
+        # prompt reload fit under the 16 GB budget; dynamic T1 regrows after
+        # prefill/session unload.
+        need_reserve = (os.environ.get('WELQ_DFLASH_KEEP_RESIDENT', '1') == '0'
+                        or bool(getattr(self.eng, '_dflash_needs_reserve', False)))
+        if need_reserve:
+            try:
+                if hasattr(self.eng, 'reserve_for_dflash'):
+                    self.eng.reserve_for_dflash(False)
+            except Exception:
+                pass
+            try:
+                self.eng._dflash_needs_reserve = False
+            except Exception:
+                pass
         self.dflash = self._dflash_factory()
         self._prewarm_dflash_graphs()
         self.eng.capture_dflash_taps = True
@@ -343,7 +379,7 @@ class NemoChonkDFlashSession:
         """(Re)create DFlash-2 for a non-Lookup-heavy prompt inside its free T1 budget."""
         if self.dflash is not None:
             return True
-        if self._dflash_factory is None:
+        if self._dflash_factory is None or getattr(self, '_dflash_disabled', False):
             return False
         try:
             self.eng._drop_dynamic_t1()
@@ -369,8 +405,18 @@ class NemoChonkDFlashSession:
             pass
         return True
 
+    def _reset_guard_state(self):
+        self._m8_cooldown_left = 0
+        self._lookup_confirmed = False
+        self._dflash_hist = []
+        self._m1_step_hist = []
+        self._m1_step_ms = None
+        self._fallback_active = False
+        self._m1_calib_done = False
+
     def reset_state(self):
         self.eng.reset_state()
+        self._dflash_disabled = False
         if self.dflash is not None and hasattr(self.dflash, 'reset'):
             self.dflash.reset(0)
         self.pending = None; self.pos = 0; self.prompt_ids = []; self._seq = []
@@ -382,6 +428,8 @@ class NemoChonkDFlashSession:
         self._adaptive_ok = False
         self._lookup_heavy = False
         self._probation_left = 0
+        if hasattr(self, '_m1_step_ms'):
+            self._reset_guard_state()
         if self.lookup is not None:
             self.lookup.reset([])
         return self
@@ -391,6 +439,12 @@ class NemoChonkDFlashSession:
                        min_p=0.0, generator=None, capture_taps=True, **kw):
         ids = [int(x) for x in ids]
         self.eng.reset_state()
+        if (not getattr(self.eng, 'captured', False)
+                and hasattr(self.eng, 'capture_graph')):
+            try:
+                self.eng.capture_graph()
+            except Exception:
+                pass
         if hasattr(self, '_initial_base_draft'):
             self.base_draft = self._initial_base_draft
         if self.lookup is not None:
@@ -409,6 +463,9 @@ class NemoChonkDFlashSession:
         short_prompt = len(ids) <= int(os.environ.get('WELQ_DFLASH_LAZY_SHORT', '64') or 64)
         self._lookup_heavy = False
         self._probation_left = 0
+        self._dflash_disabled = False
+        if hasattr(self, '_m1_step_ms'):
+            self._reset_guard_state()
         if self._lazy_mode:
             # Keep the draft model resident through prefill and warmup so the
             # measured trajectory/RNG is identical to a normal DFlash session.
@@ -418,7 +475,7 @@ class NemoChonkDFlashSession:
                 except Exception:
                     pass
                 self._create_dflash_only()
-            self.eng.capture_dflash_taps = True
+            self.eng.capture_dflash_taps = bool(self.dflash is not None)
             if not short_prompt:
                 # After 4 warmup rounds, switch a Lookup-heavy long prompt to
                 # DFlash-free decode and hand the draft VRAM to the T1 slab.
@@ -426,7 +483,10 @@ class NemoChonkDFlashSession:
         else:
             if self.dflash is not None:
                 self.eng.capture_dflash_taps = True
-        logits, _ = self.eng.prefill_layer_major(ids, capture_taps=True)
+            else:
+                self.eng.capture_dflash_taps = False
+        logits, _ = self.eng.prefill_layer_major(
+            ids, capture_taps=bool(self.dflash is not None or self._probation_left > 0))
         if sample:
             p = _filtered_probs_row(logits.detach(), temperature, top_p, top_k, min_p)
             self.pending = int(torch.multinomial(p, 1, generator=generator).item())
@@ -449,6 +509,10 @@ class NemoChonkDFlashSession:
                 except Exception:
                     pass
         self._ingest_pending = None
+        # Measure target M=1 decode time for the break-even guard without
+        # advancing the sampled trajectory or consuming generator RNG.
+        if self.dflash is not None and hasattr(self, '_m1_step_ms'):
+            self._calibrate_m1_step(self.pos, self.pending if self.pending is not None else 0)
         return self.pending
 
     def prefill(self, ids, **kw):
@@ -492,7 +556,8 @@ class NemoChonkDFlashSession:
             return None, int(width), False, t1_burst, 0
         mk = int(max_k if max_k is not None else self.burst_draft)
         li = self.lookup.propose(pending, neural_draft=neural_draft, max_k=mk)
-        if (li is None and getattr(self, '_lookup_heavy', False)
+        if (li is None and (getattr(self, '_lookup_heavy', False)
+                            or getattr(self, '_fallback_active', False))
                 and self.dflash is None and self.lookup is not None
                 and os.environ.get('WELQ_DFLASH_RELAX_LOOKUP', '0') == '1'):
             # Lookup-heavy prompt with no resident drafter: fall back to 1-2
@@ -506,21 +571,24 @@ class NemoChonkDFlashSession:
                 li = None
             finally:
                 self.lookup.nstrong_min = old_ns; self.lookup.medium_min = old_mm
-        if (li is None and getattr(self, '_lookup_heavy', False)
+        if (li is None and (getattr(self, '_lookup_heavy', False)
+                            or getattr(self, '_fallback_active', False))
                 and self.dflash is None and self.lookup is not None
                 and os.environ.get('WELQ_DFLASH_FUZZY', '1') == '1'):
             # Edit-tolerant suffix lookup: if the exact suffix including pending
             # fails (e.g. one substituted digit in repeated code), match the
             # suffix BEFORE pending and skip the prompt's substituted token.
-            # Drafts stay point-mass hypotheses verified by the target.
+            # exp160: require a longer exact anchor and never burst straight to
+            # M=8 from a fuzzy match (drafts stay point-mass target-verified).
             try:
                 seq = self.lookup._seq
                 rr = self.lookup.matcher.query_raw(seq, int(mk) + 1)
             except Exception:
                 rr = None
+            fuzzy_anchor = max(3, int(getattr(self, '_fuzzy_min_anchor', 3) or 3))
             if rr is not None:
                 toks, mlen = rr
-                if int(mlen) >= 3 and len(toks) >= 2:
+                if int(mlen) >= fuzzy_anchor and len(toks) >= 2:
                     fz = [int(x) for x in toks[1:1 + int(mk)]]
                     if fz:
                         from .lookup import LookupInfo
@@ -542,13 +610,214 @@ class NemoChonkDFlashSession:
             strong_small = True
         strong = bool(strong6 or strong_small)
         t1_burst = bool(self.tiered_offload and self._t1_hit_pct() >= 92.0)
-        if (not self.tiered_offload) or t1_burst or strong6 or is_fuzzy:
+        cold = int(getattr(self, '_m8_cooldown_left', 0) or 0)
+        confirm = bool(getattr(self, '_lookup_confirm', False))
+        confirmed = bool(getattr(self, '_lookup_confirmed', False))
+        # exp160: M=2 -> M=4 -> M=8 ladder.  A >=6 exact suffix anchor is a
+        # confirmed hit and may burst to M=8; a fuzzy match never jumps to M8
+        # (capped at M=4, or M8 only after a confirmed M=4 hit), and a rejected
+        # M=8 (accepted <= 1) arms a cooldown that suppresses M8.
+        cold_ok = cold <= 0
+        if not self.tiered_offload:
             width = self.burst_draft
+        elif t1_burst:
+            width = self.burst_draft
+        elif is_fuzzy:
+            width = (self.burst_draft
+                     if (cold_ok and confirm and confirmed and strong6)
+                     else min(3, self.burst_draft))
+        elif strong6:
+            width = self.burst_draft if cold_ok else min(3, self.burst_draft)
         elif strong_small:
             width = min(3, self.burst_draft)
         else:
             width = self.base_draft
         return li, int(width), strong, t1_burst, matched
+
+    def _calibrate_m1_step(self, pos0, token=0):
+        """Measure steady target-only M=1 decode step time without RNG use.
+
+        Used by the rolling break-even guard as step_ms(M=1).  The retained
+        decode graph is replayed for a few dummy tokens (first replay is cold);
+        snapshot/restore keeps GDP state and position unchanged, and later real
+        tokens overwrite the causal KV slots before they are ever attended.
+        """
+        eng = self.eng
+        if not (getattr(eng, 'captured', False)
+                and getattr(eng, 'graph', None) is not None):
+            return None
+        snap = None
+        try:
+            if hasattr(eng, 'snapshot_recurrent'):
+                snap = eng.snapshot_recurrent()
+        except Exception:
+            snap = None
+        try:
+            tok = int(token)
+            times = []
+            for i in range(4):
+                t0 = time.perf_counter()
+                eng.step(tok, use_graph=True)
+                torch.cuda.synchronize()
+                dt = (time.perf_counter() - t0) * 1000.0
+                if i > 0:
+                    times.append(dt)
+            if snap is not None and hasattr(eng, 'restore_recurrent'):
+                eng.restore_recurrent(snap)
+            try:
+                eng.pos = int(pos0)
+            except Exception:
+                pass
+            val = float(sum(times) / max(1, len(times))) if times else float(dt)
+            self._m1_step_ms = val
+            self._m1_step_hist = [val]
+            self._m1_calib_done = True
+            return val
+        except Exception:
+            return None
+
+    def _m1_needs_calib(self):
+        return bool(getattr(self, '_breakeven_enabled', False)
+                    and self.dflash is not None
+                    and not getattr(self, '_fallback_active', False)
+                    and not getattr(self, '_m1_calib_done', False))
+
+    def _should_force_m1(self, strong, t1_burst):
+        if strong or t1_burst:
+            return False
+        if getattr(self, '_fallback_active', False):
+            return True
+        if (getattr(self, '_force_m1_env', False)
+                and os.environ.get('WELQ_DFLASH_FALLBACK_M1', '0') == '1'):
+            return True
+        return self._m1_needs_calib()
+
+    def _run_target_m1_sampled(self, pending, pos0, temperature, top_p, top_k, min_p,
+                               generator):
+        """One exact target-only sampled step (pending token -> next bonus)."""
+        t0 = time.perf_counter()
+        eng = self.eng
+        fallback = bool(getattr(self, '_fallback_active', False))
+        cap_taps = bool((self.dflash is not None and not fallback)
+                        or self._probation_left > 0)
+        use_fast = ((self.dflash is None or fallback)
+                    and self._probation_left <= 0
+                    and not cap_taps
+                    and getattr(eng, 'captured', False)
+                    and getattr(eng, 'graph', None) is not None)
+        if use_fast:
+            ev0 = getattr(self, '_m1_ev0', None)
+            if ev0 is None:
+                try:
+                    ev0 = torch.cuda.Event(enable_timing=True)
+                    ev1 = torch.cuda.Event(enable_timing=True)
+                    self._m1_ev0 = ev0; self._m1_ev1 = ev1
+                except Exception:
+                    ev0 = None; ev1 = None
+            else:
+                ev1 = self._m1_ev1
+            if ev0 is not None:
+                ev0.record()
+            eng.step(int(pending), use_graph=True)
+            if ev0 is not None:
+                ev1.record()
+            ts = time.perf_counter()
+            p = _filtered_probs_row(eng.logits.detach(), temperature, top_p, top_k, min_p)
+            bonus = int(torch.multinomial(p, 1, generator=generator).item())
+            wall_sample = (time.perf_counter() - ts) * 1000.0
+            if ev0 is not None:
+                try:
+                    verify_ms = float(ev0.elapsed_time(ev1))
+                except Exception:
+                    verify_ms = 0.0
+            else:
+                verify_ms = 0.0
+            sample_ms = max(0.0, wall_sample - verify_ms)
+            return self._finish_round([pending], pos0, 1, bonus, None, 0, 0,
+                                      0.0, verify_ms,
+                                      (time.perf_counter() - t0) * 1000.0,
+                                      'target_m1', True, sample_ms=sample_ms)
+        snap = self._snap(1)
+        tv = time.perf_counter()
+        rows = eng.verify_tokens([pending], pos0, return_all=True, capture_taps=cap_taps)
+        if hasattr(eng, 'dyn_refit_observe'):
+            try:
+                eng.dyn_refit_observe(1)
+            except Exception:
+                pass
+        verify_wall = (time.perf_counter() - tv) * 1000.0
+        ts = time.perf_counter()
+        p = _filtered_probs_row(rows[0], temperature, top_p, top_k, min_p)
+        bonus = int(torch.multinomial(p, 1, generator=generator).item())
+        sample_ms = (time.perf_counter() - ts) * 1000.0
+        verify_ms = max(0.0, verify_wall - 0.0)
+        eng.rollback_verify([pending], pos0, 1, snap)
+        return self._finish_round([pending], pos0, 1, bonus, None, 0, 0,
+                                  0.0, verify_ms, (time.perf_counter() - t0) * 1000.0,
+                                  'target_m1', True, sample_ms=sample_ms)
+
+    def _trigger_m1_fallback(self):
+        self._fallback_active = True
+        self._dflash_hist = []
+        self._probation_left = 0
+        if os.environ.get('WELQ_DFLASH_KEEP_RESIDENT', '1') != '0':
+            # Stop using DFlash for the rest of this prompt but keep its
+            # weights/graphs resident to avoid graph-pool churn and OOM on the
+            # next prompt's prefill; the next prompt resets and may use it again.
+            self.eng.capture_dflash_taps = False
+            return
+        if self.dflash is not None:
+            self._unload_dflash()
+        self._dflash_disabled = True
+        try:
+            self.eng._drop_dynamic_t1()
+        except Exception:
+            pass
+        try:
+            self.eng._maybe_expand_t1_short(self.pos)
+        except Exception:
+            pass
+
+    def _update_guard(self, rec, suffix_source, acc, drafted, emitted):
+        """Update M8 cooldown/confirmation and the rolling M=1 break-even guard."""
+        # The rolling M=1 fallback targets the T=1 sampled regression; greedy
+        # decoding keeps the locked M=2 DFlash path (parity only, no RNG).
+        if not bool(rec.get('sampled', True)):
+            return
+        verify_ms = float(rec.get('verify_ms', 0.0) or 0.0)
+        step_ms = float(rec.get('step_ms', 0.0) or 0.0)
+        if suffix_source == 'target_m1' and step_ms > 0.0:
+            hist = getattr(self, '_m1_step_hist', None)
+            if hist is None:
+                hist = []; self._m1_step_hist = hist
+            hist.append(step_ms)
+            if len(hist) > 8:
+                del hist[:-8]
+            self._m1_step_ms = sum(hist) / float(len(hist))
+            if self.dflash is not None and not getattr(self, '_fallback_active', False):
+                self._m1_calib_done = True
+            return
+        if (suffix_source == 'dflash2' and int(drafted) > 0
+                and not getattr(self, '_fallback_active', False)):
+            hist = getattr(self, '_dflash_hist', None)
+            if hist is None:
+                hist = []; self._dflash_hist = hist
+            hist.append((verify_ms, float(rec.get('draft_ms', 0.0) or 0.0),
+                         step_ms, float(emitted), int(acc), int(drafted)))
+            win = max(2, int(getattr(self, '_breakeven_win', 8) or 8))
+            if len(hist) > max(win, 16):
+                del hist[:-max(win, 16)]
+            if (getattr(self, '_breakeven_enabled', False)
+                    and self.dflash is not None
+                    and self._m1_step_ms is not None
+                    and len(hist) >= win):
+                recent = hist[-win:]
+                mean_verify = sum(h[0] for h in recent) / float(win)
+                mean_tau = sum(h[3] for h in recent) / float(win)
+                margin = float(getattr(self, '_breakeven_margin', 1.0) or 1.0)
+                threshold = (mean_verify / max(self._m1_step_ms, 1e-6)) * margin
+                if mean_tau < threshold:
+                    self._trigger_m1_fallback()
 
     def _flush_dflash_ingest(self):
         """Feed deferred target-tap tokens into the DFlash draft context."""
@@ -590,6 +859,15 @@ class NemoChonkDFlashSession:
             else:
                 self._free_taps_ring()
             self.eng.capture_dflash_taps = False
+            # Lookup-heavy copy prompt: also release the retained single-token
+            # decode graph so the dynamic T1 slab grows into that VRAM; the next
+            # prompt's prefill recaptures the graph before reloading DFlash.
+            try:
+                if hasattr(self.eng, 'release_decode_graph') and getattr(self.eng, 'captured', False):
+                    self.eng.release_decode_graph()
+                    self.eng._dflash_needs_reserve = True
+            except Exception:
+                pass
             # Hand the freed draft weights/ring VRAM to a larger dynamic T1 slab.
             try:
                 self.eng._drop_dynamic_t1()
@@ -599,7 +877,7 @@ class NemoChonkDFlashSession:
         else:
             if self.dflash is None:
                 self._load_dflash_for_prompt(self._seq)
-            self.eng.capture_dflash_taps = True
+            self.eng.capture_dflash_taps = bool(self.dflash is not None)
 
     def _finish_round(self, inputs, pos0, P, bonus, lookup, acc, drafted, draft_ms,
                       verify_ms, step_ms, suffix_source, sampled, conf=1.0, sample_ms=0.0):
@@ -669,6 +947,22 @@ class NemoChonkDFlashSession:
                     self._acc_hist = []
                 elif len(self._acc_hist) >= 12:
                     self._acc_hist = self._acc_hist[-8:]
+        # exp160: update Lookup confirmation/cooldown and the rolling M=1 guard.
+        confirm_mode = bool(getattr(self, '_lookup_confirm', False))
+        if confirm_mode:
+            if int(getattr(self, '_m8_cooldown_left', 0) or 0) > 0:
+                self._m8_cooldown_left = int(self._m8_cooldown_left) - 1
+            is_lk = suffix_source in ('lookup', 'agree')
+            if is_lk and int(drafted) > 0:
+                if int(acc) >= int(drafted):
+                    self._lookup_confirmed = True
+                elif int(drafted) >= 7 and int(acc) <= 1:
+                    self._lookup_confirmed = False
+                    self._m8_cooldown_left = int(getattr(self, '_m8_cooldown_steps', 8) or 0)
+                elif int(acc) == 0:
+                    self._lookup_confirmed = False
+        if hasattr(self, '_dflash_hist'):
+            self._update_guard(rec, suffix_source, int(acc), int(drafted), len(emitted))
         self._after_round_regime()
         return emitted, rec
 
@@ -676,6 +970,8 @@ class NemoChonkDFlashSession:
     def _propose_greedy(self, pending):
         pos0 = self.pos
         li, width, strong, t1_burst, matched = self._lookup_probe(pending)
+        if self._should_force_m1(strong, t1_burst):
+            return [], None, None, 0.0, 'target_m1'
         df_drafts = None; confs = None; draft_ms = 0.0; suffix = 'lookup'
         if li is None and self.dflash is None:
             if self._probation_left <= 0 and not self._lookup_heavy:
@@ -714,7 +1010,7 @@ class NemoChonkDFlashSession:
         inputs = [pending] + drafts
         snap = self._snap(len(inputs))
         tv = time.perf_counter()
-        cap_taps = bool(self.dflash is not None or self._probation_left > 0)
+        cap_taps = bool((self.dflash is not None and not getattr(self, '_fallback_active', False)) or self._probation_left > 0)
         rows = self.eng.verify_tokens(inputs, pos0, return_all=True, capture_taps=cap_taps)
         torch.cuda.synchronize()
         if hasattr(self.eng, 'dyn_refit_observe'):
@@ -756,44 +1052,17 @@ class NemoChonkDFlashSession:
             return [pending], rec
         draft_ms = 0.0; ql = None; loc = None; sl = None; suffix = 'dflash2'
         li, width, strong, t1_burst, matched = self._lookup_probe(pending)
+        if self._should_force_m1(strong, t1_burst):
+            # Calibration / rolling break-even fallback: one exact target-only
+            # step.  When DFlash is gone this uses the retained decode graph.
+            return self._run_target_m1_sampled(pending, pos0, temperature, top_p,
+                                              top_k, min_p, generator)
         if li is None and self.dflash is None:
             if self._probation_left <= 0 and not self._lookup_heavy:
                 self._load_dflash_for_prompt(self._seq)
         if li is None and self.dflash is None:
-            # Lookup-heavy prompt with no resident DFlash: one exact target-only
-            # step; emits the pending token and samples the next bonus.
-            snap = self._snap(1)
-            tv = time.perf_counter()
-            cap_taps = bool(self.dflash is not None or self._probation_left > 0)
-            rows = self.eng.verify_tokens([pending], pos0, return_all=True, capture_taps=cap_taps)
-            torch.cuda.synchronize()
-            verify_ms = (time.perf_counter() - tv) * 1000.0
-            ts = time.perf_counter()
-            p = _filtered_probs_row(rows[0], temperature, top_p, top_k, min_p)
-            bonus = int(torch.multinomial(p, 1, generator=generator).item())
-            sample_ms = (time.perf_counter() - ts) * 1000.0
-            self.eng.rollback_verify([pending], pos0, 1, snap)
-            return self._finish_round([pending], pos0, 1, bonus, None, 0, 0,
-                                      draft_ms, verify_ms, (time.perf_counter() - t0) * 1000.0,
-                                      'target_m1', True, sample_ms=sample_ms)
-        if (os.environ.get('WELQ_DFLASH_FALLBACK_M1', '0') == '1'
-                and not strong and not t1_burst):
-            # Low-confidence speculative round: one target-only verify step
-            # updates KV/GDP/taps exactly, then normal sampling draws the next
-            # token.  This is the M=1 end of the dynamic width ladder.
-            snap = self._snap(1)
-            tv = time.perf_counter()
-            rows = self.eng.verify_tokens([pending], pos0, return_all=True, capture_taps=True)
-            torch.cuda.synchronize()
-            verify_ms = (time.perf_counter() - tv) * 1000.0
-            ts = time.perf_counter()
-            p = _filtered_probs_row(rows[0], temperature, top_p, top_k, min_p)
-            bonus = int(torch.multinomial(p, 1, generator=generator).item())
-            sample_ms = (time.perf_counter() - ts) * 1000.0
-            self.eng.rollback_verify([pending], pos0, 1, snap)
-            return self._finish_round([pending], pos0, 1, bonus, None, 0, 0,
-                                      draft_ms, verify_ms, (time.perf_counter() - t0) * 1000.0,
-                                      'target_m1', True, sample_ms=sample_ms)
+            return self._run_target_m1_sampled(pending, pos0, temperature, top_p,
+                                              top_k, min_p, generator)
         if li is not None:
             drafts = self._fit_width(li.tokens, width)
             suffix = li.fused
@@ -828,9 +1097,22 @@ class NemoChonkDFlashSession:
         M = len(inputs)
         snap = self._snap(len(inputs))
         tv = time.perf_counter()
-        cap_taps = bool(self.dflash is not None or self._probation_left > 0)
+        ev0 = getattr(self, '_ver_ev0', None)
+        if ev0 is None:
+            try:
+                ev0 = torch.cuda.Event(enable_timing=True)
+                ev1 = torch.cuda.Event(enable_timing=True)
+                self._ver_ev0 = ev0; self._ver_ev1 = ev1
+            except Exception:
+                ev0 = None; ev1 = None
+        else:
+            ev1 = self._ver_ev1
+        cap_taps = bool((self.dflash is not None and not getattr(self, '_fallback_active', False)) or self._probation_left > 0)
+        if ev0 is not None:
+            ev0.record()
         rows = self.eng.verify_tokens(inputs, pos0, return_all=True, capture_taps=cap_taps)
-        torch.cuda.synchronize()
+        if ev0 is not None:
+            ev1.record()
         if hasattr(self.eng, 'dyn_refit_observe'):
             self.eng.dyn_refit_observe(len(inputs))
         verify_ms = (time.perf_counter() - tv) * 1000.0
@@ -894,7 +1176,13 @@ class NemoChonkDFlashSession:
             P = accepted + 1
         else:
             P = K + 1
-        sample_ms = (time.perf_counter() - tsample) * 1000.0
+        wall_sample = (time.perf_counter() - tsample) * 1000.0
+        if ev0 is not None:
+            try:
+                verify_ms = float(ev0.elapsed_time(ev1))
+            except Exception:
+                pass
+        sample_ms = max(0.0, wall_sample - verify_ms)
         self.eng.rollback_verify(inputs, pos0, P, snap)
         return self._finish_round(inputs, pos0, P, bonus, None, accepted, K, draft_ms,
                                   verify_ms, (time.perf_counter() - t0) * 1000.0, suffix, True,
