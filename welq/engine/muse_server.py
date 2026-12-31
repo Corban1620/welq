@@ -125,7 +125,11 @@ class MuseServer:
     def health(self):
         lk = self.session.lookup.stats() if (self.session is not None and
                                               getattr(self.session, 'lookup', None) is not None) else None
-        return dict(status='ok', model_family=self.family, family=self.family,
+        try:
+            from welq import __version__ as _ver
+        except Exception:
+            _ver = '1.0.0'
+        return dict(status='ok', model_family=self.family, family=self.family, version=str(_ver),
                     checkpoint=str(self.args.checkpoint), kv_dtype=self.args.kv_dtype,
                     max_ctx=int(self.args.max_ctx), spec_mode=self.spec_mode,
                     requested_spec_mode=self.spec_mode_requested,
@@ -233,7 +237,8 @@ class MuseServer:
                         pass
 
         srv = ThreadingHTTPServer((self.args.host, self.args.port), Handler)
-        print(f'[welq.server:muse] listening http://{self.args.host}:{self.args.port} family={self.family}', flush=True)
+        print(f'[welq.server:muse] listening http://{self.args.host}:{self.args.port} '
+              f'family={self.family} version=1.0.0', flush=True)
         srv.serve_forever()
 
 

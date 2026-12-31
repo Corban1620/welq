@@ -294,7 +294,7 @@ def load_dspine2_packed(ckpt_dir, device='cuda:0', verify_hashes=True):
     """Load packed WELQ DSpine2 draft artifact; return (cfg_dict, state_dict_cpu).
 
     Decodes every 4.0-bpw Col256 matrix back to BF16 and keeps exact tensors as-is.
-    Payload hashes are verified against the artifact metadata (zero torch.load).
+    Payload hashes are verified against the artifact metadata (zero pickle loading).
     """
     import hashlib, json
     from pathlib import Path

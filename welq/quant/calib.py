@@ -8,7 +8,16 @@ import torch
 from welq.quant.moe_quant import spectral_balance_H_batched
 
 def load_dense(hess_dir, layer):
-    return torch.load(str(Path(hess_dir) / f'L{layer}_dense.pt'), weights_only=False)
+    p = Path(hess_dir) / f'L{layer}_dense.safetensors'
+    if not p.exists():
+        raise FileNotFoundError(f'legacy pickle Hessian unsupported; expected safetensors: {p}')
+    from safetensors.torch import load_file
+    d = load_file(str(p), device='cpu')
+    meta_p = Path(hess_dir) / f'L{layer}_dense_meta.json'
+    if meta_p.exists():
+        import json
+        d.update(json.loads(meta_p.read_text()))
+    return d
 
 def down_gdiag(dense, mmap_d):
     counts = np.asarray(dense['counts_t'], dtype=np.float64)

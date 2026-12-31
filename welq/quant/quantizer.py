@@ -874,8 +874,9 @@ def run_quantize(cfg: QuantConfig, build_dir=None, verbose=True):
                           matrix_ceiling_bytes=int(mat_ceiling), tensor_ceiling_bytes=int(tensor_ceiling),
                           norm_bytes=int(norm_bytes), noise_curve=noise_curve)
         (out_dir / 'allocation.json').write_text(json.dumps(allocation, indent=2, sort_keys=True))
-        (out_dir / '.head_H.pt').unlink(missing_ok=True)
-        torch.save({'H_head': H_head.cpu()}, out_dir / '.head_H.pt')
+        (out_dir / '.head_H.safetensors').unlink(missing_ok=True)
+        from safetensors.torch import save_file as _st_save
+        _st_save({'H_head': H_head.cpu().contiguous()}, str(out_dir / '.head_H.safetensors'))
         if verbose:
             print('[quantizer] allocation', json.dumps({k: alloc_info[k] for k in
                   ('allocator','total_bytes','total_ceiling','total_slack','max_layer_slack',
@@ -986,11 +987,12 @@ def run_quantize(cfg: QuantConfig, build_dir=None, verbose=True):
         # ---------------- final head & non-layer ----------------
         del X_t, X_q
         gc.collect(); torch.cuda.empty_cache()
-        H_head = torch.load(str(out_dir / '.head_H.pt'), map_location='cpu', weights_only=False)['H_head']
+        from safetensors.torch import load_file as _st_load
+        H_head = _st_load(str(out_dir / '.head_H.safetensors'), device='cpu')['H_head']
         nl_info = build_non_layer(store, out_dir, 'cuda:0')
         head_info_full = build_lm_head(store, out_dir, cfg, H_head, 'cuda:0', build_dir=build_dir)
         head_info = head_info_full['meta']
-        (out_dir / '.head_H.pt').unlink(missing_ok=True)
+        (out_dir / '.head_H.safetensors').unlink(missing_ok=True)
         # layer records from saved meta
         layer_records = [load_struct_safetensors(out_dir / f'layer_{L:02d}.safetensors')['meta']
                          for L in range(n_layers)]

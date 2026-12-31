@@ -26,7 +26,7 @@ class Qwen4SpecSession:
         self.suffix = None
         self._seq = []
         if self.suffix_draft:
-            from .lookup import LookupEngine
+            from welq.spec.lookup import LookupEngine
             self.suffix = LookupEngine(mode='on', base_width=self.kmax, abs_width=self.kmax,
                                        burst_width=self.kmax, offloaded=False)
         self._fixed = (self.conf_thresh is None and not self.suffix_draft)

@@ -30,7 +30,7 @@ class NemotronEngine:
                  verbose=False, kv_dtype='fp32', offload='none', vram_budget_gb=None,
                  ram_budget_gb=None, offload_cpu_threads=0, prefill_head_alias=False,
                  engram_direct_io=False, offload_experts=None, offload_admit_margin=0.0,
-                 offload_policy=None, lookup=None):
+                 offload_policy=None, lookup=None, spec_mode=None):
         self.ckpt = Path(ckpt_dir)
         self.wcfg = json.load(open(self.ckpt / 'welq_config.json'))
         _h2d = self.wcfg.get('hadamard2d') or {}
@@ -358,11 +358,47 @@ class NemotronEngine:
                 verbose=verbose, log=(lambda x: print(x, flush=True)))
             self._offload_store = None
         self.lookup_engine = None
-        if lookup:
-            from .lookup import LookupEngine
+        self.spec_mode_requested = None
+        self.resolved_spec_mode = None
+        self.spec_mode = 'off'
+        self.raw_post_dflash_headroom_gib = None
+        self.dflash_loaded = False
+        if spec_mode is not None:
+            from welq.spec.policy import (CASCADE3_POLICY, normalize_spec_mode,
+                                          resolve_spec_mode, project_post_dflash_headroom_gib)
+            self.spec_mode_requested = normalize_spec_mode(spec_mode, CASCADE3_POLICY)
+            self.raw_post_dflash_headroom_gib = round(
+                project_post_dflash_headroom_gib(self, CASCADE3_POLICY), 4)
+            self.resolved_spec_mode = resolve_spec_mode(
+                self, self.spec_mode_requested, dflash_factory=None,
+                projected=self.raw_post_dflash_headroom_gib, policy=CASCADE3_POLICY)
+            self.spec_mode = self.resolved_spec_mode
+            if self.resolved_spec_mode == 'lookup':
+                from welq.spec.lookup import LookupEngine
+                self.lookup_engine = LookupEngine(
+                    mode='on', nstrong_min=3, medium_min=3, base_width=8,
+                    abs_width=8, burst_width=8, offloaded=bool(self.offload is not None))
+        elif lookup:
+            from welq.spec.lookup import LookupEngine
             self.lookup_engine = LookupEngine(mode='on' if lookup in (True, 'on') else 'auto',
                                              offloaded=bool(self.offload is not None))
+            self.spec_mode_requested = 'lookup' if lookup in (True, 'on') else 'auto'
+            self.resolved_spec_mode = 'lookup'
+            self.spec_mode = 'lookup'
+        else:
+            self.spec_mode_requested = 'off'
+            self.resolved_spec_mode = 'off'
         self.load_s = time.time() - t0
+
+    def spec_telemetry(self):
+        from welq.spec.policy import spec_telemetry
+        return spec_telemetry(
+            requested_spec_mode=self.spec_mode_requested or 'off',
+            resolved_spec_mode=self.resolved_spec_mode or 'off',
+            raw_post_dflash_headroom_gib=self.raw_post_dflash_headroom_gib,
+            lookup_enabled=bool(self.lookup_engine is not None),
+            dflash_loaded=False,
+            lookup_stats=self.lookup_stats())
 
     # exp152 universal lookup history hooks (no-hijack K=0; M=2..4 verification hook)
     def lookup_reset(self, ids):

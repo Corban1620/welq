@@ -126,8 +126,7 @@ def run_muse_cli(args):
                 em, _rec = session.step(temperature=0.0)
                 emitted_n += len(em)
         else:
-            eng.reset_state(); eng.prefill(ids, use_graph=eng.captured)
-            cur = int(tok0) if 'tok0' in locals() else 0
+            cur = eng.prefill(ids)
             for _ in range(n):
                 eng.step(cur, use_graph=eng.captured)
                 cur = eng.get_argmax()

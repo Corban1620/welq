@@ -1673,9 +1673,7 @@ def main(argv=None):
     ap.add_argument('--spec-mode',
                     choices=['mtp', 'dflash2', 'dmtp', 'dspine2', 'auto', 'dflash', 'lookup', 'off'],
                     default=None,
-                    help='Speculative mode. Qwen: mtp/dflash2/dmtp/dspine2. NemoChonk v1.0: '
-                         'auto=raw post-DFlash VRAM headroom (<1.0 GiB -> lookup, else dflash), '
-                         'dflash=explicit DFlash-2+Lookup, lookup=zero-VRAM suffix lookup, off=target-only')
+                    help='Speculative mode. Unified v1.0: auto (raw post-DFlash headroom <1.0 GiB -> lookup else dflash), dflash, lookup, off; Qwen legacy: mtp/dflash2/dmtp/dspine2')
     ap.add_argument('--dflash2', action='store_true', help='Shorthand for --spec-mode dflash2')
     ap.add_argument('--dflash2-path', default=None, help='DFlash-2 directory')
     ap.add_argument('--dflash2-quant', choices=['bf16', 'int8'], default='bf16')

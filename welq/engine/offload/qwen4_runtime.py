@@ -31,11 +31,15 @@ def prescan_qwen4_layers(ckpt_dir, layer_indices, log=None):
     seed_list = []
     spans = []
     for L in layer_indices:
-        p = ckpt / f'layer_{int(L):02d}.pt'
+        p = ckpt / f'layer_{int(L):02d}.safetensors'
         if not p.exists():
-            raise FileNotFoundError(f'offload prescan expects legacy .pt layer files: missing {p}')
-        ld = torch.load(str(p), map_location='cpu', weights_only=False, mmap=True)
-        meta = ld.get('meta') or {}
+            raise FileNotFoundError(f'offload prescan expects safetensors layer files: missing {p}')
+        from safetensors import safe_open
+        import json as _json
+        with safe_open(str(p), framework='pt', device='cpu') as _sf:
+            md = dict(_sf.metadata() or {})
+        sk = _json.loads(md.get('welq_skeleton', '{}'))
+        meta = sk.get('meta') or {}
         rraw = meta.get('rates')
         if rraw is None:
             rraw = [2.5] * 256
@@ -56,7 +60,6 @@ def prescan_qwen4_layers(ckpt_dir, layer_indices, log=None):
         gu_b = int(sum((rmap == r).sum() * RATE_GEOMS[r]['gu_bytes'] for r in range(len(RATE_GEOMS))))
         dn_b = int(sum((rmap == r).sum() * RATE_GEOMS[r]['dn_bytes'] for r in range(len(RATE_GEOMS))))
         spans.append((gu_b, dn_b))
-        del ld
     rates_of_layer = np.stack(rates_list).astype(np.int32)
     seed_scores = np.stack(seed_list).astype(np.float32)
     return dict(rates_of_layer=rates_of_layer, seed_scores=seed_scores,

@@ -1,109 +1,113 @@
-# WELQ v1.0.0
+# WELQ v1.0.0 — Three-Family Unification Release
 
-Native gfx1201 inference engine, CLI and OpenAI-compatible server for strictly-packed, zero-pickle WELQ checkpoints. v1.0.0 locks the NemoChonk-Nano-95B-A7B 2.50 / 2.80 / 3.00 bpw checkpoints from exp162 (unchanged, read-only) and replaces the bitrate-scaled `auto` speculation policy with raw post-DFlash VRAM headroom routing.
+Native gfx1201 inference engine, CLI and OpenAI-compatible server for strictly-packed, zero-pickle WELQ checkpoints. WELQ v1.0.0 locks **NemoChonk-Nano-95B-A7B**, **Nemotron-Cascade-3-30B-A3B**, and **Muse-Glimmer-1.5-30B** on a single clean runtime surface.
 
-**Release gate verdict: PASS.** All Part C v1.0 engine/release gates PASS against the locked checkpoints; the exp162 quality table remains the documented HONEST PARTIAL (quality is not changed by v1.0). Release manifest: [`exp_opt/exp_opt163/results/v1_0_manifest.json`](exp_opt/exp_opt163/results/v1_0_manifest.json). Detailed evidence: [`exp_opt/exp_opt163/README.md`](exp_opt/exp_opt163/README.md).
+**Release gate verdict: PASS — 100% of the cross-family gates in `exp_opt/exp_opt166/results/gates166.json` pass; `v1.0.0` is tagged and pushed.** Authoritative asset manifest: [`exp_opt/exp_opt166/results/v1_0_manifest.json`](exp_opt/exp_opt166/results/v1_0_manifest.json). Evidence: [`exp_opt/exp_opt166/README.md`](exp_opt/exp_opt166/README.md).
 
-## Highlights
+## Hardware / software requirements
 
-- **Raw-headroom `--spec-mode auto`**: `raw = max(0, DYN_T1_BUDGET - reserved - safety - dflash_footprint)`; auto chooses zero-VRAM `lookup` when raw `< 1.0 GiB`, else explicit `dflash`. No bitrate scaling or tier names. Canonical 16 GB spec runtime raw headroom is **~0.90 GiB** on all three tiers -> `auto -> lookup`; telemetry reports `requested_spec_mode`, `resolved_spec_mode`, `raw_post_dflash_headroom_gib`, `lookup_enabled`, `dflash_loaded` consistently in `/health`, CLI banner/`spec:` JSON and benchmark rows.
-- **Lossless speculation**: lookup + dflash + auto each **128/128** greedy parity on all 3 tiers; graph-vs-eager **0.0**; exact-FP32 parity **64/64** all 3 (min cos >=0.9999998).
-- **Auto no-regression**: strict canonical and median T=1 auto >= K=0 on all 3 tiers; every condition Overall ratio >=0.995; spec peak **<=14.800 GiB** and T3=0; explicit 3.00 dflash canonical Code-Edit **>=150 tok/s** and peak <=14.800 GiB.
-- **Core engine**: K=0 min `>75/65/65 tok/s`, 2K prefill `>1350 tok/s`, v146 regression K=0 `>=88@128 / >=78@8K`, 32K INT4 NIAH 3/3, RSS <=27 GiB.
-- **Serving/CLI**: live loopback SSE all 3 tiers auto (multi-turn, reasoning/content split stream+non-stream, invalid effort HTTP 400, single + **parallel** tool calls with `role:tool` follow-up), explicit 3.00 dflash smoke, `/health`, `/v1/models`; `welq --version`, `welq info <ckpt>` (new), `welq run/bench` audited.
-- **Integrity**: 1440 HIP functions 0 private/spills; full pytest 0 failed; protected 19/19 unchanged + exp153 DFlash + exp162 checkpoint SHA256SUMS verified; source audit 0 forbidden imports / 0 `torch.load` / 0 `.pt`; free disk >=280 GiB.
+- AMD Radeon RX 9070 XT, 16 GB VRAM, `gfx1201` (RDNA4); 32 GB DDR5 host RAM.
+- Python 3.14.10, PyTorch `2.15.0+rocm10.2.0`, HIP `7.17.26434`; Linux.
+- No vendor edits; engine patch contract remains pinned to `ba4019097d2b117145d1830500af6686980c48e5`.
 
-## Locked checkpoints
+## Locked model families
 
-| Tier | Checkpoint directory | Text bytes | Exact ceiling B | Slack B | SHA256SUMS |
-|---|---|---:|---:|---:|---|
-| 2.50 | `exp_opt/exp_opt162/work/ckpt/welq_nemochonk_95b_2.50bpw` | 31,002,134,974 | 31,002,202,991 | 68,017 | 51/51 verified |
-| 2.80 | `exp_opt/exp_opt162/work/ckpt/welq_nemochonk_95b_2.80bpw` | 34,383,792,574 | 34,383,875,730 | 83,156 | 51/51 verified |
-| 3.00 | `exp_opt/exp_opt162/work/ckpt/welq_nemochonk_95b_3.00bpw` | 36,839,033,278 | 36,839,048,866 | 15,588 | 51/51 verified |
+| Family | Locked checkpoints | Release role |
+|---|---|---|
+| **NemoChonk-Nano-95B** | `exp_opt/exp_opt162/work/ckpt/welq_nemochonk_95b_{2.50,2.80,3.00}bpw` | Sparse MoE 95B; frozen v146 reference + exp153 INT8 DFlash-2 drafter |
+| **Nemotron-Cascade-3-30B-A3B** | `exp_opt/exp_opt151/work/ckpt/welq_nemotron_cascade3_30b_{2.0,2.25,2.5}bpw` | Hybrid Mamba-2/MoE/attention; strict `pos>16384` 64-split engine gate |
+| **Muse-Glimmer-1.5-30B** | `exp_opt/exp_opt138/work/welq_muse_glimmer_30b_2.5bpw` + `welq_muse_assistant_4bpw` | Dense 30B; staged M=16 + Lookup, lossless SWA-ring-safe WMMA |
 
-Frozen references: `exp_opt/exp_opt146/work/welq_nemochonk_v146` (v146 checkpoint) and `exp_opt/exp_opt153/work/welq_nemochonk_dflash2_int8` (DFlash-2 INT8 drafter). exp163 does not modify, rebuild, or re-quantise any checkpoint.
+### NemoChonk-Nano-95B locked assets
 
-## Quality (locked exp162; unchanged)
+| Tier | Text bytes | Exact ceiling B | Slack B | SHA256SUMS |
+|---|---:|---:|---:|---|
+| 2.50 | 31,002,134,974 | 31,002,202,991 | 68,017 | 51/51 verified |
+| 2.80 | 34,383,792,574 | 34,383,875,730 | 83,156 | 51/51 verified |
+| 3.00 | 36,839,033,278 | 36,839,048,866 | 15,588 | 51/51 verified |
 
-| Model | Text bytes | 11d Mean KL | 11d Med KL | Top-1 % | PPL | WT2 PPL | WT2 Med KL |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| WELQ 2.50 | 31,002,134,974 | 0.012877 | 0.000575 | 97.010 | 1.8866 | 7.0750 | 0.022990 |
-| WELQ 2.80 | 34,383,792,574 | 0.008016 | 0.000343 | 97.546 | 1.8865 | 6.9232 | 0.013698 |
-| WELQ 3.00 | 36,839,033,278 | 0.005871 | 0.000261 | 97.933 | 1.8848 | 6.8546 | 0.010014 |
-| v146 | 28,142,828,818 | 0.019670 | 0.001005 | 96.074 | 1.8969 | 7.0516 | 0.027255 |
-| sc260 | 31,861,196,450 | 0.018263 | 0.000878 | 96.168 | 1.9050 | 6.9534 | 0.022185 |
-| sc312 | 37,912,790,690 | 0.008986 | 0.000430 | 97.359 | 1.8860 | 6.8005 | 0.012268 |
-| ab302 | 38,151,859,874 | 0.010683 | 0.000495 | 97.155 | 1.8970 | 6.8556 | 0.012415 |
+Frozen v146 reference: `exp_opt/exp_opt146/work/welq_nemochonk_v146` (28,142,828,818 B <= 28,162,207,394 B). Frozen DFlash-2 INT8: `exp_opt/exp_opt153/work/welq_nemochonk_dflash2_int8`, `972,815,744` B, SHA256 `6e0eab34…` / MD5 `1c0a377f…`.
 
-**Honest quality limitations (locked exp162):** 2.50 loses WT2 PPL/median KL to sc260 (`7.0750` vs `6.9534`; `0.022990` vs `0.022185`) and WT2 PPL to v146 (`7.0516`); 3.00 loses WT2 PPL to sc312 (`6.8546` vs `6.8005`) while beating sc312 on all other metrics and all 11 domains and beating ab302 on every metric/domain. All 11-domain Mean/Median/Top-1 and byte ceilings pass; strict WT2 ladder fails only 2.50 WT2 PPL.
+| Tier | 11d Mean KL | Median KL | Top-1 % | PPL | WT2 PPL | WT2 Med KL |
+|---|---:|---:|---:|---:|---:|---:|
+| 2.50 | 0.012877 | 0.000575 | 97.010 | 1.8866 | 7.0750 | 0.022990 |
+| 2.80 | 0.008016 | 0.000343 | 97.546 | 1.8865 | 6.9232 | 0.013698 |
+| 3.00 | 0.005871 | 0.000261 | 97.933 | 1.8848 | 6.8546 | 0.010014 |
 
-## v1.0 verification summary
+Engine (fresh exp166 gate; exp163 full release evidence): lossless lookup/dflash/auto **128/128 each** all tiers, graph-vs-eager **0.0**, exact-FP32 64/64 min cos `>=0.9999998` (exp163); matched-suite auto canonical/median T1 `65.51/65.08`, `55.51/54.64`, `48.62/48.17` tok/s vs K0 `60.98/59.86`, `52.39/51.19`, `43.41/46.48`; fresh K0 128/2K/8K `81.60/77.85/78.68`, `70.10/67.94/70.30`, `67.28/65.62/67.35`; fresh prefill2k `1755.31/1687.28/1394.48`; spec peak `<=14.7402 GiB`, T3=0; explicit 3.00 dflash **151.34 tok/s**. exp163 full 32K NIAH 3/3 and FP32 parity remain locked evidence.
 
-| Tier | FP32 parity | Spec lookup/dflash/auto | Auto raw GiB | Auto strict O canonical / median T1 (K0) | Auto gate | Spec peak / explicit dflash peak | K0 128/2K/8K | Prefill 2K |
-|---|---|---:|---:|---|---:|---|---:|---:|
-| 2.50 | 64/64 cos 0.99999988 | 128/128 x3 | 0.8991 | 66.40 / 66.11 (61.49 / 60.60) | PASS | 14.7891 / 14.7891 GiB | 82.29/78.00/78.91 | 1756.5 |
-| 2.80 | 64/64 cos 0.99999982 | 128/128 x3 | 0.8991 | 56.08 / 55.31 (52.62 / 51.75) | PASS | 14.7891 / 14.7891 GiB | 71.36/67.89/70.35 | 1687.1 |
-| 3.00 | 64/64 cos 0.99999988 | 128/128 x3 | 0.8814 | 51.02 / 49.78 (49.17 / 48.75) | PASS | 14.7891 / 14.7891 GiB | 68.49/65.08/67.22 | 1393.0 |
-| v146 | — | — | — | — | — | — | 92.78/89.09/88.17 | 1692.1 |
+### Cascade-3 locked assets
 
-- Matched-suite auto gate PASS all 3; min condition ratio 1.0004 >=0.995; spec peak max 14.7891 <=14.800 GiB; T3=0 all rows.
-- Explicit 3.00 `--spec-mode dflash`: canonical Code-Edit 155.76 tok/s >=150; peak 14.7891 GiB <=14.800.
-- 32K INT4 NIAH ['PASS', 'PASS', 'PASS']; live SSE loopback 24 checks PASS; pytest 179 passed / 0 failed / 3 skipped; HIP 1440 functions 0 spills/private; protected 19/19 unchanged; free disk 288.6879 GiB.
+| Tier | Text bytes | Exact ceiling B | Slack B | SHA256SUMS |
+|---|---:|---:|---:|---|
+| 2.0 | 8,923,007,800 | 8,923,713,236 | 705,436 | 63/63 verified |
+| 2.25 | 9,919,879,480 | 9,919,961,300 | 81,820 | 63/63 verified |
+| 2.5 | 10,916,150,300 | 10,916,209,364 | 59,064 | 63/63 verified |
 
-## Quickstart
+| Tier | Mean KL | Median KL | Top-1 % | PPL |
+|---|---:|---:|---:|---:|
+| 2.0 | 0.092257 | 0.011006 | 90.733 | 2.1966 |
+| 2.25 | 0.079048 | 0.009038 | 91.399 | 2.1967 |
+| 2.5 | 0.068308 | 0.007802 | 91.942 | 2.1884 |
+
+Strict Mean-KL ladder `3.0 < 2.5 < 2.25 < 2.0` passes; quality vs Honkware SC is an honest fail (2.5 KL 0.068308 vs 0.044402; 2.0 KL 0.092257 vs 0.091834). Engine: exp151 128/128 exact-FP32 parity all tiers; exp164 strict `pos>16384` 64-split gate with graph-vs-eager 0.0 at 128/2K/8K/16384/16385/20K/32K, K0 ~130-136/128-134/125-130 tok/s at 128/2K/8K, 16K/24K/32K ~125/120/116 tok/s on 2.0; exp166 wires shared lossless Lookup fast-verify (`auto/dflash->lookup/lookup/off`).
+
+### Muse-Glimmer-1.5 locked assets
+
+Muse 2.5 bpw text excl-vision tensor bytes **11,577,705,728** <= exact ceiling **11,578,571,140** (slack 865,412); 52 layers / 416 matrices `bit_error=0`, 416/416 repack, zero sidecars, 55/55 SHA256SUMS verified. Assistant 4.0 bpw: `1,547,521,236` B <= 1,986,422,374 B limit, SHA256 `b8d7a90a…`.
+
+| Model | Mean KL | Median KL | Top-1 % | PPL | Domain KL wins |
+|---|---:|---:|---:|---:|---:|
+| Honkware EXL3 2.5bpw | 0.103197 | 0.004165 | 92.568 | 2.2438 | — |
+| WELQ Muse 2.5bpw | **0.091895** | **0.003482** | **92.720** | 2.3317 | 10/11 |
+
+Engine (fresh exp166 gate): `muse_attn_wmma_mr_v2_launch` fixes SWA-ring wrap at `pos+MR>2048`; lossless greedy 256/256 all 5 modes, long-context pos=2048 64/64 x5, MC N=2000 T=1.0 TV <=0.009954, MR8 40/40 / MR16 64/64, staged M=16 5/5 parity; real-prompt T=0/T=1 `auto` **61.03/63.17** and **56.38/58.51** tok/s vs K0 **42.14** and **41.80**; copy T=0 **158.45/165.88**, T=1 **110.63/114.09** (honest near-miss vs 115); 64K INT4 peak reserved 8.998 GiB.
+
+## Unified v1.0.0 engine surface
+
+- **Shared speculation core `welq/spec/`**: `lookup.py` (universal exact-anchor ladder strong>=6, short/fuzzy caps, confirmation/cooldown/fail-suppression/efficiency guard, rolling break-even M=1 guard, exact point-mass and distributional acceptance) + `policy.py` (single raw-headroom resolver `raw = max(0, budget - reserved - safety - dflash_footprint)`, `auto -> lookup` iff raw `<1.0 GiB`, aliases `dflash2/dmtp->dflash`, `none/None->off`, uniform telemetry).
+- **All families wired**: NemoChonk delegates `nemochonk_dflash_spec.py` policy/lookup/guard to `welq/spec`; Muse delegates via thin `muse_spec.py` wrapper and shared guards; Cascade-3 exposes `NemotronLookupSession` + `nemotron_engine.py spec_mode` using shared policy/lookup while preserving its strict >16K graph gate and contiguous recurrent snapshot/restore.
+- **Zero-pickle runtime**: all production `welq/` paths use safetensors/safe_load; legacy pickle `.pt` loaders were removed from production (`load_pt_struct` rejects them cleanly), zero `torch.load`/`torch.save` calls in `welq/`, zero pickled artifacts in release/exp166.
+- **Zero-config CLI & uniform health**: `welq --version` = `welq 1.0.0`; `welq info <ckpt> [--json]`; `welq run|bench|serve <ckpt>` auto-detects NemoChonk / Cascade-3 / Muse from checkpoint metadata without family flags. All three server adapters expose identical `/health` fields: `family`, `version`, `requested_spec_mode`, `resolved_spec_mode`, `raw_post_dflash_headroom_gib`, `lookup_enabled`, `dflash_loaded`, `lookup_stats`; `--spec-mode auto|dflash|lookup|off`.
+
+## Quickstart (zero-config)
 
 ```bash
 pip install -e .
-CKPT=exp_opt/exp_opt162/work/ckpt/welq_nemochonk_95b_2.50bpw
-welq info "$CKPT"                      # new: metadata, bytes, rates, SHA256SUMS count, hashes
-welq --version                         # welq 1.0.0
-
-welq run --checkpoint "$CKPT" --offload tiered --vram-budget-gb 14 --ram-budget-gb 32 \
-  --spec-mode auto --prompt "Explain why the sky is blue." --max-tokens 128
-welq bench --checkpoint "$CKPT" --offload tiered --vram-budget-gb 14 --ram-budget-gb 32 \
-  --spec-mode lookup --prompt "Hi" --max-tokens 32
-
-welq serve --checkpoint "$CKPT" --offload tiered --vram-budget-gb 14 --ram-budget-gb 32 \
-  --spec-mode auto --host 127.0.0.1 --port 8080 --max-ctx 32768
+welq --version
+welq info exp_opt/exp_opt162/work/ckpt/welq_nemochonk_95b_2.50bpw --json
+welq run exp_opt/exp_opt162/work/ckpt/welq_nemochonk_95b_2.50bpw --offload tiered \
+  --vram-budget-gb 14 --ram-budget-gb 32 --spec-mode auto --max-tokens 64 \
+  --prompt "Explain why the sky is blue."
+welq bench exp_opt/exp_opt151/work/ckpt/welq_nemotron_cascade3_30b_2.0bpw \
+  --spec-mode auto --max-tokens 32
+welq run exp_opt/exp_opt138/work/welq_muse_glimmer_30b_2.5bpw \
+  --spec-mode auto --max-tokens 32 --prompt "Hello"
 ```
-
-Speculation modes (NemoChonk v1.0): `--spec-mode auto` (raw post-DFlash VRAM headroom `<1.0 GiB` -> `lookup`, else `dflash`; threshold env `WELQ_SPEC_AUTO_LOOKUP_HEADROOM_GIB`), `dflash` (explicit frozen DFlash-2 + Lookup), `lookup` (zero-VRAM suffix lookup), `off` (target-only; `welq run` default is `off`, `welq serve` default is `auto`).
-
-### OpenAI-compatible endpoints
 
 ```bash
-curl http://127.0.0.1:8080/v1/models
-curl http://127.0.0.1:8080/health    # requested/resolved spec mode, raw headroom, T1/T2/T3 layout, bytes, VRAM
-curl http://127.0.0.1:8080/v1/chat/completions -H "Content-Type: application/json" -d '{
-  "model": "nemochonk-nano-95b-welq",
-  "messages": [{"role": "user", "content": "Hello!"}],
-  "stream": true, "temperature": 0, "max_tokens": 64}
+# OpenAI-compatible server (SSE + non-streaming); family auto-detected
+welq serve exp_opt/exp_opt162/work/ckpt/welq_nemochonk_95b_2.50bpw \
+  --offload tiered --vram-budget-gb 14 --ram-budget-gb 32 \
+  --spec-mode auto --host 127.0.0.1 --port 8080 --max-ctx 32768
+curl http://127.0.0.1:8080/health
+curl http://127.0.0.1:8080/v1/chat/completions -H "Content-Type: application/json" \
+  -d '{"messages":[{"role":"user","content":"Hello!"}],"stream":true,"max_tokens":64}'
 ```
 
-```python
-from openai import OpenAI
-client = OpenAI(base_url="http://127.0.0.1:8080/v1", api_key="local")
-resp = client.chat.completions.create(
-    model="nemochonk-nano-95b-welq",
-    messages=[{"role": "user", "content": "What is 2 + 2?"}],
-    tools=[{"type": "function", "function": {"name": "get_weather", "description": "Weather",
-            "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}],
-    temperature=0, max_tokens=128)
-print(resp.choices[0].message)
-```
+Speculation policy: raw physical post-DFlash VRAM headroom (`WELQ_DYN_T1_BUDGET_GIB` default 14.80, 64 MiB safety, DFlash footprint 0.95 GiB NemoChonk / 2.30 GiB Muse; Cascade has no DFlash drafter so `auto`/`dflash` resolve to lossless Lookup). Explicit modes always override auto. Threshold override: `WELQ_SPEC_AUTO_LOOKUP_HEADROOM_GIB` (and Muse `WELQ_MUSE_SPEC_AUTO_LOOKUP_HEADROOM_GIB`); threshold default 1.0 GiB.
 
-## Hardware / software
+## Honest limitations (preserved from exp162 / exp164 / exp165)
 
-- AMD Radeon RX 9070 XT, 16 GB, gfx1201 (RDNA4); 32 GB DDR5 host RAM; Python 3.14.10; torch 2.15.0+rocm10.2.0; HIP 7.17.26434.
-- Engine patch contract remains pinned to the exp_opt1 vendor commit `ba4019097d2b117145d1830500af6686980c48e5`; no vendor edits.
-- Record: `exp_opt/exp_opt163/results/v1_0_manifest.json` (checkpoint hashes/bytes/ceilings, frozen references, gates, measurements, docs hashes).
+- **NemoChonk quality is locked HONEST PARTIAL**: 2.50 loses WT2 PPL/median KL to sc260 (`7.0750` vs `6.9534`; `0.022990` vs `0.022185`) and WT2 PPL to v146 (`7.0516`); 3.00 loses only WT2 PPL to sc312 (`6.8546` vs `6.8005`) while winning all other metrics and domains; all 11-domain Mean/Median/Top-1 and byte ceilings pass.
+- **Cascade-3 quality vs Honkware SC is HONEST FAIL** for locked exp151 (`2.5` KL `0.068308` vs `0.044402`; `2.0` `0.092257` vs `0.091834`), while the strict Mean-KL ladder and engine gates pass. exp164's 2D zero-padding Hadamard quantizer/ReLU² Stage-3 repair was validated at kernel/parity level but **rejected on honest quality** (0/9 metric wins; 32K NIAH 0/3) and its checkpoints were removed; the full 5,888-expert 2D-Hadamard re-encode remains open. The strict `pos>16384` engine gate and contiguous recurrent snapshot/restore from exp164 Part A are retained on the locked exp151 checkpoint.
+- **Muse-Glimmer quality is HONEST FAIL on PPL** (`2.3317` vs Honkware `2.2438`) while winning Mean KL/Median KL/Top-1 (10/11 domain KL wins). The exp165 SWA-ring bug fix supersedes exp148's corrupted 2K/8K high-tau M16 probe numbers; fresh exp166 copy T=1 emitted throughput `114.09 tok/s` is 0.8% below 115 (`110.63` requested; exp165 run 114.8/111.3), DFlash draft latency remains ~14.4 ms, and M16 verify ~62-64 ms (two MR8 passes).
+- **No checkpoint was rebuilt, re-quantized or modified by v1.0 unification.** Protected assets verified unchanged; zero downloads; free disk >=280 GiB.
+- `exp_opt/exp_opt101/scripts/quant101.py` remains an unrelated dirty working-tree file and is intentionally excluded from the release commit.
 
-## Release status & honest limitations
+## Evidence
 
-- **Tag status**: **no `v1.0.0` git tag is created or pushed yet** — NemoChonk is release-ready (Part C gate pass = **true**), and `v1.0.0` tagging is pending the Cascade 3 and Glimmer engine passes.
-- **Quality**: locked exp162 HONEST PARTIAL (see quality table/limitations above); v1.0 does not modify checkpoints or claim a new quality improvement.
-- **Auto policy**: raw physical headroom only; on the canonical 16 GB speculative runtime it resolves `lookup` on all 3 tiers (~0.90 GiB < 1.0). Explicit `dflash` may use more VRAM (still <=14.800 GiB measured on 3.00) and is always available.
-- **Matched-suite scope**: auto no-regression is verified on the matched 5-domain 128-token suite (`T=0`, canonical T=1, seeds 42/43/44), not a universal workload guarantee. 2K prefill uses the regular K=0 runtime defaults; speculative sessions use the 6.60 GiB T1 reserve / 14.80 GiB dynamic-T1 budget.
-- **Release scope**: this closeout commits exp163 and the NemoChonk v1.0 release artifacts to `main`; tagging `v1.0.0` is deferred until Cascade 3 and Glimmer engine passes land.
-
-See [`exp_opt/exp_opt163/README.md`](exp_opt/exp_opt163/README.md) for full tables and reproduction scripts.
+- Cross-family gates: `exp_opt/exp_opt166/results/gates166.json`, `exp_opt/exp_opt166/results/v1_0_manifest.json`
+- Detailed release report: `exp_opt/exp_opt166/README.md`
+- Per-family evidence: `exp_opt/exp_opt163/README.md` (NemoChonk), `exp_opt/exp_opt151/README.md` + `exp_opt/exp_opt164/README.md` (Cascade-3), `exp_opt/exp_opt138/README.md` + `exp_opt/exp_opt165/README.md` (Muse-Glimmer).
+- **Tag status**: `v1.0.0` created and pushed after exp166 gates passed (100% gate pass).

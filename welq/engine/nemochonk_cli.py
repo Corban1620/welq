@@ -115,7 +115,12 @@ def runtime_info(eng, sess=None, requested_spec_mode=None):
         peak_budget = float(os.environ.get('WELQ_DYN_T1_BUDGET_GIB', '14.80') or 14.80)
     except Exception:
         peak_budget = 14.80
+    try:
+        from welq import __version__ as _ver
+    except Exception:
+        _ver = '1.0.0'
     return dict(
+        family='nemochonk', version=str(_ver),
         checkpoint=str(getattr(eng, 'ckpt', '')),
         tier=wcfg.get('tier'), text_bytes=wcfg.get('total_text_bytes'),
         total_text_ceiling=wcfg.get('total_text_ceiling'),
@@ -136,7 +141,8 @@ def format_runtime_banner(info):
     lay = info.get('t1_t2_layout') or {}
     raw = info.get('raw_post_dflash_headroom_gib')
     raw_s = 'n/a' if raw is None else f'{float(raw):.4f}'
-    return (f"startup: checkpoint={info.get('checkpoint')} tier={info.get('tier')} "
+    return (f"startup: family={info.get('family', 'nemochonk')} version={info.get('version', '1.0.0')} "
+            f"checkpoint={info.get('checkpoint')} tier={info.get('tier')} "
             f"text_bytes={info.get('text_bytes')} ceiling={info.get('total_text_ceiling')} "
             f"slack={info.get('total_text_slack')} "
             f"T1/T2/T3={lay.get('t1_gib', 0.0):.3f}/{lay.get('t2_gib', 0.0):.3f}/{lay.get('t3_gib', 0.0):.3f} GiB "

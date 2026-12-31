@@ -1001,7 +1001,7 @@ class NemoChonkEngine:
         self._moe_gridn_override = int(os.environ.get('WELQ_MOE_GRIDN', '0') or 0)
         self.lookup_engine = None
         if lookup:
-            from .lookup import LookupEngine
+            from welq.spec.lookup import LookupEngine
             self.lookup_engine = LookupEngine(mode='on' if lookup in (True, 'on') else 'auto',
                                              offloaded=bool(self._offload_active))
         self.load_s = round(time.time() - t0, 2)

@@ -23,6 +23,7 @@ import numpy as np
 
 from welq.io.checkpoint import load_struct_safetensors
 from welq.quant.muse_packed import decode_welq_mat_padded, decode_welq_matrix_bf16_chunked
+from welq.spec.lookup import LookupEngine, LookupGuard, LookupLadderConfig, LookupInfo
 from welq.quant.moe_quant import deterministic_signs
 
 DATE = '2026-12-20'
@@ -478,7 +479,7 @@ class MuseDFlashSession:
     """
     def __init__(self, engine, dflash=None, spec_mode='dflash2', dspark_thresh=None,
                  max_draft=7, lookup=None, verbose=False):
-        from .muse_spec import normalize_spec_mode, resolve_spec_mode
+        from welq.spec.policy import normalize_spec_mode, resolve_spec_mode, MUSE_POLICY
         self.eng = engine
         raw_mode = spec_mode
         if raw_mode is None:
@@ -487,7 +488,8 @@ class MuseDFlashSession:
         self.spec_mode_requested = req
         if req == 'auto':
             resolved = resolve_spec_mode(engine, 'auto',
-                                         dflash_factory=(dflash is not None) or None)
+                                         dflash_factory=(dflash is not None) or None,
+                                         policy=MUSE_POLICY)
         else:
             resolved = req
         self.resolved_spec_mode = resolved
@@ -511,7 +513,6 @@ class MuseDFlashSession:
         self.lookup_confirmed_draft = min(self.max_draft,
                                           int(os.environ.get('WELQ_MUSE_LOOKUP_CONFIRMED_DRAFT', '15') or 15))
         if lookup or resolved == 'lookup':
-            from .lookup import LookupEngine
             if isinstance(lookup, LookupEngine):
                 self.lookup = lookup
                 self.lookup_base_draft = min(int(self.lookup.base_width), self.max_draft)
@@ -540,6 +541,14 @@ class MuseDFlashSession:
         self._breakeven_enabled = os.environ.get('WELQ_MUSE_BREAKEVEN', '1') != '0'
         self._breakeven_win = max(2, int(os.environ.get('WELQ_MUSE_BREAKEVEN_WIN', '4') or 4))
         self._breakeven_margin = float(os.environ.get('WELQ_MUSE_BREAKEVEN_MARGIN', '1.05') or 1.05)
+        self._lookup_guard = LookupGuard(LookupLadderConfig(
+            strong_min=6, short_cap=3, fuzzy_min_anchor=self._fuzzy_min_anchor,
+            fuzzy_cap=3, confirm=self._lookup_confirm,
+            cooldown_steps=self._lookup_cooldown_steps,
+            fail_suppress=self._lookup_fail_suppress,
+            min_eff_ratio=self._lookup_min_eff_ratio,
+            break_even_win=max(2, int(self._breakeven_win or 4)),
+            break_even_margin=float(self._breakeven_margin or 1.05)))
         self._force_m1_env = os.environ.get('WELQ_MUSE_FALLBACK_M1', '0') == '1'
         self._dflash_hist = []
         self._m1_step_hist = []
@@ -580,6 +589,8 @@ class MuseDFlashSession:
         self._lookup_cooldown_left = 0
         self._lookup_emit_hist = []
         self._lookup_step_hist = []
+        if hasattr(self, '_lookup_guard'):
+            self._lookup_guard.reset()
         self._tau_ema = None
 
     @torch.no_grad()
@@ -798,26 +809,11 @@ class MuseDFlashSession:
         info = self.lookup.last_info or {}
         is_fuzzy = False
         if li is None and self._fuzzy_enabled:
-            # Edit-tolerant suffix fallback: exact anchor >=6 in history before pending;
-            # skips one substituted token; point-mass drafts stay target-verified.
-            try:
-                seq = self.lookup._seq
-                rr = self.lookup.matcher.query_raw(seq, int(maxk) + 1)
-            except Exception:
-                rr = None
-            if rr is not None:
-                toks, mlen = rr
-                if int(mlen) >= int(self._fuzzy_min_anchor) and len(toks) >= 2:
-                    fz = [int(x) for x in toks[1:1 + int(maxk)]]
-                    if fz:
-                        from .lookup import LookupInfo
-                        li = LookupInfo(tokens=fz, matched=int(mlen), strength='strong',
-                                        fused='lookup', width=len(fz))
-                        self.lookup.last_info = dict(n=int(mlen), cont=len(fz) + 1,
-                                                     strength='strong', fused='lookup',
-                                                     k=maxk, tokens=list(fz), fuzzy=True)
-                        info = self.lookup.last_info
-                        is_fuzzy = True
+            # Edit-tolerant fallback delegated to shared universal lookup guard.
+            li, fz_info = self._lookup_guard.fuzzy_probe(self.lookup, pending, maxk, enabled=True)
+            if li is not None:
+                info = fz_info or {}
+                is_fuzzy = True
         if li is None:
             return None, 0, False, 0
         info = self.lookup.last_info or {}
@@ -830,21 +826,14 @@ class MuseDFlashSession:
         if not (strong6 or strong_small):
             return None, 0, False, matched
         cold = int(self._m8_cooldown_left or 0) > 0
-        if strong6:
-            if is_fuzzy:
-                # Fuzzy matches never jump to M8 unless a prior full hit confirmed.
-                width = (self.lookup_burst_draft
-                         if (not cold and self._lookup_confirmed)
-                         else min(3, self.lookup_burst_draft))
-            else:
-                if not cold and self._lookup_confirmed:
-                    width = max(self.lookup_burst_draft, self.lookup_confirmed_draft)
-                elif not cold:
-                    width = self.lookup_burst_draft
-                else:
-                    width = min(3, self.lookup_burst_draft)
+        if strong6 and not is_fuzzy and not cold and self._lookup_confirmed:
+            width = max(self.lookup_burst_draft, self.lookup_confirmed_draft)
         else:
-            width = min(3, self.lookup_burst_draft)
+            width = self._lookup_guard.choose_width(
+                matched, strong6=strong6, strong_small=strong_small, fuzzy=is_fuzzy,
+                confirmed=self._lookup_confirmed, base_draft=self.lookup_base_draft,
+                burst_draft=self.lookup_burst_draft, tiered=True, t1_burst=False,
+                confirm_mode=True)
         width = max(0, min(int(width), len(li.tokens), self.max_draft))
         if width <= 0:
             return None, 0, False, matched
@@ -904,52 +893,23 @@ class MuseDFlashSession:
         self._dflash_hist = []
 
     def _update_lookup_state(self, suffix_source, acc, drafted, emitted=0, step_ms=0.0):
-        if int(getattr(self, '_m8_cooldown_left', 0) or 0) > 0:
-            self._m8_cooldown_left = int(self._m8_cooldown_left) - 1
-        if int(getattr(self, '_lookup_cooldown_left', 0) or 0) > 0:
-            self._lookup_cooldown_left = int(self._lookup_cooldown_left) - 1
-        is_lk = suffix_source in ('lookup', 'agree')
-        if is_lk and int(drafted) > 0:
-            hist = getattr(self, '_lookup_emit_hist', None)
-            if hist is None:
-                hist = []; self._lookup_emit_hist = hist
-            shist = getattr(self, '_lookup_step_hist', None)
-            if shist is None:
-                shist = []; self._lookup_step_hist = shist
-            hist.append(int(emitted)); shist.append(float(step_ms))
-            if len(hist) > 8:
-                del hist[:-8]
-            if len(shist) > 8:
-                del shist[:-8]
-            if int(acc) == 0:
-                self._lookup_fail_streak = int(getattr(self, '_lookup_fail_streak', 0)) + 1
-                if self._lookup_fail_streak >= int(getattr(self, '_lookup_fail_suppress', 2) or 2):
-                    self._lookup_fail_streak = 0
-                    self._lookup_cooldown_left = int(getattr(self, '_lookup_cooldown_steps', 8) or 8)
-                    self._lookup_confirmed = False
-            else:
-                self._lookup_fail_streak = 0
-            if len(hist) >= 3 and self._m1_step_ms:
-                avg_e = sum(hist[-3:]) / 3.0
-                avg_s = sum(shist[-3:]) / 3.0
-                eff_tps = 1000.0 * avg_e / max(avg_s, 1e-6)
-                m1_tps = 1000.0 / float(self._m1_step_ms)
-                if eff_tps < m1_tps * float(getattr(self, '_lookup_min_eff_ratio', 0.95) or 0.95):
-                    self._lookup_cooldown_left = max(int(getattr(self, '_lookup_cooldown_steps', 8) or 8), 12)
-                    self._lookup_emit_hist = []
-                    self._lookup_step_hist = []
-                    self._lookup_confirmed = False
-                    self._lookup_fail_streak = 0
-        if not self._lookup_confirm:
-            return
-        if is_lk and int(drafted) > 0:
-            if int(acc) >= int(drafted):
-                self._lookup_confirmed = True
-            elif int(drafted) >= 7 and int(acc) <= 1:
-                self._lookup_confirmed = False
-                self._m8_cooldown_left = int(self._m8_cooldown_steps)
-            elif int(acc) == 0:
-                self._lookup_confirmed = False
+        g = self._lookup_guard
+        # Mirror session state into shared guard, then delegate confirmation/
+        # fail/cooldown/efficiency guard logic.
+        g.confirmed = bool(getattr(self, '_lookup_confirmed', False))
+        g.m8_cooldown_left = int(getattr(self, '_m8_cooldown_left', 0) or 0)
+        g.lookup_cooldown_left = int(getattr(self, '_lookup_cooldown_left', 0) or 0)
+        g.fail_streak = int(getattr(self, '_lookup_fail_streak', 0) or 0)
+        g.emit_hist = list(getattr(self, '_lookup_emit_hist', []) or [])[-8:]
+        g.step_hist = list(getattr(self, '_lookup_step_hist', []) or [])[-8:]
+        g.update_round(suffix_source, acc, drafted, emitted=emitted, step_ms=step_ms,
+                       m1_step_ms=self._m1_step_ms, confirm_mode=self._lookup_confirm)
+        self._lookup_confirmed = bool(g.confirmed)
+        self._m8_cooldown_left = int(g.m8_cooldown_left)
+        self._lookup_cooldown_left = int(g.lookup_cooldown_left)
+        self._lookup_fail_streak = int(g.fail_streak)
+        self._lookup_emit_hist = list(g.emit_hist)
+        self._lookup_step_hist = list(g.step_hist)
 
     def _update_guard(self, rec, suffix_source, acc, drafted, emitted, sampled):
         if not sampled:

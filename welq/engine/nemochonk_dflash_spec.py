@@ -204,7 +204,15 @@ def _install_host_verify_fix(eng):
     eng._dflash_host_verify_fixed = True
 
 
-SPEC_MODES = ('auto', 'dflash', 'lookup', 'off')
+from welq.spec.policy import (
+    SPEC_MODES, NEMOCHONK_POLICY, normalize_spec_mode,
+    project_post_dflash_headroom_gib as _shared_project,
+    resolve_spec_mode as _shared_resolve,
+    install_spec_session_vram_defaults as _shared_session_defaults,
+    install_spec_runtime_defaults as _shared_runtime_defaults,
+    spec_telemetry as _shared_telemetry,
+)
+from welq.spec.lookup import LookupEngine, LookupGuard, LookupLadderConfig, LookupInfo
 DFLASH_FOOTPRINT_GIB = 0.95
 # exp162: trim the speculative dynamic-T1 slab by 32 MiB relative to the
 # engine default (32 -> 64 MiB safety) so lookup/dflash/auto sessions stay
@@ -215,40 +223,13 @@ SPEC_AUTO_LOOKUP_HEADROOM_GIB = 1.0
 
 
 def install_spec_session_vram_defaults(env=None, requested='auto'):
-    """Install tuned dynamic-T1 budget/safety defaults without overriding explicit env.
-
-    The engine disables dynamic T1 when WELQ_DYN_T1_BUDGET_GIB is unset/0; for
-    speculative sessions we default it to 14.80 GiB and the safety margin to
-    64 MiB (32 MiB more than the engine default) to keep peak reserved VRAM
-    <=14.800 GiB during auto/lookup/dflash runs.
-    """
-    env = os.environ if env is None else env
-    req = str(requested or 'auto').strip().lower()
-    if req in ('auto', 'lookup', 'dflash'):
-        if not env.get('WELQ_DYN_T1_BUDGET_GIB'):
-            env['WELQ_DYN_T1_BUDGET_GIB'] = SPEC_SESSION_DYN_T1_BUDGET_GIB
-        if not env.get('WELQ_DYN_T1_SAFETY_MB'):
-            env['WELQ_DYN_T1_SAFETY_MB'] = str(SPEC_SESSION_SAFETY_MB)
-    return env
+    """Delegate to shared raw-headroom policy (NemoChonk env names/defaults)."""
+    return _shared_session_defaults(env, requested, policy=NEMOCHONK_POLICY)
 
 
 def install_spec_runtime_defaults(env=None, requested='auto'):
-    """Apply canonical 16 GB speculative runtime defaults before engine construction.
-
-    The v1.0 16 GB spec configuration places T1 at the 6.60 GiB runtime
-    reserve and enables the 14.80 GiB dynamic-T1 budget with the 64 MiB safety
-    clamp, so the raw post-DFlash headroom on all three tiers is ~0.90 GiB
-    (< 1.0 GiB -> auto resolves to lookup).  Explicit environment values win.
-    """
-    env = os.environ if env is None else env
-    req = str(requested or 'auto').strip().lower()
-    if req in ('auto', 'lookup', 'dflash'):
-        env.setdefault('WELQ_TIER_RUNTIME_RESERVE_GIB', '6.60')
-        env.setdefault('WELQ_DYN_T1_BUDGET_GIB', SPEC_SESSION_DYN_T1_BUDGET_GIB)
-        env.setdefault('WELQ_DYN_T1_SAFETY_MB', str(SPEC_SESSION_SAFETY_MB))
-        env.setdefault('WELQ_PF_RECENCY_MAX', '0')
-        env.setdefault('WELQ_DFLASH_RESERVE', '0')
-    return env
+    """Apply canonical 16 GB speculative runtime defaults before engine construction."""
+    return _shared_runtime_defaults(env, requested, policy=NEMOCHONK_POLICY)
 
 
 def _model_mean_expert_bpw(engine):
@@ -269,34 +250,9 @@ def _model_mean_expert_bpw(engine):
 
 
 def project_post_dflash_dyn_t1_gib(engine, dflash_footprint_gib=None):
-    """Return raw projected post-DFlash dynamic-T1 VRAM headroom (GiB).
-
-    raw = max(0, DYN_T1_BUDGET_GIB - current_reserved_GiB - safety_GiB - dflash_footprint_GiB)
-
-    No bitrate/tier normalisation is applied: auto policy is based purely on
-    physical post-DFlash headroom.  A previous prompt's dynamic T1 slab is
-    excluded from current reservation because it is dropped on reset_state.
-    """
-    try:
-        import torch as _torch
-        budget = float(os.environ.get('WELQ_DYN_T1_BUDGET_GIB', '14.80') or 14.80)
-        safety = float(os.environ.get('WELQ_DYN_T1_SAFETY_MB',
-                                      str(SPEC_SESSION_SAFETY_MB)) or SPEC_SESSION_SAFETY_MB) / 1024.0
-        if budget <= 0.0:
-            return 0.0
-        try:
-            _torch.cuda.empty_cache()
-        except Exception:
-            pass
-        cur = float(_torch.cuda.memory_reserved()) / float(2 ** 30)
-        dyn_b = float(getattr(engine, '_dyn_t1_bytes', 0.0) or 0.0) / float(2 ** 30)
-        if dyn_b > 0.0:
-            cur = max(0.0, cur - dyn_b)
-        fp = float(DFLASH_FOOTPRINT_GIB if dflash_footprint_gib is None
-                   else dflash_footprint_gib)
-        return max(0.0, budget - cur - safety - fp)
-    except Exception:
-        return 0.0
+    """Return raw projected post-DFlash dynamic-T1 VRAM headroom (GiB)."""
+    return _shared_project(engine, policy=NEMOCHONK_POLICY,
+                           dflash_footprint_gib=dflash_footprint_gib)
 
 
 # Explicit descriptive alias for new telemetry/consumers.
@@ -305,17 +261,8 @@ raw_post_dflash_headroom_gib = project_post_dflash_dyn_t1_gib
 
 def resolve_spec_mode(engine, requested='auto', dflash_factory=None, projected=None):
     """Resolve clean session-level spec_mode (auto/dflash/lookup/off)."""
-    req = str(requested or 'auto').strip().lower()
-    if req not in SPEC_MODES:
-        raise ValueError(f'unsupported spec_mode {requested!r}; expected one of {SPEC_MODES}')
-    if req != 'auto':
-        return req
-    if dflash_factory is None:
-        return 'lookup' if getattr(engine, 'lookup_engine', None) is not None or True else 'dflash'
-    threshold = float(os.environ.get('WELQ_SPEC_AUTO_LOOKUP_HEADROOM_GIB', str(SPEC_AUTO_LOOKUP_HEADROOM_GIB)) or SPEC_AUTO_LOOKUP_HEADROOM_GIB)
-    if projected is None:
-        projected = project_post_dflash_dyn_t1_gib(engine)
-    return 'lookup' if float(projected) < threshold else 'dflash'
+    return _shared_resolve(engine, requested, dflash_factory=dflash_factory,
+                           projected=projected, policy=NEMOCHONK_POLICY)
 
 
 class NemoChonkDFlashSession:
@@ -330,6 +277,7 @@ class NemoChonkDFlashSession:
                 'lookup' if lookup else 'off')
         else:
             requested = str(spec_mode).strip().lower()
+        requested = normalize_spec_mode(requested)
         if requested not in SPEC_MODES:
             raise ValueError(f'unsupported spec_mode {spec_mode!r}; expected one of {SPEC_MODES}')
         # Production tuned defaults: when unset, use the full 14.80 GiB
@@ -365,6 +313,12 @@ class NemoChonkDFlashSession:
         self._breakeven_enabled = os.environ.get('WELQ_DFLASH_BREAKEVEN', '1') != '0'
         self._breakeven_win = max(2, int(os.environ.get('WELQ_DFLASH_BREAKEVEN_WIN', '12') or 12))
         self._breakeven_margin = float(os.environ.get('WELQ_DFLASH_BREAKEVEN_MARGIN', '1.15') or 1.15)
+        self._lookup_guard = LookupGuard(LookupLadderConfig(
+            strong_min=6, short_cap=3, fuzzy_min_anchor=self._fuzzy_min_anchor,
+            fuzzy_cap=3, confirm=self._lookup_confirm,
+            cooldown_steps=self._m8_cooldown_steps, fail_suppress=0,
+            efficiency_window=0, break_even_win=max(2, int(self._breakeven_win or 12)),
+            break_even_margin=float(self._breakeven_margin or 1.15)))
         self._dflash_hist = []
         self._m1_step_hist = []
         self._m1_step_ms = None
@@ -395,7 +349,7 @@ class NemoChonkDFlashSession:
         self.lookup = None
         _want_lookup = bool(lookup) or requested in ('lookup', 'auto')
         if _want_lookup:
-            from .lookup import LookupEngine
+            from welq.spec.lookup import LookupEngine
             _nsm_default = 3 if requested in ('lookup', 'auto') else 6
             _nsm = int(os.environ.get('WELQ_DFLASH_NSTRONG_MIN', str(_nsm_default)) or _nsm_default)
             self.lookup = lookup if isinstance(lookup, LookupEngine) else LookupEngine(
@@ -480,16 +434,13 @@ class NemoChonkDFlashSession:
         res = getattr(self, 'resolved_spec_mode', None)
         if res is None:
             res = getattr(self, 'spec_mode', None)
-        return dict(
-            requested_spec_mode=req,
-            resolved_spec_mode=res,
-            spec_mode_requested=req,
-            spec_mode=res,
+        return _shared_telemetry(
+            requested_spec_mode=req, resolved_spec_mode=res,
             raw_post_dflash_headroom_gib=float(getattr(self, 'raw_post_dflash_headroom_gib', 0.0)),
-            projected_post_dflash_t1_gib=float(getattr(self, 'projected_post_dflash_t1_gib', 0.0)),
             lookup_enabled=bool(getattr(self, 'lookup', None) is not None),
             dflash_loaded=bool(getattr(self, 'dflash', None) is not None),
-        )
+            lookup_stats=(self.lookup.stats() if getattr(self, 'lookup', None) is not None else None),
+            projected_post_dflash_t1_gib=float(getattr(self, 'projected_post_dflash_t1_gib', 0.0)))
 
     def _prewarm_dflash_graphs(self):
         if self.dflash is None or not hasattr(self.dflash, 'prewarm_graph'):
@@ -584,6 +535,8 @@ class NemoChonkDFlashSession:
         return True
 
     def _reset_guard_state(self):
+        if hasattr(self, '_lookup_guard'):
+            self._lookup_guard.reset()
         self._m8_cooldown_left = 0
         self._lookup_confirmed = False
         self._dflash_hist = []
@@ -626,7 +579,7 @@ class NemoChonkDFlashSession:
         if hasattr(self, '_initial_base_draft'):
             self.base_draft = self._initial_base_draft
         if self.lookup is not None:
-            from .lookup import LookupEngine
+            from welq.spec.lookup import LookupEngine
             _nsm_default = 3 if getattr(self, 'spec_mode', 'dflash') == 'lookup' else 6
             nsm_env = int(os.environ.get('WELQ_DFLASH_NSTRONG_MIN', str(_nsm_default)) or _nsm_default)
             self.lookup = LookupEngine(
@@ -756,28 +709,13 @@ class NemoChonkDFlashSession:
                             or getattr(self, 'spec_mode', '') == 'lookup')
                 and self.dflash is None and self.lookup is not None
                 and os.environ.get('WELQ_DFLASH_FUZZY', '1') == '1'):
-            # Edit-tolerant suffix lookup: if the exact suffix including pending
-            # fails (e.g. one substituted digit in repeated code), match the
-            # suffix BEFORE pending and skip the prompt's substituted token.
-            # exp160: require a longer exact anchor and never burst straight to
-            # M=8 from a fuzzy match (drafts stay point-mass target-verified).
-            try:
-                seq = self.lookup._seq
-                rr = self.lookup.matcher.query_raw(seq, int(mk) + 1)
-            except Exception:
-                rr = None
-            fuzzy_anchor = max(3, int(getattr(self, '_fuzzy_min_anchor', 3) or 3))
-            if rr is not None:
-                toks, mlen = rr
-                if int(mlen) >= fuzzy_anchor and len(toks) >= 2:
-                    fz = [int(x) for x in toks[1:1 + int(mk)]]
-                    if fz:
-                        from .lookup import LookupInfo
-                        self.lookup.last_info = dict(
-                            n=int(mlen), cont=len(fz) + 1, strength='strong',
-                            fused='lookup', k=int(mk), tokens=list(fz), fuzzy=True)
-                        li = LookupInfo(tokens=list(fz), matched=int(mlen),
-                                        strength='strong', fused='lookup', width=len(fz))
+            # Edit-tolerant suffix fallback delegated to shared LookupGuard.
+            guard = getattr(self, '_lookup_guard', None)
+            if guard is None:
+                guard = LookupGuard(LookupLadderConfig(
+                    fuzzy_min_anchor=max(3, int(getattr(self, '_fuzzy_min_anchor', 6) or 6))))
+                self._lookup_guard = guard
+            li, _fz_info = guard.fuzzy_probe(self.lookup, pending, mk, enabled=True)
         info = self.lookup.last_info or {}
         matched = int(info.get('n', 0) or 0)
         strength = getattr(li, 'strength', None) if li is not None else None
@@ -1131,17 +1069,14 @@ class NemoChonkDFlashSession:
         # exp160: update Lookup confirmation/cooldown and the rolling M=1 guard.
         confirm_mode = bool(getattr(self, '_lookup_confirm', False))
         if confirm_mode:
-            if int(getattr(self, '_m8_cooldown_left', 0) or 0) > 0:
-                self._m8_cooldown_left = int(self._m8_cooldown_left) - 1
-            is_lk = suffix_source in ('lookup', 'agree')
-            if is_lk and int(drafted) > 0:
-                if int(acc) >= int(drafted):
-                    self._lookup_confirmed = True
-                elif int(drafted) >= 7 and int(acc) <= 1:
-                    self._lookup_confirmed = False
-                    self._m8_cooldown_left = int(getattr(self, '_m8_cooldown_steps', 8) or 0)
-                elif int(acc) == 0:
-                    self._lookup_confirmed = False
+            g = self._lookup_guard
+            g.confirmed = bool(getattr(self, '_lookup_confirmed', False))
+            g.m8_cooldown_left = int(getattr(self, '_m8_cooldown_left', 0) or 0)
+            g.update_round(suffix_source, int(acc), int(drafted), emitted=len(emitted),
+                           step_ms=float(rec.get('step_ms', 0.0) or 0.0), m1_step_ms=None,
+                           confirm_mode=True, fail_suppress=0, efficiency_window=0)
+            self._lookup_confirmed = bool(g.confirmed)
+            self._m8_cooldown_left = int(g.m8_cooldown_left)
         if hasattr(self, '_dflash_hist'):
             self._update_guard(rec, suffix_source, int(acc), int(drafted), len(emitted))
         self._after_round_regime()

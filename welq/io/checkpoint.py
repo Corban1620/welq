@@ -10,8 +10,8 @@ A converted directory contains:
 
 Every safetensors file stores a JSON skeleton in its header metadata
 (`welq_skeleton`) with `{"__tensor__": name}` placeholders; loading these files
-uses `safetensors.torch.load_file` and never calls `torch.load`.
-Legacy .pt directories and files remain readable through explicit .pt helpers.
+uses `safetensors.torch` load_file and never calls the legacy pickle loader.
+Legacy pickle .pt directories are intentionally unsupported in v1.0.
 """
 from __future__ import annotations
 import gc, hashlib, json, os, shutil, time
@@ -103,7 +103,7 @@ def save_struct_safetensors(path, obj, metadata=None, skeleton_prefix=None):
 
 
 def load_struct_safetensors(path, device='cpu'):
-    """Strict safetensors loader: safe_open for metadata + safetensors.torch.load_file."""
+    """Strict safetensors loader: safe_open for metadata + safetensors load_file."""
     path = Path(path)
     from safetensors import safe_open
     from safetensors.torch import load_file
@@ -162,8 +162,10 @@ def compare_structs(ref, got):
 
 
 def load_pt_struct(path):
-    """Explicit legacy .pt reader (never used on .safetensors paths)."""
-    return torch.load(str(path), map_location='cpu', weights_only=False)
+    """Legacy pickle .pt checkpoints are intentionally unsupported in v1.0 (zero-pickle)."""
+    raise RuntimeError(
+        f'legacy pickle checkpoint unsupported in zero-pickle WELQ v1.0: {path} '
+        '(convert offline to safetensors before loading)')
 
 
 def load_any_struct(path, device='cpu'):

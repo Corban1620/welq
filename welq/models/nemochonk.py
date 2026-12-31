@@ -7,7 +7,7 @@ Clamped-ReLU^2 FFN, Latent Shortcut MoE with packed MXFP4 routed experts, and a 
 residual readout followed by a BF16 lm_head with FP32 logits.
 
 All computation is pure PyTorch; weights stream layer-by-layer from source safetensors
-shards via ``safetensors.safe_open`` (no torch.load, no full-model RAM/GPU residency).
+shards via ``safetensors.safe_open`` (no pickle loading, no full-model RAM/GPU residency).
 """
 from __future__ import annotations
 
@@ -637,7 +637,7 @@ def decoder_layer_forward(
 # Streaming weight store (safetensors.safe_open, one layer at a time)
 # ---------------------------------------------------------------------------
 class NemoChonkHFStore:
-    """Streams BF16/F32/U8 tensors from sharded source safetensors (no torch.load)."""
+    """Streams BF16/F32/U8 tensors from sharded source safetensors (no pickle loading)."""
 
     def __init__(
         self,

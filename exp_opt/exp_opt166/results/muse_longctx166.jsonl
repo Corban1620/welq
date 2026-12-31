@@ -1,0 +1,6 @@
+{"fallback_rounds": 0, "kind": "longctx_parity165", "lookup_rounds": 0, "match": 64, "mode": "dflash_m16_staged", "pass_exact": true, "prompt_tokens": 2048, "rounds": 14, "staged_rounds": 14, "start_pos": 2048, "target_tokens": 64, "tau": 4.571, "wall_s": 1.252}
+{"fallback_rounds": 0, "kind": "longctx_parity165", "lookup_rounds": 0, "match": 64, "mode": "dflash_m16_native", "pass_exact": true, "prompt_tokens": 2048, "rounds": 14, "staged_rounds": 0, "start_pos": 2048, "target_tokens": 64, "tau": 4.571, "wall_s": 1.269}
+{"fallback_rounds": 0, "kind": "longctx_parity165", "lookup_rounds": 12, "match": 64, "mode": "auto", "pass_exact": true, "prompt_tokens": 2048, "rounds": 17, "staged_rounds": 5, "start_pos": 2048, "target_tokens": 64, "tau": 3.765, "wall_s": 0.834}
+{"fallback_rounds": 9, "kind": "longctx_parity165", "lookup_rounds": 12, "match": 64, "mode": "lookup", "pass_exact": true, "prompt_tokens": 2048, "rounds": 21, "staged_rounds": 0, "start_pos": 2048, "target_tokens": 64, "tau": 3.048, "wall_s": 0.671}
+{"fallback_rounds": 0, "kind": "longctx_parity165", "lookup_rounds": 0, "match": 64, "mode": "dflash_m8", "pass_exact": true, "prompt_tokens": 2048, "rounds": 15, "staged_rounds": 0, "start_pos": 2048, "target_tokens": 64, "tau": 4.267, "wall_s": 0.904}
+{"kind": "longctx_summary165", "pass_all": true}

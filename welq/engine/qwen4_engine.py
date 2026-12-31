@@ -411,7 +411,7 @@ class Qwen4Engine:
         if self.safe_format:
             fixed = self._non_layer_cache['fixed_text']['tensors']
         else:
-            fixed = torch.load(str(self.ckpt_dir / 'fixed_text.pt'), map_location='cpu', weights_only=False)['tensors']
+            raise RuntimeError('legacy pickle .pt checkpoint unsupported; use a safetensors WELQ checkpoint')
         self.fixed = {
             'norm': fixed['hc_norm.weight'].to(dev).contiguous(),
             'down': fixed['input_mix_weight_down.weight'].to(dev).contiguous(),
@@ -456,7 +456,7 @@ class Qwen4Engine:
             if self.safe_format:
                 ld = load_struct_safetensors(self.ckpt_dir / f'layer_{L:02d}.safetensors')
             else:
-                ld = torch.load(str(self.ckpt_dir / f'layer_{L:02d}.pt'), map_location='cpu', weights_only=False)
+                raise RuntimeError('legacy pickle .pt checkpoint unsupported; use a safetensors WELQ checkpoint')
             ltb = int((ld.get('meta') or {}).get('tb_mode', 0))
             if self.tb_mode is None: self.tb_mode = ltb
             else: assert self.tb_mode == ltb, (L, self.tb_mode, ltb)

@@ -180,8 +180,12 @@ class NemoChonkServer:
         lookup_on = (self.sess is not None and getattr(self.sess, 'lookup', None) is not None) \
             or (self.eng.lookup_engine is not None)
         dflash_loaded = bool(self.sess is not None and getattr(self.sess, 'dflash', None) is not None)
+        try:
+            from welq import __version__ as _ver
+        except Exception:
+            _ver = '1.0.0'
         return dict(
-            status='ok', model_family='nemochonk', family='nemochonk',
+            status='ok', model_family='nemochonk', family='nemochonk', version=str(_ver),
             checkpoint=str(self.args.checkpoint), model=self.model_id,
             kv_dtype=self.args.kv_dtype, max_ctx=int(self.args.max_ctx),
             offload_mode=self.eng.offload_mode,

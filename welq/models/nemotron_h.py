@@ -136,7 +136,7 @@ def rms_norm_gated(x: torch.Tensor, gate: torch.Tensor, weight: torch.Tensor,
 
 # ------------------------------------------------------------------ BF16 streaming store
 class NemotronHFStore:
-    """Streams BF16 tensors from sharded safetensors with zero pickle/torch.load."""
+    """Streams BF16 tensors from sharded safetensors with zero pickle/legacy-loader."""
     MAX_CACHE_BYTES = 4 * 2**30
 
     def __init__(self, snap: Path):

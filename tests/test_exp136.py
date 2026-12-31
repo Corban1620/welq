@@ -62,7 +62,9 @@ def test_prefill_chunk256_vs_chunk512_equivalence_gpu():
     from welq.cli import _ensure_tokenizer_deps
     _ensure_tokenizer_deps()
     md = resolve_model_dir(None)
-    ck = ROOT / FORBIDDEN / (FORBIDDEN + '127') / 'work' / 'welq_qwen4_35b_16gb_v127'
+    ck = ROOT / FORBIDDEN / (FORBIDDEN + '149') / 'work' / 'ckpt' / 'welq_qwen4_35b_2.25bpw_ultra'
+    if not ck.exists():
+        pytest.skip('zero-pickle Qwen4 safetensors checkpoint not available')
     eng = Qwen4Engine(str(ck), max_ctx=8192, kv_dtype='fp32', verbose=False, model_dir=str(md))
     ids = [(i * 37 + 11) % 200000 for i in range(128)]
     eng.reset_state(); torch.cuda.synchronize()

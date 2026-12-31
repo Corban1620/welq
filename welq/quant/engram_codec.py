@@ -85,10 +85,12 @@ class NF4Codec:
         self._levels_np = self.levels_f16.float().numpy()
         self.bounds = ((self.levels[:-1] + self.levels[1:]) * 0.5).contiguous()
     def save_lut(self, path):
-        torch.save(dict(levels_f16=self.levels_f16), str(path))
+        from safetensors.torch import save_file
+        save_file({'levels_f16': self.levels_f16.contiguous()}, str(path))
     @staticmethod
     def load_lut(path, device='cuda:0'):
-        d = torch.load(str(path), weights_only=False)
+        from safetensors.torch import load_file
+        d = load_file(str(path), device='cpu')
         return NF4Codec(d['levels_f16'], device=device)
     def _nearest(self, v):
         # nearest level among16 via 15 mid-point thresholds
@@ -208,10 +210,12 @@ class Sym4Codec:
         self.neg_half_norm2_half = (-0.5 * self.cent_norm2).to(torch.float16).contiguous()
         self._cent_cpu = self.cent_f16.float()
     def save_lut(self, path):
-        torch.save(dict(centroids_f16=self.cent_f16), str(path))
+        from safetensors.torch import save_file
+        save_file({'centroids_f16': self.cent_f16.contiguous()}, str(path))
     @staticmethod
     def load_lut(path, device='cuda:0'):
-        d = torch.load(str(path), weights_only=False)
+        from safetensors.torch import load_file
+        d = load_file(str(path), device='cpu')
         return Sym4Codec(d['centroids_f16'], device=device)
     def _nearest_groups(self, z_flat, chunk=32768, center_block=4096):
         """z_flat [G,4] float32 -> nearest centroid index [G] (fp16 GEMM, bounded memory)."""
@@ -297,10 +301,12 @@ class V2L4Codec:
         emit, lut = make_emit(8, 4, n_lut)
         return V2L4Codec(torch.from_numpy(emit))
     def save_lut(self, path):
-        torch.save(dict(emit_f16=self.emit_f16), str(path))
+        from safetensors.torch import save_file
+        save_file({'emit_f16': self.emit_f16.contiguous()}, str(path))
     @staticmethod
     def load_lut(path, device='cuda:0'):
-        d = torch.load(str(path), weights_only=False)
+        from safetensors.torch import load_file
+        d = load_file(str(path), device='cpu')
         return V2L4Codec(d['emit_f16'].float(), device=device)
     @torch.no_grad()
     def encode_rows(self, x_rows: torch.Tensor, batch=512, refine=0):

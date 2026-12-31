@@ -1,12 +1,12 @@
-"""Command-line entrypoint for the native Qwen4 WELQ engine.
+"""Unified WELQ v1.0 CLI: NemoChonk, Cascade-3, Muse-Glimmer and Qwen4 families.
 
-Subcommands:
-  welq run   --checkpoint <ckpt_dir> --prompt "..." [--kv-dtype int4] [--mtp]
-  welq bench --checkpoint <ckpt_dir> --prompt "..."     (run + warmed benchmark)
-  welq chat  --checkpoint <ckpt_dir>                    (interactive prompt loop)
-  welq serve --checkpoint <ckpt_dir>                    (OpenAI-compatible server)
-
-Legacy `python -m welq.cli --checkpoint ...` (no subcommand) maps to `run`.
+Subcommands (positional or --checkpoint):
+  welq run   <ckpt> --prompt "..."
+  welq bench <ckpt> --prompt "..."
+  welq chat  <ckpt>
+  welq serve <ckpt> [--spec-mode auto|dflash|lookup|off]
+  welq info  <ckpt> [--json]
+  welq convert --src <dir> --dst <dir>  (zero-pickle safetensors pipeline; legacy .pt is rejected)
 """
 from __future__ import annotations
 import os
@@ -83,7 +83,7 @@ def _add_engine_args(ap, include_prompt=True, include_bench=False):
     ap.add_argument('--suffix-draft', action=argparse.BooleanOptionalAction, default=True,
                     help='Enable zero-VRAM suffix-lookup hybrid drafter')
     ap.add_argument('--spec-mode', choices=['mtp', 'dflash2', 'dmtp', 'dspine2', 'auto', 'dflash', 'lookup', 'off'], default=None,
-                    help='Speculative mode: Qwen mtp/dflash2/dmtp/dspine2; Muse/NemoChonk auto/dflash/lookup/off (legacy dflash2/dmtp aliases)')
+                    help='Speculative mode: auto/dflash/lookup/off for NemoChonk/Cascade-3/Muse (legacy dflash2/dmtp aliases); Qwen mtp/dflash2/dmtp/dspine2')
     ap.add_argument('--dflash2', action='store_true', help='Shorthand for --spec-mode dflash2')
     ap.add_argument('--dflash2-path', default=None,
                     help='DFlash-2 directory (default: $WELQ_DFLASH2_PATH or exp137 work/dflash2)')
@@ -587,7 +587,7 @@ def main(argv=None):
         return 0
     if not argv or argv[0] in ('-h', '--help'):
         ap = argparse.ArgumentParser(
-            prog='welq', description='WELQ v1.0 native inference engine CLI (NemoChonk/Qwen4/Muse/Cascade)',
+            prog='welq', description='WELQ v1.0 unified native inference engine CLI (NemoChonk/Cascade-3/Muse-Glimmer/Qwen4)',
             epilog='Subcommands: welq run | bench | chat | serve | info | convert | pull | quantize')
         ap.add_argument('subcommand', choices=['run', 'bench', 'chat', 'serve', 'info', 'convert', 'pull', 'quantize'],
                         help='run=decode, bench=decode+benchmark, chat=interactive, serve=OpenAI server, info=checkpoint metadata, convert=pt->safetensors, pull=HF download, quantize=WELQ QUANTIZER V2')
@@ -600,6 +600,11 @@ def main(argv=None):
         raise SystemExit(f"unknown command {argv[0]!r}; choose from run, bench, chat, serve, info, convert, pull, quantize")
     else:
         cmd = 'run'; rest = argv
+    # zero-config positional checkpoint: `welq run|bench|chat|serve <ckpt> [flags]`
+    if cmd in ('run', 'bench', 'chat', 'serve') and rest:
+        has_ck = any(a == '--checkpoint' or a.startswith('--checkpoint=') for a in rest)
+        if not has_ck and not rest[0].startswith('-') and Path(rest[0]).exists():
+            rest = ['--checkpoint', rest[0]] + rest[1:]
     if cmd == 'info':
         ap = argparse.ArgumentParser(
             prog='welq info', description='Inspect a WELQ checkpoint directory without loading weights')
@@ -623,7 +628,11 @@ def main(argv=None):
                 fam = None
             if fam == 'nemotron_h':
                 from welq.engine.nemotron_cli import run_main, serve_main
-                return serve_main(rest) if cmd == 'serve' else run_main(rest)
+                if cmd == 'serve':
+                    return serve_main(rest)
+                if cmd == 'bench' and '--bench' not in rest:
+                    rest = list(rest) + ['--bench']
+                return run_main(rest)
             if fam == 'nemochonk':
                 from welq.engine.nemochonk_cli import run_main, serve_main
                 if cmd == 'serve':

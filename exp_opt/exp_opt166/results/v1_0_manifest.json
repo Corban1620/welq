@@ -1,0 +1,1180 @@
+{
+  "checks": {
+    "all_checksums_ok": true,
+    "zero_pickle_checkpoints": true
+  },
+  "disk_free_gib": 288.6241,
+  "families": {
+    "cascade3": {
+      "tiers": {
+        "2.0": {
+          "bit_error_max": 0.0,
+          "buckets": {
+            "embed_tokens": 704643072,
+            "final_norm": 5376,
+            "lm_head": 176428292,
+            "text_all_excl_vision": 8923007800,
+            "text_layers": 8041931060
+          },
+          "ceilings": {
+            "embed_tokens": 704643072,
+            "final_norm": 5376,
+            "lm_head": 176428292,
+            "text_layers": 8042636496,
+            "total": 8923713236
+          },
+          "checksum_verification_status": "PASS",
+          "disk_bytes": 8946370807,
+          "family": "nemotron_h",
+          "file_count": 64,
+          "format": "welq_nemotron_cascade3_ultra_v151",
+          "metadata_sha256": {
+            "SHA256SUMS": {
+              "bytes": 5567,
+              "sha256": "944b086143cfccbd68a5c0e47cce20e693f1c75dbf5485fdf74c81c43fce3736"
+            },
+            "welq_config.json": {
+              "bytes": 2447629,
+              "sha256": "dc7a5e838075f8bf619512033b02cb077189d3cb1f287288c280abfcd634216e"
+            }
+          },
+          "n_layers": 52,
+          "path": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt151/work/ckpt/welq_nemotron_cascade3_30b_2.0bpw",
+          "repack_checks": 5934,
+          "repo_relative": "exp_opt/exp_opt151/work/ckpt/welq_nemotron_cascade3_30b_2.0bpw",
+          "sha256sums_entries": 63,
+          "sha256sums_ok": true,
+          "sha256sums_verified": 63,
+          "slack_bytes": {
+            "max": 705436,
+            "text_layers": 705436,
+            "total": 705436
+          },
+          "text_bytes": 8923007800,
+          "text_ceiling": 8923713236,
+          "text_slack": 705436,
+          "tier": "2.0",
+          "zero_pickle": true,
+          "zero_sidecars": true
+        },
+        "2.25": {
+          "bit_error_max": 0.0,
+          "buckets": {
+            "embed_tokens": 704643072,
+            "final_norm": 5376,
+            "lm_head": 176428292,
+            "text_all_excl_vision": 9919879480,
+            "text_layers": 9038802740
+          },
+          "ceilings": {
+            "embed_tokens": 704643072,
+            "final_norm": 5376,
+            "lm_head": 176428292,
+            "text_layers": 9038884560,
+            "total": 9919961300
+          },
+          "checksum_verification_status": "PASS",
+          "disk_bytes": 9943243886,
+          "family": "nemotron_h",
+          "file_count": 64,
+          "format": "welq_nemotron_cascade3_ultra_v151",
+          "metadata_sha256": {
+            "SHA256SUMS": {
+              "bytes": 5567,
+              "sha256": "4947aaae39a17587cf97ccb29044182423a930e13cb5e71b5b99ca9b33cfca60"
+            },
+            "welq_config.json": {
+              "bytes": 2449220,
+              "sha256": "c010b6ed76a198e11cdc4480d20817c217bbacf9d3c9bb77ec308b39455905fd"
+            }
+          },
+          "n_layers": 52,
+          "path": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt151/work/ckpt/welq_nemotron_cascade3_30b_2.25bpw",
+          "repack_checks": 5934,
+          "repo_relative": "exp_opt/exp_opt151/work/ckpt/welq_nemotron_cascade3_30b_2.25bpw",
+          "sha256sums_entries": 63,
+          "sha256sums_ok": true,
+          "sha256sums_verified": 63,
+          "slack_bytes": {
+            "max": 81820,
+            "text_layers": 81820,
+            "total": 81820
+          },
+          "text_bytes": 9919879480,
+          "text_ceiling": 9919961300,
+          "text_slack": 81820,
+          "tier": "2.25",
+          "zero_pickle": true,
+          "zero_sidecars": true
+        },
+        "2.5": {
+          "bit_error_max": 0.0,
+          "buckets": {
+            "embed_tokens": 704643072,
+            "final_norm": 5376,
+            "lm_head": 176428292,
+            "text_all_excl_vision": 10916150300,
+            "text_layers": 10035073560
+          },
+          "ceilings": {
+            "embed_tokens": 704643072,
+            "final_norm": 5376,
+            "lm_head": 176428292,
+            "text_layers": 10035132624,
+            "total": 10916209364
+          },
+          "checksum_verification_status": "PASS",
+          "disk_bytes": 10939511904,
+          "family": "nemotron_h",
+          "file_count": 64,
+          "format": "welq_nemotron_cascade3_ultra_v151",
+          "metadata_sha256": {
+            "SHA256SUMS": {
+              "bytes": 5567,
+              "sha256": "d75b1255fef92fd2f3736604f23729a8bb517a2684572bbd1189f87015eff085"
+            },
+            "welq_config.json": {
+              "bytes": 2450178,
+              "sha256": "0837477821fc9d0844f06ec9c74e303164f0e5876cc6ccc8c7935bce58c2df0d"
+            }
+          },
+          "n_layers": 52,
+          "path": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt151/work/ckpt/welq_nemotron_cascade3_30b_2.5bpw",
+          "repack_checks": 5927,
+          "repo_relative": "exp_opt/exp_opt151/work/ckpt/welq_nemotron_cascade3_30b_2.5bpw",
+          "sha256sums_entries": 63,
+          "sha256sums_ok": true,
+          "sha256sums_verified": 63,
+          "slack_bytes": {
+            "max": 59064,
+            "text_layers": 59064,
+            "total": 59064
+          },
+          "text_bytes": 10916150300,
+          "text_ceiling": 10916209364,
+          "text_slack": 59064,
+          "tier": "2.5",
+          "zero_pickle": true,
+          "zero_sidecars": true
+        }
+      }
+    },
+    "muse_glimmer": {
+      "assistant_4_0": {
+        "checksum_verification_status": "PASS",
+        "family": "muse_glimmer_dense",
+        "file_bytes": 1547521236,
+        "md5": "cf64da3797e73cd8ed185b80fb997e71",
+        "metadata_sha256": {},
+        "path": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt138/work/welq_muse_assistant_4bpw/muse_assistant_welq.safetensors",
+        "repo_relative": "exp_opt/exp_opt138/work/welq_muse_assistant_4bpw/muse_assistant_welq.safetensors",
+        "role": "assistant_dflash2",
+        "sha256": "b8d7a90a5816f93a420693e8d64bd26517a242162fb3f0fbf919447d4ee0ad0c",
+        "tier": "4.0"
+      },
+      "tier_2_5": {
+        "bit_error_max": 0.0,
+        "buckets": {
+          "byte_gates": {
+            "embed_tokens_pass": true,
+            "lm_head_pass": true,
+            "text_layers_incl_final_pass": true,
+            "text_layers_pass": true,
+            "text_linear_matrices_pass": true
+          },
+          "honkware_ceilings": {
+            "embed_tokens": 2689662976,
+            "lm_head": 1009360644,
+            "text_final_norm": 13312,
+            "text_layers": 7879534208,
+            "text_layers_incl_final_norm": 7879547520,
+            "text_linear_matrices": 7876765312
+          },
+          "text_bytes": 11577705728
+        },
+        "checksum_verification_status": "PASS",
+        "disk_bytes": 11606412987,
+        "family": "muse_glimmer_dense",
+        "file_count": 62,
+        "format": "welq_muse_safetensors_v1",
+        "metadata_sha256": {
+          "SHA256SUMS": {
+            "bytes": 4786,
+            "sha256": "0d337fd0fe15133e473bddee086e529fc25f18861a56c8851e6e9ad26f41d3cb"
+          },
+          "welq_config.json": {
+            "bytes": 17267,
+            "sha256": "f2a8179ecfaf09bba777c51f17591aedc05c881dd649c074261c7ba106f4c75b"
+          }
+        },
+        "n_layers": 52,
+        "path": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt138/work/welq_muse_glimmer_30b_2.5bpw",
+        "repack_checks": 416,
+        "repo_relative": "exp_opt/exp_opt138/work/welq_muse_glimmer_30b_2.5bpw",
+        "sha256sums_entries": 55,
+        "sha256sums_ok": true,
+        "sha256sums_verified": 55,
+        "text_bytes": 11577705728,
+        "text_ceiling": 11578571140,
+        "tier": "2.5"
+      }
+    },
+    "nemochonk": {
+      "dflash2_int8": {
+        "checksum_verification_status": "PASS",
+        "config_recorded_sha256": "6e0eab3488a4ed57792514d94d1fcd42cc9cc2f38570e840f08512dacadef1a1",
+        "config_sha256": "dba14d1f62acb78ee098b718f74e0244ee178e0bc0be7c5681455b629345b27d",
+        "family": "nemochonk",
+        "format": "welq-dflash2-int8-row",
+        "model_bytes": 972815744,
+        "model_file": "model_int8.safetensors",
+        "model_md5": "1c0a377f74a7ca493f8ddba21bfc9e73",
+        "model_sha256": "6e0eab3488a4ed57792514d94d1fcd42cc9cc2f38570e840f08512dacadef1a1",
+        "path": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt153/work/welq_nemochonk_dflash2_int8",
+        "read_only": true,
+        "repo_relative": "exp_opt/exp_opt153/work/welq_nemochonk_dflash2_int8",
+        "source": "TensorFold/NemoChonk-Nano-95B-A7B-DFlash2"
+      },
+      "frozen_v146": {
+        "buckets": {
+          "embed_tokens": 1610612736,
+          "lm_head": 604504064,
+          "text_final": 6150,
+          "text_layers": 25927705868
+        },
+        "checksum_verification_status": "READ_ONLY_METADATA_VERIFIED",
+        "family": "nemochonk",
+        "metadata_sha256": {
+          "chat_template.jinja": {
+            "bytes": 3117,
+            "sha256": "e4e23e1b23855c04f60e1b70371cf91e6d1f925e7e720b816a5df4ec5bcbf093"
+          },
+          "config.json": {
+            "bytes": 3408,
+            "sha256": "3fd9a94bfee93cfed66adb442b2913a5d5e63e38f86b3abd17476aa395ce4ef6"
+          },
+          "tokenizer.json": {
+            "bytes": 22176222,
+            "sha256": "d1a79d6979bfe8037c6ef5cb42812ce9e0740261cdcdcd3e42e6e0d7d81547e3"
+          },
+          "tokenizer_config.json": {
+            "bytes": 237,
+            "sha256": "2d171e0b4de9e8064a80bd6a4e3b50e419d32dff0bc2b1a84581bfda941e9347"
+          },
+          "welq_config.json": {
+            "bytes": 9156,
+            "sha256": "fad412a3667d8f8ec4ea6460b8ce18f5122bf1ed8c23509cd0d0012ac904aaf4"
+          }
+        },
+        "n_layers": 40,
+        "path": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt146/work/welq_nemochonk_v146",
+        "reference": "v146",
+        "repo_relative": "exp_opt/exp_opt146/work/welq_nemochonk_v146",
+        "text_bytes": 28142828818,
+        "text_ceiling": 28162207394,
+        "text_slack": 19378576
+      },
+      "tiers": {
+        "2.50": {
+          "buckets": {
+            "embed_tokens": 1610612736,
+            "lm_head": 805830656,
+            "text_final": 6150,
+            "text_layers": 28585685432
+          },
+          "checksum_verification_status": "PASS",
+          "disk_bytes": 31058408215,
+          "family": "nemochonk",
+          "file_count": 53,
+          "format": "nemochonk_layer146",
+          "metadata_sha256": {
+            "SHA256SUMS": {
+              "bytes": 4414,
+              "sha256": "4646d243ed150dec0004335c34229f36b2aadb01f56da888ee2ffbb4001be664"
+            },
+            "chat_template.jinja": {
+              "bytes": 3117,
+              "sha256": "e4e23e1b23855c04f60e1b70371cf91e6d1f925e7e720b816a5df4ec5bcbf093"
+            },
+            "config.json": {
+              "bytes": 3408,
+              "sha256": "3fd9a94bfee93cfed66adb442b2913a5d5e63e38f86b3abd17476aa395ce4ef6"
+            },
+            "generation_config.json": {
+              "bytes": 168,
+              "sha256": "cb53cc295b30798eca63e152db641fd89ef51bc06908fb1d99327d1a90998906"
+            },
+            "tokenizer.json": {
+              "bytes": 22176222,
+              "sha256": "d1a79d6979bfe8037c6ef5cb42812ce9e0740261cdcdcd3e42e6e0d7d81547e3"
+            },
+            "tokenizer_config.json": {
+              "bytes": 237,
+              "sha256": "2d171e0b4de9e8064a80bd6a4e3b50e419d32dff0bc2b1a84581bfda941e9347"
+            },
+            "welq_config.json": {
+              "bytes": 18451,
+              "sha256": "0d8b8f326c29d0be4ab0257cf55a5dc2a09bd5a53004188b8cab655fe89a6dba"
+            }
+          },
+          "n_layers": 40,
+          "path": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt162/work/ckpt/welq_nemochonk_95b_2.50bpw",
+          "repo_relative": "exp_opt/exp_opt162/work/ckpt/welq_nemochonk_95b_2.50bpw",
+          "sha256sums_entries": 51,
+          "sha256sums_ok": true,
+          "sha256sums_verified": 51,
+          "text_bytes": 31002134974,
+          "text_ceiling": 31002202991,
+          "text_slack": 68017,
+          "tier": "2.50"
+        },
+        "2.80": {
+          "buckets": {
+            "embed_tokens": 1610612736,
+            "lm_head": 805830656,
+            "text_final": 6150,
+            "text_layers": 31967343032
+          },
+          "checksum_verification_status": "PASS",
+          "disk_bytes": 34440098139,
+          "family": "nemochonk",
+          "file_count": 53,
+          "format": "nemochonk_layer146",
+          "metadata_sha256": {
+            "SHA256SUMS": {
+              "bytes": 4414,
+              "sha256": "19a177d5f0af16c0ed7543ce914562732cf5dd08bbc500c4bd9a8daaea8f370b"
+            },
+            "chat_template.jinja": {
+              "bytes": 3117,
+              "sha256": "e4e23e1b23855c04f60e1b70371cf91e6d1f925e7e720b816a5df4ec5bcbf093"
+            },
+            "config.json": {
+              "bytes": 3408,
+              "sha256": "3fd9a94bfee93cfed66adb442b2913a5d5e63e38f86b3abd17476aa395ce4ef6"
+            },
+            "generation_config.json": {
+              "bytes": 168,
+              "sha256": "cb53cc295b30798eca63e152db641fd89ef51bc06908fb1d99327d1a90998906"
+            },
+            "tokenizer.json": {
+              "bytes": 22176222,
+              "sha256": "d1a79d6979bfe8037c6ef5cb42812ce9e0740261cdcdcd3e42e6e0d7d81547e3"
+            },
+            "tokenizer_config.json": {
+              "bytes": 237,
+              "sha256": "2d171e0b4de9e8064a80bd6a4e3b50e419d32dff0bc2b1a84581bfda941e9347"
+            },
+            "welq_config.json": {
+              "bytes": 19599,
+              "sha256": "bc19d97b94e117202da5771b5c99869f1fc65af164e4efafa67ccd096b9917c2"
+            }
+          },
+          "n_layers": 40,
+          "path": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt162/work/ckpt/welq_nemochonk_95b_2.80bpw",
+          "repo_relative": "exp_opt/exp_opt162/work/ckpt/welq_nemochonk_95b_2.80bpw",
+          "sha256sums_entries": 51,
+          "sha256sums_ok": true,
+          "sha256sums_verified": 51,
+          "text_bytes": 34383792574,
+          "text_ceiling": 34383875730,
+          "text_slack": 83156,
+          "tier": "2.80"
+        },
+        "3.00": {
+          "buckets": {
+            "embed_tokens": 1610612736,
+            "lm_head": 805830656,
+            "text_final": 6150,
+            "text_layers": 34422583736
+          },
+          "checksum_verification_status": "PASS",
+          "disk_bytes": 36895366763,
+          "family": "nemochonk",
+          "file_count": 53,
+          "format": "nemochonk_layer146",
+          "metadata_sha256": {
+            "SHA256SUMS": {
+              "bytes": 4414,
+              "sha256": "51a19236e3e61366607b14b8a8541d8a3603764b0370a15066fa53c96ab743e3"
+            },
+            "chat_template.jinja": {
+              "bytes": 3117,
+              "sha256": "e4e23e1b23855c04f60e1b70371cf91e6d1f925e7e720b816a5df4ec5bcbf093"
+            },
+            "config.json": {
+              "bytes": 3408,
+              "sha256": "3fd9a94bfee93cfed66adb442b2913a5d5e63e38f86b3abd17476aa395ce4ef6"
+            },
+            "generation_config.json": {
+              "bytes": 168,
+              "sha256": "cb53cc295b30798eca63e152db641fd89ef51bc06908fb1d99327d1a90998906"
+            },
+            "tokenizer.json": {
+              "bytes": 22176222,
+              "sha256": "d1a79d6979bfe8037c6ef5cb42812ce9e0740261cdcdcd3e42e6e0d7d81547e3"
+            },
+            "tokenizer_config.json": {
+              "bytes": 237,
+              "sha256": "2d171e0b4de9e8064a80bd6a4e3b50e419d32dff0bc2b1a84581bfda941e9347"
+            },
+            "welq_config.json": {
+              "bytes": 20535,
+              "sha256": "40b20a527f1d7f409b8cd239ea902dd267b2421b28363c5dc8d512124341ef7c"
+            }
+          },
+          "n_layers": 40,
+          "path": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt162/work/ckpt/welq_nemochonk_95b_3.00bpw",
+          "repo_relative": "exp_opt/exp_opt162/work/ckpt/welq_nemochonk_95b_3.00bpw",
+          "sha256sums_entries": 51,
+          "sha256sums_ok": true,
+          "sha256sums_verified": 51,
+          "text_bytes": 36839033278,
+          "text_ceiling": 36839048866,
+          "text_slack": 15588,
+          "tier": "3.00"
+        }
+      }
+    }
+  },
+  "gate_checks": {
+    "cascade": true,
+    "kernel_audit": true,
+    "manifest_checks": true,
+    "muse": true,
+    "nemo_auto_speed": true,
+    "nemo_core": true,
+    "nemo_explicit_300_dflash": true,
+    "nemo_parity": true,
+    "nemo_spec_peak": true,
+    "nemo_v146": true,
+    "protected": true,
+    "pytest": true,
+    "servers_cli": true,
+    "source_audit": true
+  },
+  "gate_pass_all": true,
+  "gates_file": "exp_opt/exp_opt166/results/gates166.json",
+  "gates_sha256": "e1d9785c14d3e892b8470150ea95d5982d90a6a07cd556c6938175f9bd508e00",
+  "gates_summary": {
+    "cascade": {
+      "pass_all": true,
+      "source_gve_pass": true
+    },
+    "kernel_audit": {
+      "pass_all": true,
+      "summary": {
+        "all_ok": true,
+        "files": 8,
+        "kind": "resource_global_summary165",
+        "n_functions": 1625,
+        "wall_s": 246.0,
+        "zero_spills_priv": true
+      }
+    },
+    "manifest_checks": {
+      "checks": {
+        "all_checksums_ok": true,
+        "zero_pickle_checkpoints": true
+      },
+      "disk_free_gib": 288.6241,
+      "pass_all": true
+    },
+    "muse": {
+      "copy_gate": {
+        "pass_": true,
+        "rows": {
+          "T0": {
+            "tau": 13.4,
+            "tok_s": 165.88,
+            "tok_s_req": 158.45
+          },
+          "T1.0": {
+            "tau": 6.6,
+            "tok_s": 114.09,
+            "tok_s_req": 110.63
+          }
+        }
+      },
+      "kv64k_pass": true,
+      "lossless_pass": true,
+      "mr_staged_pass": true,
+      "pass_all": true,
+      "real_gate": {
+        "pass_": true,
+        "rows": {
+          "T0:auto": {
+            "tau": 3.555,
+            "tok_s": 63.17,
+            "tok_s_req": 61.03
+          },
+          "T0:k0": {
+            "tau": 1.0,
+            "tok_s": 42.14,
+            "tok_s_req": 42.14
+          },
+          "T1.0:auto": {
+            "tau": 2.556,
+            "tok_s": 58.51,
+            "tok_s_req": 56.38
+          },
+          "T1.0:k0": {
+            "tau": 1.0,
+            "tok_s": 41.8,
+            "tok_s_req": 41.8
+          }
+        }
+      }
+    },
+    "nemo": {
+      "auto_gate": {
+        "2.50": {
+          "auto_canon": 65.514,
+          "auto_med": 65.077,
+          "k0_canon": 60.978,
+          "k0_med": 59.864,
+          "min_ratio": 1.0606,
+          "ratios": {
+            "canonical": 1.07439,
+            "seed42": 1.38469,
+            "seed43": 1.06274,
+            "seed44": 1.0606
+          },
+          "strict_canon": true,
+          "strict_med": true
+        },
+        "2.80": {
+          "auto_canon": 55.512,
+          "auto_med": 54.643,
+          "k0_canon": 52.386,
+          "k0_med": 51.181,
+          "min_ratio": 1.00504,
+          "ratios": {
+            "canonical": 1.05967,
+            "seed42": 1.32412,
+            "seed43": 1.02646,
+            "seed44": 1.00504
+          },
+          "strict_canon": true,
+          "strict_med": true
+        },
+        "3.00": {
+          "auto_canon": 48.622,
+          "auto_med": 48.17,
+          "k0_canon": 43.406,
+          "k0_med": 46.481,
+          "min_ratio": 1.00539,
+          "ratios": {
+            "canonical": 1.12017,
+            "seed42": 1.01996,
+            "seed43": 1.00539,
+            "seed44": 1.32631
+          },
+          "strict_canon": true,
+          "strict_med": true
+        }
+      },
+      "auto_speed_pass": true,
+      "bench_complete": true,
+      "core_pass": true,
+      "explicit_300_dflash": {
+        "condition": "canonical",
+        "copy_prefix": true,
+        "dflash_loaded": false,
+        "domain": "Code-Edit",
+        "kind": "nemo_dflash300_166",
+        "lookup_enabled": true,
+        "peak_reserved_gib": 14.5488,
+        "requested_spec_mode": "dflash",
+        "resolved_spec_mode": "dflash",
+        "t3_zero": true,
+        "tier": "3.00",
+        "tok_s_req": 151.34
+      },
+      "explicit_300_dflash_pass": true,
+      "parity_pass": true,
+      "spec_peak_max": 14.7402,
+      "spec_peak_pass": true,
+      "v146_pass": true
+    },
+    "protected": {
+      "pass_all": true,
+      "summary": {
+        "all_ok": true,
+        "all_unchanged": true,
+        "dflash_extra_ok": true,
+        "dflash_metadata_ok": true,
+        "exp162_ckpts_ok": true,
+        "kind": "protected_summary163",
+        "tags": 19,
+        "v146_metadata_ok": true,
+        "wall_s": 107.66
+      }
+    },
+    "pytest": {
+      "pass_all": true,
+      "summary": {
+        "failed": 0,
+        "kind": "pytest166",
+        "pass_all": true,
+        "passed": 195,
+        "rc": 0,
+        "skipped": 3,
+        "tail": [
+          "........................................................................ [ 36%]",
+          ".........................................................s...s.......... [ 72%]",
+          ".................................s....................                   [100%]",
+          "195 passed, 3 skipped in 35.25s",
+          ""
+        ],
+        "wall_s": 36.4
+      }
+    },
+    "servers_cli": {
+      "cli_pass": true,
+      "n_bench": 3,
+      "n_info": 7,
+      "n_run": 3,
+      "n_servers": 3,
+      "pass_all": true
+    },
+    "source_audit": {
+      "pass_all": true,
+      "summary": {
+        "active_hip_streams": 2,
+        "disk_free_gib": 288.5962,
+        "disk_free_over_280gib": true,
+        "exp_runtime_loaded": [],
+        "forbidden_imports": [],
+        "forbidden_imports_or_syspath": 0,
+        "import_errors": [],
+        "import_ok": true,
+        "kernel_audit_source_sha256": {
+          "gemv_col256_l10": "a36726cc1b00e5d342bbb0da9ae89361622c05e009435e625df42d9a3efa1826",
+          "gemv_col256_l7": "a36726cc1b00e5d342bbb0da9ae89361622c05e009435e625df42d9a3efa1826",
+          "muse_decode": "80409e1897f783d611aa955c07d78431178b636db64a873bc0f7014ef19161da",
+          "muse_mr": "c218dbd060d412e5c0fcece5a8a4b2ae0b9ac639f5d6eabc38afc0a2a385462b",
+          "muse_wmma": "daf58658c8cb0911792bebf95a890a9d69fd23e6338216ab0469142c5c1ac64b",
+          "nemochonk_decode": "1102c7276c04b00e08c268b7cbf807589dd250b6e7c4da6c5039f89b0313f140",
+          "nemotron_decode151": "8b8f2906b2176088b88741bf626f3fd52378d15bff602f70d32ed19620a5092a",
+          "viterbi_col256_151": "ef46e627c11ba7e61bb37e928e903253312126ae2e1abfbfce9069be3a2b07e6"
+        },
+        "kernel_audit_source_unchanged": true,
+        "kernel_audit_summary": {
+          "files": 8,
+          "n_functions": 1625,
+          "zero_spills_priv": true
+        },
+        "kind": "source_audit166",
+        "malloc_arena_max": "1",
+        "n_files": 138,
+        "n_scripts": 10,
+        "pass_all": true,
+        "pt_files": [],
+        "safe_loader_zero_torch_load": true,
+        "script_guard_missing": [],
+        "spec_stream_sites": [],
+        "stale_rejected_ckpt_refs": [],
+        "stream_construction_sites": 20,
+        "streams_le_2": true,
+        "syspath_hits": [],
+        "torch_load_calls": [],
+        "torch_save_calls": [],
+        "xseg_hits": [],
+        "zero_exp_runtime_loaded": true,
+        "zero_forbidden": true,
+        "zero_pt_files": true,
+        "zero_stale": true,
+        "zero_torch_load": true,
+        "zero_torch_save": true,
+        "zero_xseg": true
+      }
+    }
+  },
+  "generated_utc": "2026-12-31T05:14:56Z",
+  "git_head_at_generation": "ab4302bf830bae203ab6245b1f0e0d80a444c945b287d37a511c57ef7fb1f428",
+  "hardware": {
+    "gpu": "AMD Radeon RX 9070 XT (gfx1201, 16 GB)",
+    "gpu_arch": "gfx1201",
+    "host_ram_gb": 32,
+    "platform": "Linux-7.4.0-6-cachyos-x86_64-with-glibc2.44"
+  },
+  "honest_limitations": [
+    "NemoChonk locked exp162 quality remains HONEST PARTIAL: 2.50 loses WT2 PPL/median KL to sc260 and WT2 PPL to v146; 3.00 loses WT2 PPL to sc312; strict WT2 ladder fails only 2.50 WT2 PPL. All 11-domain Mean/Median/Top-1 and exact byte ceilings pass.",
+    "Cascade-3 locked exp151 quality vs Honkware SC remains HONEST FAIL (2.5 KL 0.068308 vs 0.044402, 2.0 KL 0.092257 vs 0.091834); strict Mean-KL ladder 3.0<2.5<2.25<2.0 passes. exp164 2D-Hadamard/ReLU^2 quant repair was rejected on honest quality and its checkpoints were removed; full 5888-expert 2D re-encode remains open. Engine strict >16K 64-split gate lands on the locked exp151 checkpoint.",
+    "Muse-Glimmer locked exp138 quality is HONEST FAIL on PPL (2.3317 vs Honkware 2.2438) while winning Mean KL/Median KL/Top-1; engine exp165/166 copy T=1 emitted throughput 114.8 tok/s is 0.17% below the 115 target (requested 111.3) and DFlash draft latency remains ~14.4 ms.",
+    "No checkpoint was rebuilt, re-quantized or modified; zero downloads; zero pickled .pt artifacts in production/exp166; protected assets verified unchanged."
+  ],
+  "key_measurements": {
+    "cascade": {
+      "2.0": {
+        "k0_min": 130.14,
+        "k0_vals": [
+          135.86,
+          134.38,
+          130.14
+        ],
+        "ok": true,
+        "parity": {
+          "auto": {
+            "kind": "cas_parity166",
+            "lookup_enabled": true,
+            "match_full": true,
+            "matches": 128,
+            "mode": "auto",
+            "raw": 5.7141,
+            "requested": "auto",
+            "resolved": "lookup",
+            "speedup": 1.0006,
+            "tier": "2.0",
+            "tok_s": 135.66,
+            "total": 128
+          },
+          "lookup": {
+            "kind": "cas_parity166",
+            "lookup_enabled": true,
+            "match_full": true,
+            "matches": 128,
+            "mode": "lookup",
+            "raw": 5.7141,
+            "requested": "lookup",
+            "resolved": "lookup",
+            "speedup": 1.0012,
+            "tier": "2.0",
+            "tok_s": 135.74,
+            "total": 128
+          },
+          "off": {
+            "kind": "cas_parity166",
+            "lookup_enabled": false,
+            "match_full": true,
+            "matches": 128,
+            "mode": "off",
+            "raw": 5.7141,
+            "requested": "off",
+            "resolved": "off",
+            "speedup": 1.0003,
+            "tier": "2.0",
+            "tok_s": 135.62,
+            "total": 128
+          }
+        },
+        "peak": 9.0234,
+        "source": {
+          "capture_16385": true,
+          "kind": "cas_source166",
+          "no_ge_16384": true,
+          "pass_": true,
+          "strict_gt_16k": true,
+          "tier": "2.0",
+          "two_graph_replay": true
+        },
+        "t3_zero": true,
+        "thr": 124.0
+      },
+      "2.25": {
+        "k0_min": 128.01,
+        "k0_vals": [
+          133.39,
+          131.9,
+          128.01
+        ],
+        "ok": true,
+        "parity": {
+          "auto": {
+            "kind": "cas_parity166",
+            "lookup_enabled": true,
+            "match_full": true,
+            "matches": 128,
+            "mode": "auto",
+            "raw": 4.7883,
+            "requested": "auto",
+            "resolved": "lookup",
+            "speedup": 1.0009,
+            "tier": "2.25",
+            "tok_s": 133.24,
+            "total": 128
+          },
+          "lookup": {
+            "kind": "cas_parity166",
+            "lookup_enabled": true,
+            "match_full": true,
+            "matches": 128,
+            "mode": "lookup",
+            "raw": 4.7883,
+            "requested": "lookup",
+            "resolved": "lookup",
+            "speedup": 1.0013,
+            "tier": "2.25",
+            "tok_s": 133.3,
+            "total": 128
+          },
+          "off": {
+            "kind": "cas_parity166",
+            "lookup_enabled": false,
+            "match_full": true,
+            "matches": 128,
+            "mode": "off",
+            "raw": 4.7883,
+            "requested": "off",
+            "resolved": "off",
+            "speedup": 1.0001,
+            "tier": "2.25",
+            "tok_s": 133.13,
+            "total": 128
+          }
+        },
+        "peak": 9.9492,
+        "source": {
+          "capture_16385": true,
+          "kind": "cas_source166",
+          "no_ge_16384": true,
+          "pass_": true,
+          "strict_gt_16k": true,
+          "tier": "2.25",
+          "two_graph_replay": true
+        },
+        "t3_zero": true,
+        "thr": 122.0
+      },
+      "2.5": {
+        "k0_min": 126.5,
+        "k0_vals": [
+          131.65,
+          130.18,
+          126.5
+        ],
+        "ok": true,
+        "parity": {
+          "auto": {
+            "kind": "cas_parity166",
+            "lookup_enabled": true,
+            "match_full": true,
+            "matches": 128,
+            "mode": "auto",
+            "raw": 3.8566,
+            "requested": "auto",
+            "resolved": "lookup",
+            "speedup": 1.0016,
+            "tier": "2.5",
+            "tok_s": 131.4,
+            "total": 128
+          },
+          "lookup": {
+            "kind": "cas_parity166",
+            "lookup_enabled": true,
+            "match_full": true,
+            "matches": 128,
+            "mode": "lookup",
+            "raw": 3.8566,
+            "requested": "lookup",
+            "resolved": "lookup",
+            "speedup": 1.0019,
+            "tier": "2.5",
+            "tok_s": 131.43,
+            "total": 128
+          },
+          "off": {
+            "kind": "cas_parity166",
+            "lookup_enabled": false,
+            "match_full": true,
+            "matches": 128,
+            "mode": "off",
+            "raw": 3.8566,
+            "requested": "off",
+            "resolved": "off",
+            "speedup": 0.9998,
+            "tier": "2.5",
+            "tok_s": 131.15,
+            "total": 128
+          }
+        },
+        "peak": 10.8809,
+        "source": {
+          "capture_16385": true,
+          "kind": "cas_source166",
+          "no_ge_16384": true,
+          "pass_": true,
+          "strict_gt_16k": true,
+          "tier": "2.5",
+          "two_graph_replay": true
+        },
+        "t3_zero": true,
+        "thr": 120.0
+      }
+    },
+    "disk_free_gib": 288.6241,
+    "hip_functions": 1625,
+    "muse_copy": {
+      "pass_": true,
+      "rows": {
+        "T0": {
+          "tau": 13.4,
+          "tok_s": 165.88,
+          "tok_s_req": 158.45
+        },
+        "T1.0": {
+          "tau": 6.6,
+          "tok_s": 114.09,
+          "tok_s_req": 110.63
+        }
+      }
+    },
+    "muse_kv64k": {
+      "alloc_gib": 8.659,
+      "kind": "kv64k165",
+      "kv_dtype": "int4",
+      "max_ctx": 65536,
+      "pass_le_14_8GiB": true,
+      "peak_alloc_gib": 8.659,
+      "peak_reserved_gib": 8.998
+    },
+    "muse_real": {
+      "pass_": true,
+      "rows": {
+        "T0:auto": {
+          "tau": 3.555,
+          "tok_s": 63.17,
+          "tok_s_req": 61.03
+        },
+        "T0:k0": {
+          "tau": 1.0,
+          "tok_s": 42.14,
+          "tok_s_req": 42.14
+        },
+        "T1.0:auto": {
+          "tau": 2.556,
+          "tok_s": 58.51,
+          "tok_s_req": 56.38
+        },
+        "T1.0:k0": {
+          "tau": 1.0,
+          "tok_s": 41.8,
+          "tok_s_req": 41.8
+        }
+      }
+    },
+    "nemo_auto_gate": {
+      "2.50": {
+        "auto_canon": 65.514,
+        "auto_med": 65.077,
+        "k0_canon": 60.978,
+        "k0_med": 59.864,
+        "min_ratio": 1.0606,
+        "ratios": {
+          "canonical": 1.07439,
+          "seed42": 1.38469,
+          "seed43": 1.06274,
+          "seed44": 1.0606
+        },
+        "strict_canon": true,
+        "strict_med": true
+      },
+      "2.80": {
+        "auto_canon": 55.512,
+        "auto_med": 54.643,
+        "k0_canon": 52.386,
+        "k0_med": 51.181,
+        "min_ratio": 1.00504,
+        "ratios": {
+          "canonical": 1.05967,
+          "seed42": 1.32412,
+          "seed43": 1.02646,
+          "seed44": 1.00504
+        },
+        "strict_canon": true,
+        "strict_med": true
+      },
+      "3.00": {
+        "auto_canon": 48.622,
+        "auto_med": 48.17,
+        "k0_canon": 43.406,
+        "k0_med": 46.481,
+        "min_ratio": 1.00539,
+        "ratios": {
+          "canonical": 1.12017,
+          "seed42": 1.01996,
+          "seed43": 1.00539,
+          "seed44": 1.32631
+        },
+        "strict_canon": true,
+        "strict_med": true
+      }
+    },
+    "nemo_core": {
+      "2.50": {
+        "min": 77.85,
+        "ok": true,
+        "peak": 14.7461,
+        "prefill2k": 1755.31,
+        "t3_zero": true,
+        "thr": 75.0,
+        "vals": [
+          81.6,
+          77.85,
+          78.68
+        ]
+      },
+      "2.80": {
+        "min": 67.94,
+        "ok": true,
+        "peak": 14.7656,
+        "prefill2k": 1687.28,
+        "t3_zero": true,
+        "thr": 65.0,
+        "vals": [
+          70.1,
+          67.94,
+          70.3
+        ]
+      },
+      "3.00": {
+        "min": 65.62,
+        "ok": true,
+        "peak": 14.7832,
+        "prefill2k": 1394.48,
+        "t3_zero": true,
+        "thr": 65.0,
+        "vals": [
+          67.28,
+          65.62,
+          67.35
+        ]
+      }
+    },
+    "nemo_explicit_300_dflash": {
+      "condition": "canonical",
+      "copy_prefix": true,
+      "dflash_loaded": false,
+      "domain": "Code-Edit",
+      "kind": "nemo_dflash300_166",
+      "lookup_enabled": true,
+      "peak_reserved_gib": 14.5488,
+      "requested_spec_mode": "dflash",
+      "resolved_spec_mode": "dflash",
+      "t3_zero": true,
+      "tier": "3.00",
+      "tok_s_req": 151.34
+    },
+    "nemo_v146": {
+      "128": {
+        "ctx": 128,
+        "kind": "nemo_core166",
+        "peak_reserved_gib": 12.5352,
+        "prefill_tok_s": 106.6,
+        "tier": "v146",
+        "tok_s": 92.4
+      },
+      "8192": {
+        "ctx": 8192,
+        "kind": "nemo_core166",
+        "peak_reserved_gib": 14.8223,
+        "prefill_tok_s": 1715.4,
+        "tier": "v146",
+        "tok_s": 88.03
+      }
+    },
+    "pytest": {
+      "failed": 0,
+      "kind": "pytest166",
+      "pass_all": true,
+      "passed": 195,
+      "rc": 0,
+      "skipped": 3,
+      "tail": [
+        "........................................................................ [ 36%]",
+        ".........................................................s...s.......... [ 72%]",
+        ".................................s....................                   [100%]",
+        "195 passed, 3 skipped in 35.25s",
+        ""
+      ],
+      "wall_s": 36.4
+    },
+    "source_audit": {
+      "active_hip_streams": 2,
+      "disk_free_gib": 288.5962,
+      "disk_free_over_280gib": true,
+      "exp_runtime_loaded": [],
+      "forbidden_imports": [],
+      "forbidden_imports_or_syspath": 0,
+      "import_errors": [],
+      "import_ok": true,
+      "kernel_audit_source_sha256": {
+        "gemv_col256_l10": "a36726cc1b00e5d342bbb0da9ae89361622c05e009435e625df42d9a3efa1826",
+        "gemv_col256_l7": "a36726cc1b00e5d342bbb0da9ae89361622c05e009435e625df42d9a3efa1826",
+        "muse_decode": "80409e1897f783d611aa955c07d78431178b636db64a873bc0f7014ef19161da",
+        "muse_mr": "c218dbd060d412e5c0fcece5a8a4b2ae0b9ac639f5d6eabc38afc0a2a385462b",
+        "muse_wmma": "daf58658c8cb0911792bebf95a890a9d69fd23e6338216ab0469142c5c1ac64b",
+        "nemochonk_decode": "1102c7276c04b00e08c268b7cbf807589dd250b6e7c4da6c5039f89b0313f140",
+        "nemotron_decode151": "8b8f2906b2176088b88741bf626f3fd52378d15bff602f70d32ed19620a5092a",
+        "viterbi_col256_151": "ef46e627c11ba7e61bb37e928e903253312126ae2e1abfbfce9069be3a2b07e6"
+      },
+      "kernel_audit_source_unchanged": true,
+      "kernel_audit_summary": {
+        "files": 8,
+        "n_functions": 1625,
+        "zero_spills_priv": true
+      },
+      "kind": "source_audit166",
+      "malloc_arena_max": "1",
+      "n_files": 138,
+      "n_scripts": 10,
+      "pass_all": true,
+      "pt_files": [],
+      "safe_loader_zero_torch_load": true,
+      "script_guard_missing": [],
+      "spec_stream_sites": [],
+      "stale_rejected_ckpt_refs": [],
+      "stream_construction_sites": 20,
+      "streams_le_2": true,
+      "syspath_hits": [],
+      "torch_load_calls": [],
+      "torch_save_calls": [],
+      "xseg_hits": [],
+      "zero_exp_runtime_loaded": true,
+      "zero_forbidden": true,
+      "zero_pt_files": true,
+      "zero_stale": true,
+      "zero_torch_load": true,
+      "zero_torch_save": true,
+      "zero_xseg": true
+    }
+  },
+  "manifest_format": "welq-v1.0.0-unified-family-manifest",
+  "protected": {
+    "exp141_cascade3": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt141/work/welq_nemotron_cascade3_30b_3.0bpw",
+    "exp146_nemochonk": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt146/work/welq_nemochonk_v146",
+    "exp153_dflash2_int8": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt153/work/welq_nemochonk_dflash2_int8",
+    "muse_30b": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt138/work/welq_muse_glimmer_30b_2.5bpw",
+    "muse_assistant": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt138/work/welq_muse_assistant_4bpw"
+  },
+  "release": "WELQ v1.0.0",
+  "release_docs": {
+    "README.md": {
+      "bytes": 10392,
+      "lines": 121,
+      "sha256": "d2334df608db4fbdff5f80b8c9c3e33cbc88535c67a29210837981201ca9d2d6"
+    },
+    "RELEASE_v1.0.md": {
+      "bytes": 10430,
+      "lines": 113,
+      "sha256": "c92384b58cffa3532e0dca6252bf0ea694d656fbc7f37231c22343e363022a4a"
+    },
+    "exp_opt/exp_opt166/README.md": {
+      "bytes": 14170,
+      "lines": 116,
+      "sha256": "9d50fd0b6c02976751793514e96b58121ab0ee2c4a9670d22c7f922674ce0fe3"
+    }
+  },
+  "release_tag": "v1.0.0",
+  "release_tag_status": "created_v1.0.0",
+  "software": {
+    "hip": "7.17.26434",
+    "pinned_engine_commit": "ba4019097d2b117145d1830500af6686980c48e5",
+    "python": "3.14.10",
+    "torch": "2.15.0+rocm10.2.0"
+  },
+  "status": "PASS",
+  "version": "1.0.0",
+  "wall_s": 95.16
+}
