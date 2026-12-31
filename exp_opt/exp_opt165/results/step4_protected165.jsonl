@@ -1,0 +1,22 @@
+{"kind": "protected_md5_165", "n_files": 47, "tag": "v127", "unchanged": true}
+{"kind": "protected_md5_165", "n_files": 47, "tag": "v128", "unchanged": true}
+{"kind": "protected_md5_165", "md5": "31ad6df8b96fbd18d9c983183fd9fc79", "tag": "welq_engram_v2", "unchanged": true}
+{"kind": "protected_md5_165", "md5": "e9df76d2bb726a99d686ba71170701d7", "tag": "lm_head_int6_v127", "unchanged": true}
+{"kind": "protected_md5_165", "md5": "e9df76d2bb726a99d686ba71170701d7", "tag": "lm_head_int6_v128", "unchanged": true}
+{"kind": "protected_md5_165", "md5": "3daf20e4f3618781fcfceda39dbce2e9", "tag": "mtp_welq", "unchanged": true}
+{"kind": "protected_md5_165", "md5": "23db3f26649d4aed0485fa40c8f5e43e", "tag": "vision_welq", "unchanged": true}
+{"kind": "protected_md5_165", "md5": "74868e35479882c1342ab7fd6fbbc6e5", "n_files": 62, "tag": "muse_30b", "unchanged": true}
+{"kind": "protected_md5_165", "md5": "a45aa8660ac726705a1e39dacbe141b5", "n_files": 1, "tag": "muse_assistant", "unchanged": true}
+{"kind": "protected_md5_165", "md5": "d61571d4b6bd044944ffb57624b7d65d", "tag": "v95", "unchanged": true}
+{"kind": "protected_md5_165", "md5": "cd827ddabc37924c983e1559f165e7c4", "n_files": 64, "tag": "exp141_cascade3", "unchanged": true}
+{"kind": "protected_md5_165", "md5": "1edf7541d86caa5e7415aa3602cb6217", "n_files": 111, "tag": "exp139_teacher_cache", "unchanged": true}
+{"kind": "protected_md5_165", "n_files": 51, "tag": "exp146_nemochonk", "unchanged": true}
+{"entries": 63, "kind": "protected_exp151_ckpt165", "ok": true, "tier": "2.0", "verified": 63, "wall_s": 5.78}
+{"entries": 63, "kind": "protected_exp151_ckpt165", "ok": true, "tier": "2.25", "verified": 63, "wall_s": 6.49}
+{"entries": 63, "kind": "protected_exp151_ckpt165", "ok": true, "tier": "2.5", "verified": 63, "wall_s": 6.9}
+{"kind": "exp162_ckpt_verify165", "ok": true, "sha256sums": {"bad": [], "entries": 51, "ok": true, "verified": 51, "wall_s": 19.78}, "tier": "2.50"}
+{"kind": "exp162_ckpt_verify165", "ok": true, "sha256sums": {"bad": [], "entries": 51, "ok": true, "verified": 51, "wall_s": 21.88}, "tier": "2.80"}
+{"kind": "exp162_ckpt_verify165", "ok": true, "sha256sums": {"bad": [], "entries": 51, "ok": true, "verified": 51, "wall_s": 23.47}, "tier": "3.00"}
+{"asset": "v146", "kind": "release_asset_verify165", "ok": true, "path": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt146/work/welq_nemochonk_v146"}
+{"asset": "exp153_dflash2_int8", "kind": "release_asset_verify165", "model_md5": "1c0a377f74a7ca493f8ddba21bfc9e73", "ok": true, "path": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt153/work/welq_nemochonk_dflash2_int8"}
+{"all_unchanged": true, "dflash_ok": true, "exp151_ckpts_ok": true, "exp162_ckpts_ok": true, "kind": "protected_summary165", "tags": 14, "v146_ok": true}

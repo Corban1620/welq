@@ -517,6 +517,7 @@ __global__ void __launch_bounds__(64) muse_attn_wmma_qprep_mr_kernel(
 __global__ void __launch_bounds__(128) muse_attn_wmma_split_staged_mr_kernel(
         const _Float16* __restrict__ qh, const _Float16* __restrict__ qlo,
         const void* __restrict__ kcache, const void* __restrict__ vcache,
+        const uint16_t* __restrict__ new_k, const uint16_t* __restrict__ new_v,
         float* __restrict__ pacc, float* __restrict__ pml,
         const int32_t* __restrict__ pos_ptr, int local, int kv_mode, int qsplit, int psplit){
   int bx=blockIdx.x, kh=blockIdx.y, tok=blockIdx.z;
@@ -525,7 +526,8 @@ __global__ void __launch_bounds__(128) muse_attn_wmma_split_staged_mr_kernel(
   const _Float16* qlot=qlo+(size_t)tok*4096;
   size_t pml_tok=(size_t)tok*4096;
   size_t tok_p=(size_t)tok*262144;
-  int pos=*pos_ptr + tok;
+  int pbase=*pos_ptr;
+  int pos=pbase + tok;
   int nsel = local ? ((pos+1<2048)?(pos+1):2048) : (pos+1);
   if(nsel<0) nsel=0;
   int chunks=(nsel+15)>>4;
@@ -557,8 +559,8 @@ __global__ void __launch_bounds__(128) muse_attn_wmma_split_staged_mr_kernel(
   for(int chunk=wid; chunk<chunks; chunk+=total_warps){
     int base_i=chunk*16;
     w_f8 sc; sc[0]=sc[1]=sc[2]=sc[3]=sc[4]=sc[5]=sc[6]=sc[7]=0.f;
-    int ii=base_i+ntok; bool valid=ii<nsel; int slot=0;
-    if(valid){ int tok=local?(pos-ii):ii; slot=local?(tok&2047):tok; }
+    int ii=base_i+ntok; bool valid=ii<nsel; int slot=0; int tokk=0;
+    if(valid){ tokk=local?(pos-ii):ii; slot=local?(tokk&2047):tokk; }
     #pragma unroll
     for(int sl=0;sl<8;sl++){
       int dim0=sl*16+half8;
@@ -569,7 +571,10 @@ __global__ void __launch_bounds__(128) muse_attn_wmma_split_staged_mr_kernel(
       if(valid){
         size_t off=((size_t)slot*2+kh)*128+dim0;
         if(kv_mode==0){
-          uint4 u=*reinterpret_cast<const uint4*>(reinterpret_cast<const uint16_t*>(kcache)+off);
+          const uint16_t* ksrc=(const uint16_t*)kcache+off;
+          if(new_k!=nullptr && tokk>=pbase)
+            ksrc=new_k+((size_t)(tokk-pbase)*2+kh)*128+dim0;
+          uint4 u=*reinterpret_cast<const uint4*>(ksrc);
           const uint16_t* bb=(const uint16_t*)&u;
           #pragma unroll
           for(int r=0;r<8;r++) kb[r]=(_Float16)w_mb2f(bb[r]);
@@ -627,7 +632,10 @@ __global__ void __launch_bounds__(128) muse_attn_wmma_split_staged_mr_kernel(
         int tok2=local?(pos-ii2):ii2; int slot2=local?(tok2&2047):tok2;
         size_t off2=((size_t)slot2*2+kh)*128+cchunk*8;
         if(kv_mode==0){
-          uint4 u=*reinterpret_cast<const uint4*>(reinterpret_cast<const uint16_t*>(vcache)+off2);
+          const uint16_t* vsrc=(const uint16_t*)vcache+off2;
+          if(new_v!=nullptr && tok2>=pbase)
+            vsrc=new_v+((size_t)(tok2-pbase)*2+kh)*128+cchunk*8;
+          uint4 u=*reinterpret_cast<const uint4*>(vsrc);
           const uint16_t* bb=(const uint16_t*)&u;
           #pragma unroll
           for(int r=0;r<8;r++) vv[r]=(_Float16)w_mb2f(bb[r]);
@@ -771,6 +779,35 @@ void muse_attn_wmma_mr_launch(torch::Tensor qraw, torch::Tensor gate,
       reinterpret_cast<const _Float16*>(qh.data_ptr<at::Half>()),
       reinterpret_cast<const _Float16*>(qlo.data_ptr<at::Half>()),
       (const void*)kcache.data_ptr(),(const void*)vcache.data_ptr(),
+      nullptr, nullptr,
+      pacc.data_ptr<float>(),pml.data_ptr<float>(),pos_dev.data_ptr<int32_t>(),
+      (int)local,(int)kv_mode,(int)qsplit,(int)psplit);
+  dim3 gc(32,mr);
+  muse_attn_wmma_combine_mr_kernel<<<gc,128,0,st>>>(pacc.data_ptr<float>(),pml.data_ptr<float>(),
+      gate.data_ptr<float>(),out.data_ptr<float>());
+}
+
+// exp165: lossless MR attention reading uncommitted new rows directly from new_k/new_v;
+// callers defer KV cache commit to commit_mr_batch after verification (fixes local ring wrap).
+void muse_attn_wmma_mr_v2_launch(torch::Tensor qraw, torch::Tensor gate,
+        torch::Tensor kcache, torch::Tensor vcache, torch::Tensor new_k, torch::Tensor new_v,
+        torch::Tensor inv_freq, torch::Tensor out, torch::Tensor pacc, torch::Tensor pml,
+        torch::Tensor qh, torch::Tensor qlo, torch::Tensor pos_dev,
+        int64_t local, int64_t kv_mode, double eps, double qk_scale,
+        int64_t max_ctx, int64_t qsplit, int64_t psplit, int64_t MR){
+  auto st=at::cuda::getCurrentCUDAStream().stream();
+  int mr=(int)MR;
+  dim3 gq(32,mr);
+  muse_attn_wmma_qprep_mr_kernel<<<gq,64,0,st>>>(qraw.data_ptr<float>(),inv_freq.data_ptr<float>(),
+      reinterpret_cast<_Float16*>(qh.data_ptr<at::Half>()),
+      reinterpret_cast<_Float16*>(qlo.data_ptr<at::Half>()),pos_dev.data_ptr<int32_t>(),
+      (int)local,(float)eps,(float)qk_scale);
+  dim3 gs(64,2,mr);
+  muse_attn_wmma_split_staged_mr_kernel<<<gs,128,0,st>>>(
+      reinterpret_cast<const _Float16*>(qh.data_ptr<at::Half>()),
+      reinterpret_cast<const _Float16*>(qlo.data_ptr<at::Half>()),
+      (const void*)kcache.data_ptr(),(const void*)vcache.data_ptr(),
+      (const uint16_t*)new_k.data_ptr(),(const uint16_t*)new_v.data_ptr(),
       pacc.data_ptr<float>(),pml.data_ptr<float>(),pos_dev.data_ptr<int32_t>(),
       (int)local,(int)kv_mode,(int)qsplit,(int)psplit);
   dim3 gc(32,mr);
@@ -842,5 +879,6 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m){
   m.def("muse_attn_wmma_combine_launch",&muse_attn_wmma_combine_launch);
   m.def("muse_attn_wmma_qprep_launch",&muse_attn_wmma_qprep_launch);
   m.def("muse_attn_wmma_mr_launch",&muse_attn_wmma_mr_launch);
+  m.def("muse_attn_wmma_mr_v2_launch",&muse_attn_wmma_mr_v2_launch);
 
 }

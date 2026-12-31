@@ -20,27 +20,60 @@ class MuseServer:
         self.t0 = time.perf_counter()
         self.family = reg.detect_model_family(args.checkpoint)
         self.tok, self.tokdir = reg.load_family_tokenizer(args.checkpoint, getattr(args, 'model_dir', None))
-        self.spec_mode = getattr(args, 'spec_mode', None)
-        if self.spec_mode is None:
-            self.spec_mode = 'dflash2' if getattr(args, 'dflash2', False) else 'none'
-        self.dflash2 = bool(self.spec_mode in ('dflash2', 'dmtp'))
+        from .muse_spec import (normalize_spec_mode, resolve_spec_mode,
+                                project_post_dflash_headroom_gib, SPEC_MODES)
+        raw_spec = getattr(args, 'spec_mode', None)
+        if raw_spec is None:
+            if getattr(args, 'dflash2', False):
+                raw_spec = 'dflash'
+            elif getattr(args, 'lookup', False):
+                raw_spec = 'lookup'
+            else:
+                raw_spec = 'auto'
+        self.spec_mode_requested = normalize_spec_mode(raw_spec)
+        self.spec_mode = self.spec_mode_requested
+        self.lookup_enabled = self.spec_mode_requested in ('lookup', 'auto', 'dflash')
+        want_dflash = self.spec_mode_requested in ('dflash', 'auto')
         mb = os.environ.get('WELQ_MUSE_MR_BUILD_DIR')
         self.eng = MuseEngine(args.checkpoint, max_ctx=args.max_ctx, kv_dtype=args.kv_dtype, verbose=False,
-                              embed_host=True, capture_taps=self.dflash2, mr_build_dir=mb)
+                              embed_host=True, capture_taps=want_dflash, mr_build_dir=mb)
+        self.raw_post_dflash_headroom_gib = round(project_post_dflash_headroom_gib(self.eng), 4)
         self.dflash2_error = None
         self.dflash = None; self.session = None
-        if self.dflash2:
+        apath = getattr(args, 'dflash2_path', None) or os.environ.get('WELQ_MUSE_ASSISTANT_PATH')
+        try:
+            resolved = resolve_spec_mode(self.eng, self.spec_mode_requested,
+                                         dflash_factory=(apath if (apath and want_dflash) else None),
+                                         projected=self.raw_post_dflash_headroom_gib)
+        except Exception as e:
+            self.dflash2_error = f'{type(e).__name__}: {e}'
+            resolved = 'lookup' if self.spec_mode_requested == 'auto' else 'off'
+        self.resolved_spec_mode = resolved
+        self.spec_mode = resolved
+        self.dflash2 = bool(resolved == 'dflash')
+        if resolved == 'dflash':
             try:
                 from .muse_dflash2 import MuseDFlash2, MuseDFlashSession
-                apath = getattr(args, 'dflash2_path', None) or os.environ.get('WELQ_MUSE_ASSISTANT_PATH')
                 if not apath:
                     raise FileNotFoundError('pass --dflash2-path or set WELQ_MUSE_ASSISTANT_PATH')
                 self.dflash = MuseDFlash2(self.eng, assistant_path=apath, verbose=False)
-                self.session = MuseDFlashSession(self.eng, self.dflash, spec_mode='dflash2',
-                    dspark_thresh=getattr(args, 'dspark_thresh', None), max_draft=7)
+                md = int(os.environ.get('WELQ_MUSE_MAX_DRAFT', '15') or 15)
+                self.session = MuseDFlashSession(
+                    self.eng, self.dflash, spec_mode='dflash',
+                    dspark_thresh=getattr(args, 'dspark_thresh', None),
+                    max_draft=min(15, max(1, md)), lookup=True)
             except Exception as e:
                 self.dflash2_error = f'{type(e).__name__}: {e}'
                 self.dflash2 = False; self.dflash = None; self.session = None
+                self.resolved_spec_mode = 'lookup'; self.spec_mode = 'lookup'
+        if self.session is None and self.resolved_spec_mode == 'lookup':
+            try:
+                from .muse_dflash2 import MuseDFlashSession
+                self.session = MuseDFlashSession(self.eng, None, spec_mode='lookup',
+                                                 max_draft=7, lookup=True)
+            except Exception as e:
+                self.dflash2_error = f'{type(e).__name__}: {e}'
+                self.session = None
         if self.session is None:
             self.eng.reset_state(); self.eng.capture_graph(); self.eng.reset_state()
             self.eng.pre_step(200000); self.eng.graph.replay(); torch.cuda.synchronize(); self.eng.reset_state()
@@ -90,10 +123,17 @@ class MuseServer:
                 cur = self.sample(temperature, top_p, top_k, gen)
 
     def health(self):
+        lk = self.session.lookup.stats() if (self.session is not None and
+                                              getattr(self.session, 'lookup', None) is not None) else None
         return dict(status='ok', model_family=self.family, family=self.family,
                     checkpoint=str(self.args.checkpoint), kv_dtype=self.args.kv_dtype,
                     max_ctx=int(self.args.max_ctx), spec_mode=self.spec_mode,
-                    dflash2=self.dflash2, dflash2_error=self.dflash2_error,
+                    requested_spec_mode=self.spec_mode_requested,
+                    resolved_spec_mode=getattr(self, 'resolved_spec_mode', self.spec_mode),
+                    raw_post_dflash_headroom_gib=getattr(self, 'raw_post_dflash_headroom_gib', None),
+                    lookup_enabled=bool(lk is not None), lookup_stats=lk,
+                    dflash2=self.dflash2, dflash_loaded=bool(self.dflash is not None),
+                    dflash2_error=self.dflash2_error,
                     engram_offload=self.engram_offload, load_s=self.load_s,
                     ready=True, vram=self.eng.vram_gib())
 

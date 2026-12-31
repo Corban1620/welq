@@ -82,8 +82,8 @@ def _add_engine_args(ap, include_prompt=True, include_bench=False):
                     help='Confidence-gated early-stop threshold (default 0.94)')
     ap.add_argument('--suffix-draft', action=argparse.BooleanOptionalAction, default=True,
                     help='Enable zero-VRAM suffix-lookup hybrid drafter')
-    ap.add_argument('--spec-mode', choices=['mtp', 'dflash2', 'dmtp', 'dspine2'], default=None,
-                    help='Speculative mode: mtp, dflash2, dmtp, or dspine2 (default mtp if --mtp)')
+    ap.add_argument('--spec-mode', choices=['mtp', 'dflash2', 'dmtp', 'dspine2', 'auto', 'dflash', 'lookup', 'off'], default=None,
+                    help='Speculative mode: Qwen mtp/dflash2/dmtp/dspine2; Muse/NemoChonk auto/dflash/lookup/off (legacy dflash2/dmtp aliases)')
     ap.add_argument('--dflash2', action='store_true', help='Shorthand for --spec-mode dflash2')
     ap.add_argument('--dflash2-path', default=None,
                     help='DFlash-2 directory (default: $WELQ_DFLASH2_PATH or exp137 work/dflash2)')

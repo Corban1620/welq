@@ -16,7 +16,7 @@ def rows(name):
 def test_exp148_source_symbols_and_guardrails():
     eng = (ROOT / 'welq/engine/muse_engine.py').read_text()
     assert 'MRMAX = 16' in eng and 'mr_wmma_pacc' in eng
-    assert 'muse_attn_wmma_mr_launch' in eng
+    assert ('muse_attn_wmma_mr_launch' in eng or 'muse_attn_wmma_mr_v2_launch' in eng)
     wmma = (ROOT / 'welq/kernels/muse_wmma.hip').read_text()
     for sym in ('muse_attn_wmma_qprep_mr_kernel', 'muse_attn_wmma_split_staged_mr_kernel',
                 'muse_attn_wmma_combine_mr_kernel', 'muse_attn_wmma_mr_launch'):

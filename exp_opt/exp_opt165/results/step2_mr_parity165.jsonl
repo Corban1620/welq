@@ -1,0 +1,8 @@
+{"MR": 8, "kind": "mr_parity_summary165", "max_abs": 0.084586, "max_tap_abs": 0.5, "min_cos": 0.99999875, "pass_all": true, "positions": 40, "tok_match": 40}
+{"MR": 16, "kind": "mr_parity_summary165", "max_abs": 0.090182, "max_tap_abs": 1.0, "min_cos": 0.99999821, "pass_all": true, "positions": 64, "tok_match": 64}
+{"case": "all_accept", "expected_P": 16, "expected_acc": 15, "expected_bonus": 722, "kind": "staged_m16_parity165", "native_P": 16, "native_acc": 15, "native_bonus": 722, "pass_all": true, "staged_P": 16, "staged_acc": 15, "staged_bonus": 722, "tap_max_abs_diff": 0.5}
+{"case": "reject_stageA_r2", "expected_P": 3, "expected_acc": 2, "expected_bonus": 328, "kind": "staged_m16_parity165", "native_P": 3, "native_acc": 2, "native_bonus": 328, "pass_all": true, "staged_P": 3, "staged_acc": 2, "staged_bonus": 328, "tap_max_abs_diff": 0.5}
+{"case": "reject_stageA_r7", "expected_P": 8, "expected_acc": 7, "expected_bonus": 1941, "kind": "staged_m16_parity165", "native_P": 8, "native_acc": 7, "native_bonus": 1941, "pass_all": true, "staged_P": 8, "staged_acc": 7, "staged_bonus": 1941, "tap_max_abs_diff": 0.5}
+{"case": "reject_stageB_r10", "expected_P": 11, "expected_acc": 10, "expected_bonus": 2473, "kind": "staged_m16_parity165", "native_P": 11, "native_acc": 10, "native_bonus": 2473, "pass_all": true, "staged_P": 11, "staged_acc": 10, "staged_bonus": 2473, "tap_max_abs_diff": 0.5}
+{"case": "reject_stageB_r14", "expected_P": 15, "expected_acc": 14, "expected_bonus": 481, "kind": "staged_m16_parity165", "native_P": 15, "native_acc": 14, "native_bonus": 481, "pass_all": true, "staged_P": 15, "staged_acc": 14, "staged_bonus": 481, "tap_max_abs_diff": 0.5}
+{"kind": "mr_parity_summary_global165", "pass_all": true}

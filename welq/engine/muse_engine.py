@@ -467,7 +467,7 @@ class MuseEngine:
         self.mr_wmma_pml = torch.empty(16 * 32 * 64 * 2, dtype=torch.float32, device=dev)
         self.mr_wmma_qh = torch.empty((16, 32, 128), dtype=torch.float16, device=dev)
         self.mr_wmma_qlo = torch.empty((16, 32, 128), dtype=torch.float16, device=dev)
-        self.mr_xp = torch.empty((max(19968, H) // 2 * 16 + 64,), dtype=torch.int32, device=dev)
+        self.mr_xp = torch.empty((max(33280, 19968, H) // 2 * 16 + 64,), dtype=torch.int32, device=dev)
         self.mr_tmp_k = [torch.zeros((MRMAX, 2, self.cfg.head_dim), dtype=torch.uint16, device=dev)
                          for _ in range(self.cfg.n_layers)]
         self.mr_tmp_v = [torch.zeros_like(t) for t in self.mr_tmp_k]
@@ -521,13 +521,14 @@ class MuseEngine:
                                self.mr_tmp_k[L], self.mr_tmp_v[L], self.mr_pos,
                                local, MR, cfg.rms_norm_eps)
             if self.use_wmma_attn and self.kv_mode == 0 and MR <= 16:
-                # exp148: shared-cache WMMA attention for all MR rows. Write all new K/V
-                # rows first, then attend per token over the unified cache; rejected future
-                # slots lie beyond the causal position and are overwritten on the next batch.
-                self.ext_mr.muse_kv_commit_mr(self.mr_tmp_k[L], self.mr_tmp_v[L],
-                                              lay['kc'], lay['vc'], self.mr_pos, local, MR)
-                self.ext_wmma.muse_attn_wmma_mr_launch(
-                    self.mr_q, self.mr_gate, lay['kc'], lay['vc'], self.inv_freq,
+                # exp165: v2 WMMA MR attention reads uncommitted new rows directly from
+                # mr_tmp_k/v; KV cache commit is deferred to commit_mr_batch(P) after
+                # verification. This fixes local sliding-window ring wrap corruption
+                # (future rows overwriting past slots before earlier rows attend) and
+                # matches K=0 target logits at all contexts.
+                self.ext_wmma.muse_attn_wmma_mr_v2_launch(
+                    self.mr_q, self.mr_gate, lay['kc'], lay['vc'],
+                    self.mr_tmp_k[L], self.mr_tmp_v[L], self.inv_freq,
                     self.mr_attn, self.mr_wmma_pacc, self.mr_wmma_pml,
                     self.mr_wmma_qh, self.mr_wmma_qlo, self.mr_pos, local,
                     self.kv_mode, cfg.rms_norm_eps, cfg.qk_scale_factor,
@@ -592,8 +593,12 @@ class MuseEngine:
             self.capture_mr_graphs((tpl,))
         if self.embed_cpu is None:
             raise RuntimeError('batch_forward requires embed_host=True')
-        for i, tok in enumerate(token_ids):
-            self._mr_h_cpu[i].copy_(self.embed_cpu[int(tok)])
+        # exp165: one vectorized CPU gather + one H2D copy (was n Python row copies).
+        if n == 1:
+            self._mr_h_cpu[0].copy_(self.embed_cpu[int(token_ids[0])])
+        else:
+            idx = torch.tensor([int(x) for x in token_ids], dtype=torch.long)
+            self._mr_h_cpu[:n].copy_(self.embed_cpu.index_select(0, idx).float())
         self.mr_h[:n].copy_(self._mr_h_cpu[:n])
         self._mr_pos_cpu[0] = int(pos_base)
         self.mr_pos.copy_(self._mr_pos_cpu)

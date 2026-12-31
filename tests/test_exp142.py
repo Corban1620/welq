@@ -58,7 +58,8 @@ def test_exp142_hip_audit_zero_spills():
             for phase, pth in ((148, 'step4_kernel_audit148.jsonl'),
                                (149, 'step4_kernel_audit149.jsonl'),
                                (150, 'step4_kernel_audit150.jsonl'),
-                               (156, 'step4_kernel_audit156.jsonl')):
+                               (156, 'step4_kernel_audit156.jsonl'),
+                               (165, 'step4_kernel_audit165.jsonl')):
                 pa = ROOT / f'exp_opt/exp_opt{phase}/results/{pth}'
                 if not pa.exists(): continue
                 rows_a = [json.loads(l) for l in open(pa) if l.strip()]

@@ -1,0 +1,12 @@
+{"ctx": 128, "graph_ms": 23.5103, "kind": "profile_k0_165", "tok_s_graph": 42.53}
+{"ctx": 8192, "graph_ms": 23.7388, "kind": "profile_k0_165", "tok_s_graph": 42.13}
+{"MR": 8, "cats": {"attn": 2.2653, "dense": 31.2418, "lmhead": 1.9661, "muse_other": 2.5028}, "ctx": 128, "gpu_ms": 35.4069, "kind": "profile_mr_165"}
+{"MR": 8, "cats": {"attn": 2.9136, "dense": 26.5723, "lmhead": 1.9604, "muse_other": 2.0269}, "ctx": 2048, "gpu_ms": 36.5785, "kind": "profile_mr_165"}
+{"MR": 16, "cats": {"attn": 2.6671, "dense": 49.4856, "lmhead": 3.2912, "muse_other": 2.4243}, "ctx": 128, "gpu_ms": 62.3091, "kind": "profile_mr_165"}
+{"MR": 16, "cats": {"attn": 4.3734, "dense": 49.4633, "lmhead": 3.2838, "muse_other": 2.4236}, "ctx": 2048, "gpu_ms": 64.1646, "kind": "profile_mr_165"}
+{"cats": {"dense_mr": 6.8494, "draft_lmhead": 2.3507, "selector_walk": 0.158, "torch_ops_attn_conv": 3.8757}, "ctx": 128, "draft_samples_ms": 14.366, "draft_wall_ms": 14.366, "kind": "profile_draft_165"}
+{"cats": {"dense_mr": 6.8091, "draft_lmhead": 2.3543, "selector_walk": 0.1581, "torch_ops_attn_conv": 3.86}, "ctx": 2048, "draft_samples_ms": 14.367, "draft_wall_ms": 14.367, "kind": "profile_draft_165"}
+{"M": 4, "kind": "profile_sample165", "sample_rows_ms": 17.575}
+{"M": 8, "kind": "profile_sample165", "sample_rows_ms": 1.079}
+{"M": 16, "kind": "profile_sample165", "sample_rows_ms": 1.597}
+{"done": true, "kind": "profile_summary165", "vram": {"alloc": 10.3638, "peak_alloc": 11.0021, "peak_reserved": 11.6113, "reserved": 10.9102}}
