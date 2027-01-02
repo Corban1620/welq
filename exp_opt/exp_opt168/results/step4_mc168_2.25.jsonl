@@ -1,0 +1,3 @@
+{"N": 2000, "ctx_tokens": 38, "expected_tv_noise": 0.007246, "kind": "mc168", "mode": "mtp", "pass_tv": true, "support": 2, "temperature": 1.0, "tier": "2.25", "top5_err_max": 0.002857, "top_p": 0.95, "trials": 2000, "tv": 0.002857, "wall_s": 41.1, "x0": 1103}
+{"N": 2000, "ctx_tokens": 38, "expected_tv_noise": 0.007246, "kind": "mc168", "mode": "auto", "pass_tv": true, "support": 2, "temperature": 1.0, "tier": "2.25", "top5_err_max": 0.002857, "top_p": 0.95, "trials": 2000, "tv": 0.002857, "wall_s": 41.1, "x0": 1103}
+{"kind": "mc168_summary", "pass_all": true, "tier": "2.25", "wall_s": 82.8}

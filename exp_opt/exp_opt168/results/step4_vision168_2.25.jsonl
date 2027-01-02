@@ -1,0 +1,2 @@
+{"after_encode_delta_bytes": 786944, "encode_ms": 3767.82, "idle_delta_bytes": 0, "idle_delta_mib": 0.0, "kind": "vision168", "max_abs_bf16": 0.0, "min_feature_cos": 0.9999940395355225, "mrope_delta": -56, "mrope_shape": [3, 83], "n_feats": 131072, "n_tensors": 333, "pass_cos": true, "pass_idle": true, "tier": "2.25", "vision_bytes": 893175624}
+{"kind": "vision168_summary", "pass_all": true, "tier": "2.25"}

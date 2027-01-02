@@ -1,0 +1,2 @@
+{"disk_free_gib": 108.1978, "kind": "smoke168", "kv_dtype": "int4", "mem": {"alloc_gib": 14.605945587158203, "peak_alloc_gib": 14.605992794036865, "peak_res_gib": 14.609375, "reserved_gib": 14.609375}, "ntok": 32, "seq_equal": {"mtp": true, "off": true}, "tier": "3.00"}
+{"K": 4, "disk_free_gib": 117.9015, "kind": "smoke168", "kv_dtype": "int4", "mem": {"alloc_gib": 14.620330333709717, "peak_alloc_gib": 14.620360374450684, "peak_res_gib": 14.626953125, "reserved_gib": 14.626953125}, "ntok": 16, "seq_equal": {"auto": true, "mtp": true, "off": true}, "tier": "3.00"}

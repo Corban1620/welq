@@ -544,6 +544,17 @@ def _info_cmd(args):
         drafter=({k: dcfg.get(k) for k in ('kind', 'format', 'bits', 'counts')
                   if k in dcfg} if dcfg else None),
     )
+    if info['text_bytes'] is None and (ck / 'checkpoint_meta.json').exists():
+        try:
+            _cm = json.loads((ck / 'checkpoint_meta.json').read_text())
+            info['text_bytes'] = _cm.get('text_bytes')
+            info['total_text_ceiling'] = _cm.get('competitor_file_bytes')
+            info['total_text_slack'] = _cm.get('text_margin_bytes')
+            info['competitor'] = _cm.get('competitor')
+            info['vision_bytes'] = _cm.get('vision_bytes')
+            info['mtp_included'] = _cm.get('mtp_included')
+        except Exception:
+            pass
     if args.json:
         print(json.dumps(info, indent=2, sort_keys=True))
         return 0
@@ -637,6 +648,15 @@ def main(argv=None):
                 from welq.engine.nemochonk_cli import run_main, serve_main
                 if cmd == 'serve':
                     return serve_main(rest)
+                if cmd == 'bench' and '--bench' not in rest:
+                    rest = list(rest) + ['--bench']
+                return run_main(rest)
+            if fam in ('sage_a15', 'qwen3_5_moe'):
+                from welq.engine.sage_cli import run_main, serve_main, chat_main
+                if cmd == 'serve':
+                    return serve_main(rest)
+                if cmd == 'chat':
+                    return chat_main(rest)
                 if cmd == 'bench' and '--bench' not in rest:
                     rest = list(rest) + ['--bench']
                 return run_main(rest)

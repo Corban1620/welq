@@ -1,0 +1,1 @@
+{"bytes": 445464464, "dense": 38830080, "disk_free_gib": 110.4494, "expert": 405538816, "kind": "mtp_quant168", "max_rms": 0.0753, "mean_rms": 0.07091171875, "path": "exp_opt/exp_opt168/work/mtp/mtp.safetensors", "raw": 1074176, "wall_s": 66.5}

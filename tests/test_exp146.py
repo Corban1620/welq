@@ -51,7 +51,7 @@ def test_exp146_source_purity_and_dispatch():
 
 def test_exp146_registry_family_and_tokenizer_dir():
     from welq.models.registry import detect_model_family, MODEL_FAMILIES
-    assert MODEL_FAMILIES == ('qwen4_moe', 'muse_glimmer_dense', 'nemotron_h')
+    assert MODEL_FAMILIES == ('qwen4_moe', 'muse_glimmer_dense', 'nemotron_h', 'sage_a15', 'qwen3_5_moe')
     with tempfile.TemporaryDirectory() as td:
         d = Path(td)
         (d / 'welq_config.json').write_text(json.dumps({'model_family': 'nemochonk'}))

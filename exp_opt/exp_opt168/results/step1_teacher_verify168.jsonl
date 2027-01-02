@@ -1,0 +1,1 @@
+{"H_sha256": "78769c614acd241897e9973c516dbbd8588392e17515a6a5e5f019027f08e288", "cal_hidden_shape": [142, 2048, 2048], "disk_free_gib": 48.1959, "eval_bytes": 58806666240, "eval_convs": 160, "eval_tokens": 118409, "kind": "teacher_verify168", "wt2_bytes": 32531906688}

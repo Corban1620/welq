@@ -34,7 +34,7 @@ def test_exp139_source_purity_and_script_guards():
 
 def test_exp139_registry_geometry_and_allocation():
     from welq.models.registry import MODEL_FAMILIES, detect_model_family
-    assert MODEL_FAMILIES == ('qwen4_moe', 'muse_glimmer_dense', 'nemotron_h')
+    assert MODEL_FAMILIES == ('qwen4_moe', 'muse_glimmer_dense', 'nemotron_h', 'sage_a15', 'qwen3_5_moe')
     if (CKPT / 'welq_config.json').exists():
         assert detect_model_family(CKPT) == 'nemotron_h'
     p = RES / 'step1_alloc139.jsonl'

@@ -1642,6 +1642,9 @@ def main(argv=None):
             if detect_model_family(_ck) == 'nemotron_h':
                 from welq.engine.nemotron_cli import serve_main
                 return serve_main(argv)
+            if detect_model_family(_ck) in ('sage_a15', 'qwen3_5_moe'):
+                from welq.engine.sage_server import sage_serve_main
+                return sage_serve_main(argv)
         except Exception:
             pass
     from welq.cli import _ensure_tokenizer_deps

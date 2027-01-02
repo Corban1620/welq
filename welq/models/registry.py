@@ -62,7 +62,7 @@ def tensor_meta(header_entry: dict) -> dict:
 
 
 # ---------------- multi-architecture runtime dispatch (exp138) ----------------
-MODEL_FAMILIES = ('qwen4_moe', 'muse_glimmer_dense', 'nemotron_h')
+MODEL_FAMILIES = ('qwen4_moe', 'muse_glimmer_dense', 'nemotron_h', 'sage_a15', 'qwen3_5_moe')
 _EXTRA_MODEL_FAMILIES = ('nemochonk',)
 
 
@@ -83,6 +83,8 @@ def detect_model_family(checkpoint_dir) -> str:
             mt = json.loads(cp.read_text()).get('model_type')
             if mt in ('nemochonk', 'nemochonk_text'):
                 return 'nemochonk'
+            if mt in ('qwen3_5_moe', 'qwen3_5_moe_text'):
+                return 'sage_a15'
         except Exception:
             pass
     return 'qwen4_moe'
@@ -97,6 +99,10 @@ def load_family_tokenizer(checkpoint_dir, model_dir=None):
         cfg = json.loads((Path(checkpoint_dir) / 'welq_config.json').read_text())
         tdir = Path(model_dir) if model_dir else (Path(checkpoint_dir) / cfg.get('tokenizer_subdir', 'tokenizer'))
         return AutoTokenizer.from_pretrained(str(tdir), trust_remote_code=True), tdir
+    if fam in ('sage_a15', 'qwen3_5_moe'):
+        from welq.chat.sage_a15 import load_sage_tokenizer
+        tdir = Path(model_dir) if model_dir else Path(checkpoint_dir)
+        return load_sage_tokenizer(tdir), tdir
     if fam == 'nemochonk':
         from transformers import AutoTokenizer
         if model_dir:
@@ -113,6 +119,9 @@ def load_family_tokenizer(checkpoint_dir, model_dir=None):
 
 def create_engine(checkpoint_dir, **kwargs):
     fam = detect_model_family(checkpoint_dir)
+    if fam in ('sage_a15', 'qwen3_5_moe'):
+        from welq.engine.sage_engine import SageEngine
+        return SageEngine(checkpoint_dir, **kwargs), 'sage_a15'
     if fam == 'muse_glimmer_dense':
         from welq.engine.muse_engine import MuseEngine
         return MuseEngine(checkpoint_dir, **kwargs), fam

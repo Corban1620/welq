@@ -1,0 +1,18 @@
+{"bytes": 16645924, "gib": 0.016, "kind": "cleanup168_item", "path": "exp_opt/exp_opt168/work/audit", "wall_s": 0.0}
+{"bytes": 344368, "gib": 0.0, "kind": "cleanup168_item", "path": "exp_opt/exp_opt168/work/cal_clean_sage_a15", "wall_s": 0.0}
+{"bytes": 50616780143, "gib": 47.141, "kind": "cleanup168_item", "path": "exp_opt/exp_opt168/work/comp", "wall_s": 0.14}
+{"bytes": 10156465, "gib": 0.009, "kind": "cleanup168_item", "path": "exp_opt/exp_opt168/work/comp_eval", "wall_s": 0.0}
+{"bytes": 103335664, "gib": 0.096, "kind": "cleanup168_item", "path": "exp_opt/exp_opt168/work/ec3", "wall_s": 0.01}
+{"bytes": 410141864, "gib": 0.382, "kind": "cleanup168_item", "path": "exp_opt/exp_opt168/work/empty_cache", "wall_s": 0.0}
+{"bytes": 786983708, "gib": 0.733, "kind": "cleanup168_item", "path": "exp_opt/exp_opt168/work/eval_suite", "wall_s": 0.0}
+{"bytes": 0, "gib": 0.0, "kind": "cleanup168_item", "path": "exp_opt/exp_opt168/work/hessians", "wall_s": 0.0}
+{"bytes": 1414, "gib": 0.0, "kind": "cleanup168_item", "path": "exp_opt/exp_opt168/work/live168_2.25.log", "wall_s": 0.0}
+{"bytes": 1414, "gib": 0.0, "kind": "cleanup168_item", "path": "exp_opt/exp_opt168/work/live168_3.00.log", "wall_s": 0.0}
+{"bytes": 445464464, "gib": 0.415, "kind": "cleanup168_item", "path": "exp_opt/exp_opt168/work/mtp", "wall_s": 0.0}
+{"bytes": 2419355032, "gib": 2.253, "kind": "cleanup168_item", "path": "exp_opt/exp_opt168/work/shared_final", "wall_s": 0.0}
+{"bytes": 4636840511, "gib": 4.318, "kind": "cleanup168_item", "path": "exp_opt/exp_opt168/work/src", "wall_s": 0.0}
+{"bytes": 23415556, "gib": 0.022, "kind": "cleanup168_item", "path": "exp_opt/exp_opt168/work/src_root", "wall_s": 0.0}
+{"bytes": 96351584653, "gib": 89.734, "kind": "cleanup168_item", "path": "exp_opt/exp_opt168/work/teacher_hidden", "wall_s": 0.41}
+{"bytes": 40, "gib": 0.0, "kind": "cleanup168_item", "path": "exp_opt/exp_opt168/work/tmp", "wall_s": 0.0}
+{"bytes": 825086, "gib": 0.001, "kind": "cleanup168_item", "path": "exp_opt/exp_opt168/work/wt2", "wall_s": 0.0}
+{"checkpoints": {"2.25": {"bytes_exact": 13519885535, "bytes_meta_text": 12626705224, "bytes_meta_total": 13519880848, "gib": 12.591, "n_files": 55, "path": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt168/work/ckpt/welq_sage_a15_35b_2.25bpw", "vision_bytes": 893175624}, "3.00": {"bytes_exact": 16288063594, "bytes_meta_text": 15394883283, "bytes_meta_total": 16288058907, "gib": 15.169, "n_files": 55, "path": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt168/work/ckpt/welq_sage_a15_35b_3.00bpw", "vision_bytes": 893175624}}, "ckpt_total_bytes": 29807949129, "ckpt_total_gib": 27.761, "disk_free_gib_after": 259.8321, "disk_free_gib_before": 117.4157, "kind": "cleanup168_summary", "pass_": true, "removed_total_bytes": 155821876306, "removed_total_gib": 145.12, "work_children": ["ckpt"]}
