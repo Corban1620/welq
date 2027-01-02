@@ -1,0 +1,104 @@
+{
+  "Corban1620/WELQ-Muse-Glimmer-1.5-30B": {
+    "branches": {
+      "2.0bpw": {
+        "assistant_uploaded": false,
+        "branch_created": true,
+        "card_uploaded": true,
+        "weights_uploaded": false
+      },
+      "2.25bpw": {
+        "assistant_uploaded": false,
+        "branch_created": true,
+        "card_uploaded": true,
+        "weights_uploaded": false
+      },
+      "2.5bpw": {
+        "assistant_uploaded": false,
+        "branch_created": true,
+        "card_uploaded": true,
+        "weights_uploaded": false
+      },
+      "3.0bpw": {
+        "assistant_uploaded": false,
+        "branch_created": true,
+        "card_uploaded": true,
+        "weights_uploaded": false
+      }
+    },
+    "main_card": true,
+    "repo_created": true
+  },
+  "Corban1620/WELQ-NemoChonk-Nano-95B-A7B": {
+    "branches": {
+      "2.5bpw": {
+        "assistant_uploaded": false,
+        "branch_created": true,
+        "card_uploaded": true,
+        "weights_uploaded": false
+      },
+      "2.8bpw": {
+        "assistant_uploaded": false,
+        "branch_created": true,
+        "card_uploaded": true,
+        "weights_uploaded": false
+      },
+      "3.0bpw": {
+        "assistant_uploaded": false,
+        "branch_created": true,
+        "card_uploaded": true,
+        "weights_uploaded": false
+      }
+    },
+    "main_card": true,
+    "repo_created": true
+  },
+  "Corban1620/WELQ-Nemotron-Cascade-3-30B-A3B": {
+    "branches": {
+      "2.0bpw": {
+        "assistant_uploaded": false,
+        "branch_created": true,
+        "card_uploaded": true,
+        "weights_uploaded": false
+      },
+      "2.25bpw": {
+        "assistant_uploaded": false,
+        "branch_created": true,
+        "card_uploaded": true,
+        "weights_uploaded": false
+      },
+      "2.5bpw": {
+        "assistant_uploaded": false,
+        "branch_created": true,
+        "card_uploaded": true,
+        "weights_uploaded": false
+      },
+      "3.0bpw": {
+        "assistant_uploaded": false,
+        "branch_created": true,
+        "card_uploaded": true,
+        "weights_uploaded": false
+      }
+    },
+    "main_card": true,
+    "repo_created": true
+  },
+  "Corban1620/WELQ-Qwen4-35B-A3B": {
+    "branches": {
+      "2.25bpw": {
+        "assistant_uploaded": false,
+        "branch_created": true,
+        "card_uploaded": true,
+        "weights_uploaded": false
+      },
+      "3.0bpw": {
+        "assistant_uploaded": false,
+        "branch_created": true,
+        "card_uploaded": true,
+        "weights_uploaded": false
+      }
+    },
+    "main_card": true,
+    "repo_created": true
+  }
+}

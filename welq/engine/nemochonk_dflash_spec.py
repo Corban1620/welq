@@ -10,9 +10,20 @@ import os
 import time
 import gc
 import torch
+from welq.spec.sampling import (
+    filtered_probs_rows as _fast_probs, draw_from_row_weights as _draw_row,
+    pointmass_reject_pair as _pm_reject, dflash_reject_pair as _df_reject, PairReader,
+    fast_filtered_probs as _fast_filter_probs, sample_logits_token as _sample_logits_token,
+)
+from welq.spec.grammar_runtime import (
+    grammar_active as _g_on, grammar_mask_prefill_logits as _g_prefill,
+    grammar_plan_lookup as _g_plan_lk, grammar_plan_dflash as _g_plan_df,
+    grammar_apply_verify_masks as _g_rows, grammar_commit_emitted as _g_commit,
+    grammar_mask_after as _g_after, grammar_apply_mask_tensor as _g_mask_apply,
+)
 
 
-def _filtered_probs_row(logits, temperature=1.0, top_p=1.0, top_k=0, min_p=0.0):
+def _ref_filter_1d(logits, temperature=1.0, top_p=1.0, top_k=0, min_p=0.0):
     x = logits.float()
     if float(temperature) != 1.0:
         x = x / float(temperature)
@@ -36,7 +47,21 @@ def _filtered_probs_row(logits, temperature=1.0, top_p=1.0, top_k=0, min_p=0.0):
     return p
 
 
+def _use_fast_sample_filter(top_p):
+    return (os.environ.get('WELQ_FAST_SAMPLE_FILTER', '0') == '1'
+            and bool(top_p) and 0.0 < float(top_p) < 1.0)
+
+
+def _filtered_probs_row(logits, temperature=1.0, top_p=1.0, top_k=0, min_p=0.0, check_ties=True):
+    if _use_fast_sample_filter(top_p):
+        return _fast_filter_probs(logits, temperature, top_p, top_k, min_p,
+                                  check_ties=check_ties)
+    return _ref_filter_1d(logits, temperature, top_p, top_k, min_p)
+
+
 def _filtered_probs_rows(logits, temperature=1.0, top_p=1.0, top_k=0, min_p=0.0):
+    if _use_fast_sample_filter(top_p):
+        return _fast_filter_probs(logits, temperature, top_p, top_k, min_p)
     if (top_k and int(top_k) > 0) or (top_p and 0.0 < float(top_p) < 1.0):
         return torch.stack([_filtered_probs_row(logits[i], temperature, top_p, top_k, min_p)
                             for i in range(logits.shape[0])], 0)
@@ -49,7 +74,6 @@ def _filtered_probs_rows(logits, temperature=1.0, top_p=1.0, top_k=0, min_p=0.0)
         p.masked_fill_(p < thr, 0.0)
         p.div_(p.sum(dim=-1, keepdim=True).clamp_min(1e-30))
     return p
-
 
 def _install_host_verify_fix(eng):
     """Fix multi-chunk scratch overwrite in NemoChonkEngine._ver_moe_host for disk/high-BPW verify.
@@ -266,6 +290,8 @@ def resolve_spec_mode(engine, requested='auto', dflash_factory=None, projected=N
 
 
 class NemoChonkDFlashSession:
+    grammar_session = None
+
     def __init__(self, engine, dflash=None, max_draft=7, lookup=True, verbose=False,
                  dflash_factory=None, spec_mode=None):
         self.eng = engine
@@ -566,6 +592,18 @@ class NemoChonkDFlashSession:
         return self
 
     @torch.no_grad()
+    def set_grammar(self, spec, tokenizer=None, initial_mode='think', **kwargs):
+        if spec is None:
+            self.grammar_session = None
+            return None
+        from welq.spec.grammar import GrammarSession
+        if isinstance(spec, GrammarSession):
+            self.grammar_session = spec
+        else:
+            self.grammar_session = GrammarSession(spec, tokenizer=tokenizer,
+                                                  initial_mode=initial_mode, **kwargs)
+        return self.grammar_session
+
     def prefill_cached(self, ids, sample=False, temperature=1.0, top_p=1.0, top_k=0,
                        min_p=0.0, generator=None, capture_taps=True, **kw):
         ids = [int(x) for x in ids]
@@ -619,6 +657,7 @@ class NemoChonkDFlashSession:
                 self.eng.capture_dflash_taps = False
         logits, _ = self.eng.prefill_layer_major(
             ids, capture_taps=bool(self.dflash is not None or self._probation_left > 0))
+        _g_prefill(getattr(self, 'grammar_session', None), logits)
         if sample:
             p = _filtered_probs_row(logits.detach(), temperature, top_p, top_k, min_p)
             self.pending = int(torch.multinomial(p, 1, generator=generator).item())
@@ -801,10 +840,13 @@ class NemoChonkDFlashSession:
                     and not getattr(self, '_fallback_active', False)
                     and not getattr(self, '_m1_calib_done', False))
 
-    def _should_force_m1(self, strong, t1_burst):
+    def _should_force_m1(self, strong, t1_burst, has_li=False):
         if strong or t1_burst:
             return False
         if getattr(self, '_fallback_active', False):
+            # Break-even fallback still lets Lookup propose copy candidates.
+            if has_li:
+                return False
             return True
         if (getattr(self, '_force_m1_env', False)
                 and os.environ.get('WELQ_DFLASH_FALLBACK_M1', '0') == '1'):
@@ -812,7 +854,7 @@ class NemoChonkDFlashSession:
         return self._m1_needs_calib()
 
     def _run_target_m1_sampled(self, pending, pos0, temperature, top_p, top_k, min_p,
-                               generator):
+                               generator, max_new=None):
         """One exact target-only sampled step (pending token -> next bonus)."""
         t0 = time.perf_counter()
         eng = self.eng
@@ -825,6 +867,92 @@ class NemoChonkDFlashSession:
                     and getattr(eng, 'captured', False)
                     and getattr(eng, 'graph', None) is not None)
         if use_fast:
+            gs = getattr(self, 'grammar_session', None)
+            burst_n = int(os.environ.get('WELQ_M1_SAMPLE_BURST', '32') or 32)
+            b_run = burst_n if max_new is None else min(burst_n, max(1, int(max_new)))
+            if (b_run > 1 and not _g_on(gs)
+                    and os.environ.get('WELQ_M1_SAMPLE_BURST_DISABLE', '1') != '1'):
+                ts = time.perf_counter()
+                dev = eng.logits.device
+                if (hasattr(eng, '_can_step_graph_device') and eng._can_step_graph_device()
+                        and int(eng.pos) + b_run <= int(eng.max_ctx)):
+                    from welq.engine.nemochonk_prefill16 import get_prefill16_ext
+                    eng._sync_gdp_canon()
+                    eng._ensure_moe_table_current()
+                    ext16 = get_prefill16_ext()
+                    gather = ext16.gather_embed_pin_pos
+                    embp_ptr = eng._ensure_embed_pin_bf16().data_ptr()
+                    g_emb = eng._g_emb; pos_buf = eng._pos_buf
+                    gb = eng._graph_bundle
+                    g_short = gb.layers_short
+                    g_long = gb.layers_long if gb.layers_long is not None else gb.layers_short
+                    fg = gb.final_graph
+                    dsa_lim = int(eng.cfg.dsa_topk)
+                    epos0 = int(eng.pos)
+                    cur_t = torch.tensor(int(pending), dtype=torch.int64, device=dev)
+                    seq_gpu = []
+                    for _i in range(b_run):
+                        seq_gpu.append(cur_t)
+                        gather(embp_ptr, cur_t.reshape(1), g_emb, pos_buf, epos0 + _i)
+                        (g_long if (epos0 + _i + 1) > dsa_lim else g_short).replay()
+                        fg.replay()
+                        p_b = _filtered_probs_row(eng.logits.detach(), temperature, top_p, top_k, min_p, check_ties=False)
+                        cur_t = torch.multinomial(p_b, 1, generator=generator).squeeze(0)
+                    eng.pos = epos0 + b_run
+                    eng._graph_argmax_valid = True
+                    vals = torch.stack(seq_gpu + [cur_t]).cpu().tolist()
+                else:
+                    cur_t = torch.tensor(int(pending), dtype=torch.int64, device=dev)
+                    seq_gpu = []
+                    for _i in range(b_run):
+                        seq_gpu.append(cur_t)
+                        eng.step_token_device(cur_t, use_graph=False)
+                        p_b = _filtered_probs_row(eng.logits.detach(), temperature, top_p, top_k, min_p, check_ties=False)
+                        cur_t = torch.multinomial(p_b, 1, generator=generator).squeeze(0)
+                    vals = torch.stack(seq_gpu + [cur_t]).cpu().tolist()
+                emitted_b = [int(x) for x in vals[:b_run]]
+                bonus_b = int(vals[b_run])
+                dt_ms = (time.perf_counter() - ts) * 1000.0
+                per_tok_ms = dt_ms / max(1, b_run)
+                if self.lookup is not None:
+                    for _j in range(b_run):
+                        self.lookup.update_round(accepted=0, proposed=0)
+                    self.lookup.append(emitted_b)
+                if self.dflash is None:
+                    self._ingest_pending = None
+                else:
+                    p_ing = getattr(self, '_ingest_pending', None)
+                    if p_ing is None:
+                        self._ingest_pending = [int(pos0), int(pos0) + b_run]
+                    elif int(p_ing[1]) == int(pos0):
+                        p_ing[1] = int(pos0) + b_run
+                    else:
+                        self._flush_dflash_ingest()
+                        self._ingest_pending = [int(pos0), int(pos0) + b_run]
+                self.pos = int(pos0) + b_run
+                self.pending = int(bonus_b)
+                self._seq.extend(emitted_b)
+                self._m1_step_hist = [float(per_tok_ms)] * min(8, max(1, b_run))
+                self._m1_step_ms = float(per_tok_ms)
+                self._m1_calib_done = True
+                confirm_mode = bool(getattr(self, '_lookup_confirm', False))
+                if confirm_mode and hasattr(self, '_lookup_guard'):
+                    g = self._lookup_guard
+                    for _j in range(b_run):
+                        g.update_round('target_m1', 0, 0, emitted=1, step_ms=per_tok_ms,
+                                       m1_step_ms=None, confirm_mode=True,
+                                       fail_suppress=0, efficiency_window=0)
+                    self._lookup_confirmed = bool(g.confirmed)
+                    self._m8_cooldown_left = int(g.m8_cooldown_left)
+                base_rec = dict(accepted_drafts=0, emitted=1, bonus=0, K_drafted=0, M=1,
+                                rows_round=1, conf=1.0, draft_ms=0.0, verify_ms=round(per_tok_ms, 4),
+                                sample_ms=0.0, step_ms=round(per_tok_ms, 4), tau=1,
+                                sampled=True, suffix_source='target_m1')
+                for _j in range(b_run):
+                    self.stats.append(dict(base_rec))
+                rec = dict(base_rec, emitted=b_run, tau=b_run, bonus=int(bonus_b),
+                           step_ms=round(dt_ms, 4), verify_ms=round(dt_ms, 4))
+                return emitted_b, rec
             ev0 = getattr(self, '_m1_ev0', None)
             if ev0 is None:
                 try:
@@ -841,8 +969,14 @@ class NemoChonkDFlashSession:
             if ev0 is not None:
                 ev1.record()
             ts = time.perf_counter()
-            p = _filtered_probs_row(eng.logits.detach(), temperature, top_p, top_k, min_p)
-            bonus = int(torch.multinomial(p, 1, generator=generator).item())
+            lg_m = eng.logits.detach()
+            if _g_on(gs):
+                _g_mask_apply(gs, lg_m, _g_after(gs, [int(pending)]))
+            if os.environ.get('WELQ_FAST_SAMPLE', '1') != '0' and not _g_on(gs):
+                bonus = _sample_logits_token(lg_m, temperature, top_p, top_k, min_p, generator=generator)
+            else:
+                p = _filtered_probs_row(lg_m, temperature, top_p, top_k, min_p)
+                bonus = int(torch.multinomial(p, 1, generator=generator).item())
             wall_sample = (time.perf_counter() - ts) * 1000.0
             if ev0 is not None:
                 try:
@@ -866,8 +1000,15 @@ class NemoChonkDFlashSession:
                 pass
         verify_wall = (time.perf_counter() - tv) * 1000.0
         ts = time.perf_counter()
-        p = _filtered_probs_row(rows[0], temperature, top_p, top_k, min_p)
-        bonus = int(torch.multinomial(p, 1, generator=generator).item())
+        lg_m = rows[0]
+        gs2 = getattr(self, 'grammar_session', None)
+        if _g_on(gs2):
+            _g_mask_apply(gs2, lg_m, _g_after(gs2, [int(pending)]))
+        if os.environ.get('WELQ_FAST_SAMPLE', '1') != '0' and not _g_on(gs2):
+            bonus = _sample_logits_token(lg_m, temperature, top_p, top_k, min_p, generator=generator)
+        else:
+            p = _filtered_probs_row(lg_m, temperature, top_p, top_k, min_p)
+            bonus = int(torch.multinomial(p, 1, generator=generator).item())
         sample_ms = (time.perf_counter() - ts) * 1000.0
         verify_ms = max(0.0, verify_wall - 0.0)
         eng.rollback_verify([pending], pos0, 1, snap)
@@ -1001,6 +1142,7 @@ class NemoChonkDFlashSession:
     def _finish_round(self, inputs, pos0, P, bonus, lookup, acc, drafted, draft_ms,
                       verify_ms, step_ms, suffix_source, sampled, conf=1.0, sample_ms=0.0):
         emitted = inputs[:P]
+        _g_commit(getattr(self, 'grammar_session', None), inputs, P)
         if self.lookup is not None:
             self.lookup.update_round(accepted=int(acc), proposed=int(drafted))
             self.lookup.append(emitted)
@@ -1123,13 +1265,22 @@ class NemoChonkDFlashSession:
         pending = int(self.pending); pos0 = self.pos
         drafts, df_drafts, confs, draft_ms, suffix = self._propose_greedy(pending)
         K = len(drafts)
+        gs_g = getattr(self, 'grammar_session', None)
+        row_masks_g = None
+        if _g_on(gs_g):
+            drafts, inputs_g, row_masks_g = _g_plan_lk(gs_g, drafts, pending, len(drafts))
+            K = len(drafts)
         if (K == 0 and self.dflash is None
                 and self._probation_left <= 0
                 and getattr(self.eng, 'captured', False)
                 and getattr(self.eng, 'graph', None) is not None):
             tv = time.perf_counter()
             self.eng.step(pending, use_graph=True)
-            bonus = int(self.eng.get_argmax())
+            if _g_on(gs_g):
+                _g_mask_apply(gs_g, self.eng.logits, _g_after(gs_g, [pending]))
+                bonus = int(self.eng.logits.argmax().item())
+            else:
+                bonus = int(self.eng.get_argmax())
             verify_ms = (time.perf_counter() - tv) * 1000.0
             em, rec = self._finish_round([pending], pos0, 1, bonus, None, 0, 0,
                                          draft_ms, verify_ms,
@@ -1141,6 +1292,8 @@ class NemoChonkDFlashSession:
         tv = time.perf_counter()
         cap_taps = bool((self.dflash is not None and not getattr(self, '_fallback_active', False)) or self._probation_left > 0)
         rows = self.eng.verify_tokens(inputs, pos0, return_all=True, capture_taps=cap_taps)
+        if _g_on(gs_g):
+            rows = _g_rows(gs_g, row_masks_g, rows)
         torch.cuda.synchronize()
         if hasattr(self.eng, 'dyn_refit_observe'):
             self.eng.dyn_refit_observe(len(inputs))
@@ -1157,7 +1310,7 @@ class NemoChonkDFlashSession:
         else:
             P = acc + 1; bonus = targ[acc]
         self.eng.rollback_verify(inputs, pos0, P, snap)
-        conf = float(confs[K - 1]) if confs is not None and len(confs) >= max(1, K) else 1.0
+        conf = float(confs[K - 1]) if confs is not None and K > 0 and len(confs) >= K else 1.0
         return self._finish_round(inputs, pos0, P, bonus, None, acc, K, draft_ms, verify_ms,
                                   (time.perf_counter() - t0) * 1000.0, suffix, False, conf)
 
@@ -1178,21 +1331,22 @@ class NemoChonkDFlashSession:
                        draft_ms=0.0, verify_ms=0.0, sample_ms=0.0, step_ms=0.0,
                        tau=1, sampled=True, suffix_source='pending')
             self.stats.append(rec)
+            _g_commit(getattr(self, 'grammar_session', None), [pending], 1)
             return [pending], rec
         draft_ms = 0.0; ql = None; loc = None; sl = None; suffix = 'dflash2'
         li, width, strong, t1_burst, matched = self._lookup_probe(pending)
-        if self._should_force_m1(strong, t1_burst):
+        if self._should_force_m1(strong, t1_burst, has_li=li is not None):
             # Calibration / rolling break-even fallback: one exact target-only
             # step.  When DFlash is gone this uses the retained decode graph.
             return self._run_target_m1_sampled(pending, pos0, temperature, top_p,
-                                              top_k, min_p, generator)
+                                              top_k, min_p, generator, max_new=max_new)
         if li is None and self.dflash is None:
             if (getattr(self, 'spec_mode', 'dflash') == 'dflash'
                     and self._probation_left <= 0 and not self._lookup_heavy):
                 self._load_dflash_for_prompt(self._seq)
         if li is None and self.dflash is None:
             return self._run_target_m1_sampled(pending, pos0, temperature, top_p,
-                                              top_k, min_p, generator)
+                                              top_k, min_p, generator, max_new=max_new)
         if li is not None:
             drafts = self._fit_width(li.tokens, width)
             suffix = li.fused
@@ -1200,7 +1354,7 @@ class NemoChonkDFlashSession:
             self._flush_dflash_ingest()
             td = time.perf_counter()
             handle = self.dflash.draft_distribution_launch(
-                pending, pos0, need=width, qtemp=1.0, generator=generator)
+                pending, pos0, need=width, qtemp=float(os.environ.get('WELQ_DFLASH_QTEMP', '1.0')), generator=generator)
             df_drafts, ql, loc, sl = self.dflash.draft_distribution_finish(handle)
             draft_ms = (time.perf_counter() - td) * 1000.0
             if self.lookup is not None:
@@ -1223,7 +1377,16 @@ class NemoChonkDFlashSession:
             if K > cap:
                 drafts = drafts[:cap]
                 K = cap
-        inputs = [pending] + drafts
+        gs_s = getattr(self, 'grammar_session', None)
+        row_masks_s = None
+        if _g_on(gs_s):
+            if ql is None:
+                drafts, inputs, row_masks_s = _g_plan_lk(gs_s, drafts, pending, len(drafts))
+            else:
+                drafts, inputs, row_masks_s = _g_plan_df(gs_s, drafts, pending)
+            K = len(drafts)
+        else:
+            inputs = [pending] + drafts
         M = len(inputs)
         snap = self._snap(len(inputs))
         tv = time.perf_counter()
@@ -1241,71 +1404,85 @@ class NemoChonkDFlashSession:
         if ev0 is not None:
             ev0.record()
         rows = self.eng.verify_tokens(inputs, pos0, return_all=True, capture_taps=cap_taps)
+        if _g_on(gs_s):
+            rows = _g_rows(gs_s, row_masks_s, rows)
         if ev0 is not None:
             ev1.record()
         if hasattr(self.eng, 'dyn_refit_observe'):
             self.eng.dyn_refit_observe(len(inputs))
         verify_ms = (time.perf_counter() - tv) * 1000.0
         tsample = time.perf_counter()
-        p = _filtered_probs_rows(rows, temperature, top_p, top_k, min_p)
-        # Keep the uniform draws on device: tolist() would add an extra full
-        # GPU->CPU sync before the acceptance check on every round.
-        us_dev = torch.rand(K + 1, generator=generator,
-                            device=generator.device if generator is not None else p.device)
-        accepted = 0; bonus = None; rejected = False
-        if ql is None:
-            # point-mass lookup proposals: accept draft d_i with prob p_i[d_i].
-            # Check all K acceptances in one tiny gather/all so the common
-            # strong-Lookup all-accept round costs one sync instead of K syncs.
-            draft_idx = torch.tensor(drafts[:K], dtype=torch.long, device=p.device)
-            pvals = p[:K].gather(1, draft_idx[:, None]).squeeze(1)
-            accmask = us_dev[:K] <= pvals
-            if K == 0 or bool(accmask.all().item()):
-                accepted = K
-                bonus = int(torch.multinomial(p[K], 1, generator=generator).item())
+        _tsample0 = time.perf_counter()
+        if (temperature is not None and float(temperature) > 0.0
+                and os.environ.get('WELQ_FAST_REJECTION', '1') != '0'
+                and (ql is None or os.environ.get('WELQ_FAST_REJECTION_DFLASH', '0') == '1')):
+            p = _fast_probs(rows, temperature, top_p, top_k, min_p)
+            u = torch.rand(K + 1, generator=generator,
+                           device=(generator.device if generator is not None else p.device))
+            if ql is None:
+                drafts_t = torch.tensor([int(x) for x in drafts[:K]], dtype=torch.long,
+                                        device=p.device)
+                pair = _pm_reject(p, drafts_t, u)
             else:
-                mask_host = accmask.tolist()
-                bad = next(i for i, ok in enumerate(mask_host) if not ok)
-                accepted = bad
-                rejected = True
-                pi = p[bad]
-                resid = pi.clone(); resid[drafts[bad]] = 0.0
-                # torch.multinomial accepts unnormalized non-negative weights;
-                # avoid an extra division kernel on the rejection path.
-                if float(resid.sum().item()) <= 1e-12:
-                    bonus = int(torch.argmax(pi).item())
+                pair = _df_reject(p, ql[:K], loc[:K], sl, u)
+            pr_read = getattr(self, '_pair_reader', None)
+            if pr_read is None:
+                pr_read = PairReader()
+                self._pair_reader = pr_read
+            accepted, bonus = pr_read.read(pair)
+            rejected = int(accepted) < int(K)
+            P = (int(accepted) + 1) if rejected else (int(K) + 1)
+        else:
+            p = _filtered_probs_rows(rows, temperature, top_p, top_k, min_p)
+            us_dev = torch.rand(K + 1, generator=generator,
+                                device=generator.device if generator is not None else p.device)
+            accepted = 0; bonus = None; rejected = False
+            if ql is None:
+                draft_idx = torch.tensor(drafts[:K], dtype=torch.long, device=p.device)
+                pvals = p[:K].gather(1, draft_idx[:, None]).squeeze(1)
+                accmask = us_dev[:K] <= pvals
+                if K == 0 or bool(accmask.all().item()):
+                    accepted = K
+                    bonus = int(torch.multinomial(p[K], 1, generator=generator).item())
                 else:
-                    bonus = int(torch.multinomial(resid, 1, generator=generator).item())
-        else:
-            # distributional DFlash-2 shortlist proposals q_i over sl
-            us = us_dev.tolist()
-            qsc = ql.float()
-            qprob = torch.softmax(qsc, dim=-1)
-            sl_ids = sl.to(device=p.device, dtype=torch.long)
-            for i in range(K):
-                pi = p[i]
-                d = int(drafts[i])
-                loc_i = int(loc[i].item())
-                qi = float(qprob[i, loc_i].item())
-                pd = float(pi[d].item())
-                ratio = min(1.0, pd / max(qi, 1e-30)) if qi > 0 else (1.0 if pd > 0 else 0.0)
-                if float(us[i]) <= ratio:
-                    accepted += 1; continue
-                # exact residual (p_i - q_i)_+ normalized
-                qfull = torch.zeros_like(pi)
-                qfull.index_copy_(0, sl_ids, qprob[i])
-                resid = (pi - qfull).clamp_min(0.0)
-                tot = float(resid.sum().item())
-                if tot <= 1e-12:
-                    resid = pi; tot = float(resid.sum().item())
-                bonus = int(torch.multinomial(resid / max(tot, 1e-30), 1, generator=generator).item())
-                rejected = True; break
-            if not rejected:
-                bonus = int(torch.multinomial(p[K], 1, generator=generator).item())
-        if rejected:
-            P = accepted + 1
-        else:
-            P = K + 1
+                    mask_host = accmask.tolist()
+                    bad = next(i for i, ok in enumerate(mask_host) if not ok)
+                    accepted = bad
+                    rejected = True
+                    pi = p[bad]
+                    resid = pi.clone(); resid[drafts[bad]] = 0.0
+                    if float(resid.sum().item()) <= 1e-12:
+                        bonus = int(torch.argmax(pi).item())
+                    else:
+                        bonus = int(torch.multinomial(resid, 1, generator=generator).item())
+            else:
+                us = us_dev.tolist()
+                qsc = ql.float()
+                qprob = torch.softmax(qsc, dim=-1)
+                sl_ids = sl.to(device=p.device, dtype=torch.long)
+                for i in range(K):
+                    pi = p[i]
+                    d = int(drafts[i])
+                    loc_i = int(loc[i].item())
+                    qi = float(qprob[i, loc_i].item())
+                    pd = float(pi[d].item())
+                    ratio = min(1.0, pd / max(qi, 1e-30)) if qi > 0 else (1.0 if pd > 0 else 0.0)
+                    if float(us[i]) <= ratio:
+                        accepted += 1; continue
+                    qfull = torch.zeros_like(pi)
+                    qfull.index_copy_(0, sl_ids, qprob[i])
+                    resid = (pi - qfull).clamp_min(0.0)
+                    tot = float(resid.sum().item())
+                    if tot <= 1e-12:
+                        resid = pi; tot = float(resid.sum().item())
+                    bonus = int(torch.multinomial(resid / max(tot, 1e-30), 1, generator=generator).item())
+                    rejected = True; break
+                if not rejected:
+                    bonus = int(torch.multinomial(p[K], 1, generator=generator).item())
+            if rejected:
+                P = accepted + 1
+            else:
+                P = K + 1
         wall_sample = (time.perf_counter() - tsample) * 1000.0
         if ev0 is not None:
             try:

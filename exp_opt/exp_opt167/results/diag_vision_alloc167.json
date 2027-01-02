@@ -1,0 +1,56 @@
+[
+  {
+    "tag": "startup",
+    "alloc_gib": 13.0144,
+    "reserved_gib": 13.1445,
+    "dyn_t1_bytes": 0,
+    "dyn_slab": false,
+    "bytes_t1": 8429371392,
+    "n_t1": 4931
+  },
+  {
+    "tag": "after_text_before",
+    "alloc_gib": 14.5538,
+    "reserved_gib": 14.7383,
+    "dyn_t1_bytes": 1728380928,
+    "dyn_slab": true,
+    "bytes_t1": 10157752320,
+    "n_t1": 5798
+  },
+  {
+    "tag": "before_encode",
+    "alloc_gib": 14.5538,
+    "reserved_gib": 14.7383,
+    "dyn_t1_bytes": 1728380928,
+    "dyn_slab": true,
+    "bytes_t1": 10157752320,
+    "n_t1": 5798
+  },
+  {
+    "tag": "after_encode",
+    "alloc_gib": 14.5538,
+    "reserved_gib": 14.7363,
+    "dyn_t1_bytes": 1728380928,
+    "dyn_slab": true,
+    "bytes_t1": 10157752320,
+    "n_t1": 5798
+  },
+  {
+    "tag": "after_image_stream",
+    "alloc_gib": 12.9441,
+    "reserved_gib": 13.7773,
+    "dyn_t1_bytes": 0,
+    "dyn_slab": false,
+    "bytes_t1": 8429371392,
+    "n_t1": 4931
+  },
+  {
+    "tag": "after_followup",
+    "alloc_gib": 14.5535,
+    "reserved_gib": 14.7363,
+    "dyn_t1_bytes": 1727791104,
+    "dyn_slab": true,
+    "bytes_t1": 10157162496,
+    "n_t1": 5857
+  }
+]

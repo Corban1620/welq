@@ -311,6 +311,8 @@ def serve_main(argv=None):
                          '(<1.0 GiB -> lookup, else dflash); dflash=explicit DFlash-2+Lookup; '
                          'lookup=zero-VRAM suffix lookup; off=target-only (serve default auto)')
     ap.add_argument('--dflash-path', default=None, help='Frozen DFlash-2 directory override')
+    ap.add_argument('--grammar', action='store_true', help='Default strict grammar enforcement when request omits response_format')
+    ap.add_argument('--vision-weights', default=None, help='Safetensors NemoChonk vision tower + projector weights for elastic GPU vision')
     add_offload_args(ap)
     a, _unknown = ap.parse_known_args(argv)
     if getattr(a, 'lookup', False) and not any(x == '--spec-mode' or x.startswith('--spec-mode=') for x in (argv or [])):

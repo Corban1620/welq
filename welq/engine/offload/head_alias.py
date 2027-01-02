@@ -61,7 +61,7 @@ class HeadAliasRuntime:
             # lm_head GPU copy already present; only host embed path is used (no staging)
             self._stage_flat = None
             return
-        if getattr(eng, 'tiered_mirror', None) is not None and self._chunked_ok():
+        if self._chunked_ok():
             self._ensure_chunked_buffers()
             self._stage_flat = None
             return
@@ -88,7 +88,7 @@ class HeadAliasRuntime:
             eng.ext.lmhead_int6_fast(eng.lm_payload, eng.lm_scales, lm_xrot, eng.logits,
                                      eng.V, 1024, eng.argmax_pv, eng.argmax_pi)
             return
-        if getattr(eng, 'tiered_mirror', None) is not None and self._chunked_ok():
+        if self._chunked_ok():
             self._chunked_lmhead(lm_xrot)
             return
         lp = eng._lm_pin

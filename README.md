@@ -9,6 +9,7 @@ Native gfx1201 inference engine, CLI and OpenAI-compatible server for strictly-p
 - **Zero-pickle runtime**: safetensors checkpoints and strict byte ceilings; production `welq/` has zero `torch.load`/`torch.save` calls and zero pickled artifacts in the release.
 - **Native gfx1201 kernels**: Col256/Col128 trellis, WMMA MR attention (v2 SWA-ring-safe), staged M=16 early exit, single-launch graph decode, 2-stream compute/copy discipline, 0 HIP spills across 1,625 compiled functions.
 - **Reproducible evidence**: every release claim is regenerated from `results/*.jsonl`, with honest misses kept visible.
+- **exp167 runtime upgrades (checkpoint-compatible)**: RDNA4 16K prefill (NemoChonk +186–255% vs Step0 legacy; Qwen4 +28%/+67%), elastic GPU vision (0 MiB idle, exact BF16 features), GPU shortlist sampling for T=1.0 (single scalar readback, MC TV <=0.0088, 128/128 greedy parity), and optional `llguidance` JSON/tool grammar with lossless Lookup/DFlash speculation. Details: [`exp_opt/exp_opt167/README.md`](exp_opt/exp_opt167/README.md).
 
 ## Quickstart (30 seconds)
 
@@ -73,6 +74,7 @@ Full per-tier quality/speed tables and audits: [`RELEASE_v1.0.md`](RELEASE_v1.0.
 
 ## Release notes
 
+- **exp167 (2027-01-02, no new tag)**: RDNA4 runtime upgrades on locked v1.0.0 checkpoints — NemoChonk 16K 1873/1850/1470 tok/s (+251/+255/+186% vs Step0, peaks 14.67-14.78 GiB), Qwen4 16K +28%/+67% (cos 0.995/0.996, greedy 32/32); elastic GPU vision (0 MiB idle, 0.40-0.60 vs 3.23-3.38 GiB borrowed, BF16 cos 1.0); sampled T=1.0 fast shortlist + pair rejection (MC TV <=0.0088, 128/128 greedy, all spec peaks <=14.79 GiB; DFlash +12.6/+14.5/+12.4% vs before-K0; honest hardware-limit partial vs +12.7%); optional `llguidance` grammar (20/20 schema, 10/10 tool, mean speedup 1.15/1.14x, live SSE). Honest narrow misses: 2.80 K0 min 67.79 vs 68, 3.00 fresh 2K 1380 vs 1394, elastic speed ~2-3x cold reload (not 3.9x). 2,097 HIP funcs 0 spills, 182 passed/0 failed pytest. See [`exp_opt/exp_opt167/README.md`](exp_opt/exp_opt167/README.md).
 - **v1.0.0 tag**: created and pushed after all exp166 cross-family release gates passed.
 - **exp166 (this release)**: shared `welq/spec` unification, zero-config family auto-detection, zero-pickle torch.load removal, uniform server `/health`, unified manifest + `v1.0.0` release docs, full cross-family gate suite.
 - **exp165**: Muse SWA-ring v2 attention fix, T=1 speculation recalibration, staged M=16; copy T=1 114.8 emit tok/s honest near-miss vs 115.
@@ -92,7 +94,7 @@ Full per-tier quality/speed tables and audits: [`RELEASE_v1.0.md`](RELEASE_v1.0.
 
 - `welq/` — production package (`spec/`, `engine/`, `kernels/`, `quant/`, `models/`, `eval/`, `io/`, `chat/`, `cli.py`, `server.py`).
 - `RELEASE_v1.0.md` — complete multi-family release notes, quickstart, requirements, limitations.
-- `exp_opt/exp_opt166/` — v1.0.0 unification scripts/results/manifest/README. Prior phases: `exp_opt/exp_opt163/`, `exp_opt/exp_opt164/`, `exp_opt/exp_opt165/`, `exp_opt/exp_opt162/`, `exp_opt/exp_opt151/`, `exp_opt/exp_opt138/`; historical index in `docs/HISTORY.md`.
+- `exp_opt/exp_opt167/` — exp167 Strata v0.2.48 runtime-upgrade report/tables. `exp_opt/exp_opt166/` — v1.0.0 unification scripts/results/manifest/README. Prior phases: `exp_opt/exp_opt163/`, `exp_opt/exp_opt164/`, `exp_opt/exp_opt165/`, `exp_opt/exp_opt162/`, `exp_opt/exp_opt151/`, `exp_opt/exp_opt138/`; historical index in `docs/HISTORY.md`.
 - `docs/` — model cards and historical tables. `tests/` — fast + GPU regression suite (`pytest -q tests/`).
 
 ## Hardware / ROCm requirements

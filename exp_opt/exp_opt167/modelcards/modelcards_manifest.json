@@ -1,0 +1,208 @@
+{
+  "WELQ-Muse-Glimmer-1.5-30B": {
+    "branches": [
+      "2.5bpw",
+      "2.0bpw",
+      "2.25bpw",
+      "3.0bpw"
+    ],
+    "entries": {
+      "2.0bpw": {
+        "assistant": null,
+        "fmt": "welq_muse_safetensors_v1",
+        "overall": {
+          "kl_nats_per_token": 0.14924500037642416,
+          "mean_kl": 0.14924500037642416,
+          "quant_ppl": 2.25717008610938,
+          "top1_agreement_pct": 90.68182522226697,
+          "top1_pct": null
+        },
+        "path": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt150/work/ckpt/welq_muse_glimmer_30b_2.0bpw",
+        "tier": "2.0"
+      },
+      "2.25bpw": {
+        "assistant": null,
+        "fmt": "welq_muse_safetensors_v1",
+        "overall": {
+          "kl_nats_per_token": 0.12383692157632255,
+          "mean_kl": 0.12383692157632255,
+          "quant_ppl": 2.2478672100754826,
+          "top1_agreement_pct": 91.73817415817354,
+          "top1_pct": null
+        },
+        "path": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt150/work/ckpt/welq_muse_glimmer_30b_2.25bpw",
+        "tier": "2.25"
+      },
+      "2.5bpw": {
+        "assistant": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt138/work/welq_muse_assistant_4bpw/muse_assistant_welq.safetensors",
+        "fmt": "welq_muse_safetensors_v1",
+        "overall": {
+          "kl_nats_per_token": 0.09189462898549405,
+          "mean_kl": 0.09189462898549405,
+          "quant_ppl": 2.33165269025167,
+          "top1_agreement_pct": 92.72017595489606,
+          "top1_pct": null
+        },
+        "path": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt138/work/welq_muse_glimmer_30b_2.5bpw",
+        "tier": "2.5"
+      },
+      "3.0bpw": {
+        "assistant": null,
+        "fmt": "welq_muse_safetensors_v1",
+        "overall": {
+          "kl_nats_per_token": 0.05284329811426861,
+          "mean_kl": 0.05284329811426861,
+          "quant_ppl": 2.2714657934299036,
+          "top1_agreement_pct": 94.88553638363123,
+          "top1_pct": null
+        },
+        "path": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt150/work/ckpt/welq_muse_glimmer_30b_3.0bpw",
+        "tier": "3.0"
+      }
+    }
+  },
+  "WELQ-NemoChonk-Nano-95B-A7B": {
+    "branches": [
+      "2.5bpw",
+      "2.8bpw",
+      "3.0bpw"
+    ],
+    "entries": {
+      "2.5bpw": {
+        "assistant": null,
+        "fmt": "nemochonk_layer146",
+        "overall": {
+          "kl_nats_per_token": null,
+          "mean_kl": 0.012876930889258448,
+          "quant_ppl": 1.886589999798761,
+          "top1_agreement_pct": null,
+          "top1_pct": 97.00991025477435
+        },
+        "path": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt162/work/ckpt/welq_nemochonk_95b_2.50bpw",
+        "tier": "2.50"
+      },
+      "2.8bpw": {
+        "assistant": null,
+        "fmt": "nemochonk_layer146",
+        "overall": {
+          "kl_nats_per_token": null,
+          "mean_kl": 0.00801601368563086,
+          "quant_ppl": 1.8865028379732707,
+          "top1_agreement_pct": null,
+          "top1_pct": 97.54582961167114
+        },
+        "path": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt162/work/ckpt/welq_nemochonk_95b_2.80bpw",
+        "tier": "2.80"
+      },
+      "3.0bpw": {
+        "assistant": null,
+        "fmt": "nemochonk_layer146",
+        "overall": {
+          "kl_nats_per_token": null,
+          "mean_kl": 0.0058713552321475295,
+          "quant_ppl": 1.8848009219223276,
+          "top1_agreement_pct": null,
+          "top1_pct": 97.93288248054102
+        },
+        "path": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt162/work/ckpt/welq_nemochonk_95b_3.00bpw",
+        "tier": "3.00"
+      }
+    }
+  },
+  "WELQ-Nemotron-Cascade-3-30B-A3B": {
+    "branches": [
+      "2.0bpw",
+      "2.25bpw",
+      "2.5bpw",
+      "3.0bpw"
+    ],
+    "entries": {
+      "2.0bpw": {
+        "assistant": null,
+        "fmt": "welq_nemotron_cascade3_ultra_v151",
+        "overall": {
+          "kl_nats_per_token": 0.09225671021892178,
+          "mean_kl": 0.09225671021892178,
+          "quant_ppl": 2.196634039377068,
+          "top1_agreement_pct": 90.73308105253894,
+          "top1_pct": null
+        },
+        "path": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt151/work/ckpt/welq_nemotron_cascade3_30b_2.0bpw",
+        "tier": "2.0"
+      },
+      "2.25bpw": {
+        "assistant": null,
+        "fmt": "welq_nemotron_cascade3_ultra_v151",
+        "overall": {
+          "kl_nats_per_token": 0.07904781768658103,
+          "mean_kl": 0.07904781768658103,
+          "quant_ppl": 2.1966564374097692,
+          "top1_agreement_pct": 91.39898500982721,
+          "top1_pct": null
+        },
+        "path": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt151/work/ckpt/welq_nemotron_cascade3_30b_2.25bpw",
+        "tier": "2.25"
+      },
+      "2.5bpw": {
+        "assistant": null,
+        "fmt": "welq_nemotron_cascade3_ultra_v151",
+        "overall": {
+          "kl_nats_per_token": 0.06830818586408349,
+          "mean_kl": 0.06830818586408349,
+          "quant_ppl": 2.1884029166791628,
+          "top1_agreement_pct": 91.94168206752911,
+          "top1_pct": null
+        },
+        "path": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt151/work/ckpt/welq_nemotron_cascade3_30b_2.5bpw",
+        "tier": "2.5"
+      },
+      "3.0bpw": {
+        "assistant": null,
+        "fmt": "welq_nemotron_cascade3_ultra_exp141",
+        "overall": {
+          "kl_nats_per_token": 0.022451999822647516,
+          "mean_kl": 0.022451999822647516,
+          "quant_ppl": 2.1428661287732553,
+          "top1_agreement_pct": 95.42081023203966,
+          "top1_pct": null
+        },
+        "path": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt141/work/welq_nemotron_cascade3_30b_3.0bpw",
+        "tier": "3.0"
+      }
+    }
+  },
+  "WELQ-Qwen4-35B-A3B": {
+    "branches": [
+      "2.25bpw",
+      "3.0bpw"
+    ],
+    "entries": {
+      "2.25bpw": {
+        "assistant": null,
+        "fmt": "welq_qwen4_safetensors_v1",
+        "overall": {
+          "kl_nats_per_token": 0.06012196784251421,
+          "mean_kl": null,
+          "quant_ppl": 2.1448193274815783,
+          "top1_agreement_pct": 94.20724611445861,
+          "top1_pct": null
+        },
+        "path": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt149/work/ckpt/welq_qwen4_35b_2.25bpw_ultra",
+        "tier": "2.25"
+      },
+      "3.0bpw": {
+        "assistant": null,
+        "fmt": "welq_qwen4_safetensors_v1",
+        "overall": {
+          "kl_nats_per_token": 0.03909132933598296,
+          "mean_kl": null,
+          "quant_ppl": 2.119108640148157,
+          "top1_agreement_pct": 95.37700311188118,
+          "top1_pct": null
+        },
+        "path": "/run/media/corba/3979b63c-39cf-4cb5-98ec-ed4835117799/quant/exl3/exp_opt/exp_opt149/work/ckpt/welq_qwen4_35b_3.0bpw_ultra",
+        "tier": "3.0"
+      }
+    }
+  }
+}

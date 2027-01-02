@@ -557,6 +557,75 @@ def encode_chat(tok, messages: List[Dict[str, Any]],
     return [int(x) for x in tok(text, add_special_tokens=False)['input_ids']]
 
 
+def messages_have_images(messages: Any) -> bool:
+    """True if any message content list carries an OpenAI image/image_url part."""
+    if not isinstance(messages, list):
+        return False
+    for m in messages:
+        if not isinstance(m, dict):
+            continue
+        c = m.get('content')
+        if isinstance(c, list):
+            for part in c:
+                if isinstance(part, dict) and part.get('type') in ('image', 'image_url'):
+                    return True
+    return False
+
+
+def image_sources_from_messages(messages: List[Dict[str, Any]]) -> List[Any]:
+    """Extract image URLs (data URI / path / http) or inline image objects in order."""
+    out = []
+    for m in messages or []:
+        if not isinstance(m, dict):
+            continue
+        c = m.get('content')
+        if not isinstance(c, list):
+            continue
+        for part in c:
+            if not isinstance(part, dict):
+                continue
+            t = part.get('type')
+            if t == 'image_url':
+                u = part.get('image_url')
+                out.append(u.get('url') if isinstance(u, dict) else u)
+            elif t == 'image':
+                out.append(part.get('image', part.get('image_url')))
+    return out
+
+
+def render_multimodal_text(tok, messages: List[Dict[str, Any]],
+                           reasoning_effort: Any = DEFAULT_REASONING_EFFORT,
+                           tools: Optional[List[Dict[str, Any]]] = None,
+                           add_generation_prompt: bool = True) -> str:
+    """Render Mistral-v15 template text preserving [IMG] placeholders for images."""
+    if not isinstance(messages, list):
+        raise ValueError('messages must be a list')
+    effort = validate_reasoning_effort(reasoning_effort)
+    clean = []
+    for m in messages:
+        if not isinstance(m, dict):
+            continue
+        role = m.get('role')
+        c = m.get('content')
+        if isinstance(c, list):
+            parts = []
+            for part in c:
+                if not isinstance(part, dict):
+                    continue
+                pt = part.get('type')
+                if pt == 'text':
+                    parts.append({'type': 'text', 'text': str(part.get('text') or '')})
+                elif pt in ('image', 'image_url'):
+                    parts.append({'type': 'image'})
+            c_new = parts
+        else:
+            c_new = c if c is not None else ''
+        clean.append({'role': role, 'content': c_new})
+    return tok.apply_chat_template(
+        clean, tokenize=False, add_generation_prompt=add_generation_prompt,
+        reasoning_effort=effort, tools=tools if tools else None)
+
+
 # ---------------------------------------------------------------------------
 # Output parser: [THINK]...[/THINK], post-think content, [TOOL_CALLS]...
 # ---------------------------------------------------------------------------

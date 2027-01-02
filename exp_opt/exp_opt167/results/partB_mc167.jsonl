@@ -1,0 +1,9 @@
+{"N": 2000, "draft": 10771, "expected_tv_noise": 0.005407, "kind": "partB_mc_pointmass167", "min_p": 0.005, "p_draft": 0.102335, "pass_tv": true, "support": 2, "temperature": 1.0, "tier": "2.50", "top_p": 0.95, "tv": 0.007835, "tv_k0_baseline": 0.008665}
+{"N": 2000, "expected_tv_noise": 0.005407, "kind": "partB_mc_dflash167", "min_p": 0.005, "pass_tv": true, "qtemp": 1.0, "support": 2, "temperature": 1.0, "tier": "2.50", "top_p": 0.95, "tv": 0.008335}
+{"N": 2000, "expected_tv_noise": 0.004947, "kind": "partB_mc_live_m1_167", "min_p": 0.005, "pass_tv": true, "support": 2, "temperature": 1.0, "tier": "2.50", "top_p": 0.95, "tv": 6.6e-05}
+{"N": 2000, "draft": 13395, "expected_tv_noise": 0.005651, "kind": "partB_mc_pointmass167", "min_p": 0.005, "p_draft": 0.113139, "pass_tv": true, "support": 2, "temperature": 1.0, "tier": "2.80", "top_p": 0.95, "tv": 0.008639, "tv_k0_baseline": 0.005861}
+{"N": 2000, "expected_tv_noise": 0.005651, "kind": "partB_mc_dflash167", "min_p": 0.005, "pass_tv": true, "qtemp": 1.0, "support": 2, "temperature": 1.0, "tier": "2.80", "top_p": 0.95, "tv": 0.000639}
+{"N": 2000, "expected_tv_noise": 0.004057, "kind": "partB_mc_live_m1_167", "min_p": 0.005, "pass_tv": true, "support": 2, "temperature": 1.0, "tier": "2.80", "top_p": 0.95, "tv": 0.002811}
+{"N": 2000, "draft": 1327, "expected_tv_noise": 0.003479, "kind": "partB_mc_pointmass167", "min_p": 0.005, "p_draft": 0.039593, "pass_tv": true, "support": 2, "temperature": 1.0, "tier": "3.00", "top_p": 0.95, "tv": 9.3e-05, "tv_k0_baseline": 0.001407}
+{"N": 2000, "expected_tv_noise": 0.003479, "kind": "partB_mc_dflash167", "min_p": 0.005, "pass_tv": true, "qtemp": 1.0, "support": 2, "temperature": 1.0, "tier": "3.00", "top_p": 0.95, "tv": 9.3e-05}
+{"N": 2000, "expected_tv_noise": 0.008534, "kind": "partB_mc_live_m1_167", "min_p": 0.005, "pass_tv": true, "support": 4, "temperature": 1.0, "tier": "3.00", "top_p": 0.95, "tv": 0.008834}

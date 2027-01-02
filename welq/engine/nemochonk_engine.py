@@ -3242,15 +3242,17 @@ class NemoChonkEngine:
         self.dequant_scratch = torch.empty(0, dtype=torch.float16, device=self.dev)
 
     def _pf_ensure_rows(self, nrows: int):
-        if nrows <= self._pf_rows:
+        if nrows <= self._pf_rows and self._pf_D1 is not None:
             return
-        # Size the short-prompt batch scratch tightly: a fixed 4096-row floor
-        # wastes ~80 MiB on <=512-token prompts while DFlash graph pools are
-        # resident.  Round up to a power of two and grow only when needed.
         val = max(int(nrows), 512 if self._pf_rows == 0 else self._pf_rows * 2)
-        cap = 1 << max(9, (val - 1).bit_length())
-        if self._pf_rows >= 4096:
-            cap = max(val, self._pf_rows * 2)
+        if getattr(self, '_pf_long_active', False):
+            # Exact 512-row rounded capacity avoids doubling blowups at 16K rows.
+            cap = ((max(int(nrows), 512) + 511) // 512) * 512
+        else:
+            # Short-prompt batch scratch growth (power-of-two floor; original).
+            cap = 1 << max(9, (val - 1).bit_length())
+            if self._pf_rows >= 4096:
+                cap = max(val, self._pf_rows * 2)
         dev = self.dev
         self._pf_D1 = torch.empty((cap, 4096), dtype=torch.float32, device=dev)
         self._pf_Hhi = torch.empty((cap, 4096), dtype=torch.float16, device=dev)
@@ -3400,14 +3402,35 @@ class NemoChonkEngine:
         b = self._pf_linear(lay, 'mixer.beta_proj.weight', x_mix)
         if T >= 3:
             wc = lay['w_conv']; cs = lay['conv_state']
-            qo = torch.empty_like(q); ko = torch.empty_like(k); vo = torch.empty_like(v)
-            self.ext.prefill_gdp_conv_silu_out(q, wc, cs, qo, 0, DQ, T)
-            self.ext.prefill_gdp_conv_silu_out(k, wc, cs, ko, DQ, DK, T)
-            self.ext.prefill_gdp_conv_silu_out(v, wc, cs, vo, DQ + DK, DV, T)
-            cs[0:DQ].copy_(q[T - 3:T].transpose(0, 1))
-            cs[DQ:DQ + DK].copy_(k[T - 3:T].transpose(0, 1))
-            cs[DQ + DK:DTOT].copy_(v[T - 3:T].transpose(0, 1))
-            q, k, v = qo, ko, vo
+            if getattr(self, '_pf_long_active', False):
+                # Sequential conv per projection so only ONE temporary output exists
+                # at a time (bounds 16K prefill peak activation VRAM).
+                for idx_q, off_q, c_q in ((0, 0, DQ), (1, DQ, DK), (2, DQ + DK, DV)):
+                    if idx_q == 0:
+                        src = q
+                    elif idx_q == 1:
+                        src = k
+                    else:
+                        src = v
+                    dst = torch.empty_like(src)
+                    self.ext.prefill_gdp_conv_silu_out(src, wc, cs, dst, off_q, c_q, T)
+                    cs[off_q:off_q + c_q].copy_(src[T - 3:T].transpose(0, 1))
+                    if idx_q == 0:
+                        q = dst
+                    elif idx_q == 1:
+                        k = dst
+                    else:
+                        v = dst
+                    del src, dst
+            else:
+                qo = torch.empty_like(q); ko = torch.empty_like(k); vo = torch.empty_like(v)
+                self.ext.prefill_gdp_conv_silu_out(q, wc, cs, qo, 0, DQ, T)
+                self.ext.prefill_gdp_conv_silu_out(k, wc, cs, ko, DQ, DK, T)
+                self.ext.prefill_gdp_conv_silu_out(v, wc, cs, vo, DQ + DK, DV, T)
+                cs[0:DQ].copy_(q[T - 3:T].transpose(0, 1))
+                cs[DQ:DQ + DK].copy_(k[T - 3:T].transpose(0, 1))
+                cs[DQ + DK:DTOT].copy_(v[T - 3:T].transpose(0, 1))
+                q, k, v = qo, ko, vo
         else:
             self.ext.prefill_gdp_conv_silu_inplace(q, lay['w_conv'], lay['conv_state'], 0, DQ, T)
             self.ext.prefill_gdp_conv_silu_inplace(k, lay['w_conv'], lay['conv_state'], DQ, DK, T)
@@ -3424,7 +3447,40 @@ class NemoChonkEngine:
         del u0
         return u_mix
 
-    def _pf_sparse_mixer(self, lay: dict, x_mix: torch.Tensor, T: int) -> torch.Tensor:
+    def _pf_sparse_dsa_ranged(self, lay: dict, q: torch.Tensor, x_mix: torch.Tensor,
+                              T: int, pos0: int, kv_len: int) -> torch.Tensor:
+        cfg = self.cfg; raw = lay['raw']; dev = self.dev
+        ext16 = getattr(self, '_pf16_ext', None)
+        if ext16 is None:
+            from welq.engine.nemochonk_prefill16 import get_prefill16_ext
+            ext16 = get_prefill16_ext()
+            self._pf16_ext = ext16
+        topk_k = int(cfg.dsa_topk)
+        q_in = F.layer_norm(x_mix, (HIDDEN,), raw['mixer.indexer_q_input_norm.weight'],
+                            raw['mixer.indexer_q_input_norm.bias'], cfg.dsa_norm_eps)
+        q_idx_all = F.linear(q_in, raw['mixer.indexer_wq_b.weight']).reshape(T, 512).contiguous()
+        w_idx_all = (F.linear(x_mix, raw['mixer.indexer_weights_proj.weight'])
+                     * ((cfg.dsa_head_dim * cfg.dsa_n_heads) ** -0.5)).contiguous()
+        idxk_all = lay['idxk'][:kv_len].contiguous()
+        attn_t = torch.empty((T, 4096), dtype=torch.float32, device=dev)
+        QB = max(topk_k, int(os.environ.get('WELQ_PF_DSA_QB', '2048') or 2048))
+        score_ws = torch.empty(QB * max(kv_len, 1), dtype=torch.float32, device=dev)
+        topk_ws = torch.empty((QB, topk_k), dtype=torch.int32, device=dev)
+        for a0 in range(0, T, QB):
+            a1 = min(T, a0 + QB); qs = a1 - a0
+            qoff = int(pos0) + a0
+            kvb = min(kv_len, qoff + qs)
+            sbuf = score_ws[:qs * kvb].view(qs, kvb)
+            tbuf = topk_ws[:qs]
+            ext16.prefill_dsa_topk_ranged(
+                q_idx_all[a0:a1], w_idx_all[a0:a1], idxk_all[:kvb],
+                sbuf, tbuf, qs, kvb, qoff, topk_k)
+            ext16.prefill_dsa_attn_bf16_ranged(
+                q[a0:a1], lay['kc'], lay['vc'], tbuf, attn_t[a0:a1], qs, qoff, topk_k)
+        del q_idx_all, w_idx_all, score_ws, topk_ws
+        return attn_t
+
+    def _pf_sparse_mixer(self, lay: dict, x_mix: torch.Tensor, T: int, pos0: int = 0) -> torch.Tensor:
         cfg = self.cfg; raw = lay['raw']; dev = self.dev
         q = self._pf_linear(lay, 'mixer.q_proj.weight', x_mix)
         kk = self._pf_linear(lay, 'mixer.k_proj.weight', x_mix)
@@ -3432,8 +3488,12 @@ class NemoChonkEngine:
         wk = F.linear(x_mix, raw['mixer.indexer_wk.weight'])
         k_idx = F.layer_norm(wk, (128,), raw['mixer.indexer_k_norm.weight'],
                              raw['mixer.indexer_k_norm.bias'], cfg.dsa_norm_eps)
-        self._kv_store_chunk(lay, kk, vv, k_idx, 0)
-        kv_len = T
+        self._kv_store_chunk(lay, kk, vv, k_idx, int(pos0))
+        kv_len = int(pos0) + int(T)
+        if kv_len > cfg.dsa_topk and self.kv_mode == 0 and (int(pos0) > 0 or T > 8192):
+            attn_t = self._pf_sparse_dsa_ranged(lay, q, x_mix, T, int(pos0), kv_len)
+            del q, kk, vv, wk, k_idx
+            return self._pf_linear(lay, 'mixer.o_proj.weight', attn_t)
         if kv_len > cfg.dsa_topk and self.kv_mode == 0 and T <= 8192:
             topk_k = int(cfg.dsa_topk)
             q_in = F.layer_norm(x_mix, (HIDDEN,), raw['mixer.indexer_q_input_norm.weight'],
@@ -3463,7 +3523,7 @@ class NemoChonkEngine:
                 a1 = min(T, a0 + QS)
                 qh_s = qh[:, a0:a1, :]
                 scores = torch.matmul(qh_s, K.t()) * (256 ** -0.5)
-                qpos = torch.arange(a0, a1, device=dev)[:, None]
+                qpos = torch.arange(int(pos0) + a0, int(pos0) + a1, device=dev)[:, None]
                 allowed = (kpos <= qpos).unsqueeze(0)
                 scores = scores.masked_fill(~allowed, float('-inf'))
                 probs = torch.softmax(scores, dim=-1)
@@ -3485,7 +3545,7 @@ class NemoChonkEngine:
                 qs_idx = q_idx_all[a0:a1]
                 dots = torch.einsum('qhd,kd->qhk', qs_idx, k_idx_all)
                 s_idx = (F.relu(dots) * w_idx_all[a0:a1].unsqueeze(-1)).sum(dim=1)
-                qpos_sub = torch.arange(a0, a1, device=dev)
+                qpos_sub = torch.arange(int(pos0) + a0, int(pos0) + a1, device=dev)
                 causal = kpos.unsqueeze(0) <= qpos_sub.unsqueeze(1)
                 s_idx = s_idx.masked_fill(~causal, float('-inf'))
                 topk = torch.topk(s_idx, k=kk_top, dim=-1).indices
@@ -3551,10 +3611,6 @@ class NemoChonkEngine:
     def _pf_moe(self, lay: dict, x_ffn: torch.Tensor, x_sc: torch.Tensor, T: int) -> torch.Tensor:
         cfg = self.cfg; raw = lay['raw']; dev = self.dev; eps = cfg.rms_norm_eps
         clamp = float(cfg.squared_relu_tanh_clamp_scale)
-        hsh = self._pf_linear(lay, 'ffn.shared_w1.weight', x_ffn)
-        self._pf_clamp_inplace(hsh, clamp)
-        u_ffn = self._pf_linear(lay, 'ffn.shared_w2.weight', hsh.contiguous())
-        del hsh
         gate_logits = F.linear(x_sc, raw['ffn.gate.weight'])
         router_scores = torch.sigmoid(gate_logits)
         sel = router_scores + raw['ffn.router_biases']
@@ -3660,7 +3716,11 @@ class NemoChonkEngine:
         for batch, mc in batches:
             max_rows = max(max_rows, len(batch) * mc)
         self._pf_ensure_rows(max_rows)
-        y_assigned = self._pf_yassigned[:A]
+        if (getattr(self, '_pf_yassigned', None) is not None
+                and self._pf_yassigned.numel() >= int(A) * 768):
+            y_assigned = self._pf_yassigned[:A]
+        else:
+            y_assigned = torch.empty((A, 768), dtype=torch.float32, device=dev)
         exp = lay['exp']
         gemv = self.gemv[10]
         ext = self.ext
@@ -3796,15 +3856,22 @@ class NemoChonkEngine:
         z_out = torch.empty((T, 768), dtype=torch.float32, device=dev)
         self.ext.prefill_moe_reduce10(y_assigned, self._pf_reduce_order[:A], z_out, T, 768,
                                       int(cfg.moe_num_experts_per_tok))
+        del y_assigned
         zr = self._pf_rmsnorm(z_out, raw['ffn.routed_expert_norm.weight'], eps)
         u_routed = self._pf_linear(lay, 'ffn.routed_expert_up_proj.weight', zr)
         del zr, z_out, z_in, sorted_tok, sorted_w, counts, offsets
-        u_ffn.add_(u_routed)
-        del u_routed
-        return u_ffn
+        # Shared expert computed after routed block (FP32 add commutative: identical bits)
+        hsh = self._pf_linear(lay, 'ffn.shared_w1.weight', x_ffn)
+        self._pf_clamp_inplace(hsh, clamp)
+        u_ffn = self._pf_linear(lay, 'ffn.shared_w2.weight', hsh.contiguous())
+        del hsh
+        u_routed.add_(u_ffn)
+        del u_ffn
+        return u_routed
 
     @torch.no_grad()
-    def _prefill_layer_major_fast(self, ids, capture_taps: bool = False):
+    def _prefill_layer_major_fast(self, ids, capture_taps: bool = False,
+                                 image_embeds=None, image_token_id: int = 10):
         ids = [int(x) for x in ids]
         if len(ids) == 0:
             raise ValueError('empty prefill')
@@ -3826,8 +3893,6 @@ class NemoChonkEngine:
             if T > int(cfg.dsa_topk):
                 self._pf_pair_mode = 2; self._pf_expert_mode = 2
             else:
-                # 2K: pair WELQ dense GEMMs on alternating layers; single-FP16
-                # int dense and legacy-faithful FP16 expert path
                 self._pf_pair_mode = 5; self._pf_expert_mode = 0
                 pair_layers = set(range(0, self.n_layers, 2))
         if getattr(self, '_head_alias', False):
@@ -3838,7 +3903,7 @@ class NemoChonkEngine:
         self._pf_ensure_scratch()
         self._pf_meta_slot = 0
         ktop = int(cfg.moe_num_experts_per_tok)
-        self._pf_yassigned = torch.empty((T * ktop, 768), dtype=torch.float32, device=dev)
+        self._pf_yassigned = None
         self._pf_inv_order = torch.empty((T * ktop,), dtype=torch.int32, device=dev)
         self._pf_reduce_order = torch.empty((T * ktop,), dtype=torch.int32, device=dev)
         self._pf_stats = dict(active=0, resident=0, cold=0, batches_res=0,
@@ -3853,47 +3918,107 @@ class NemoChonkEngine:
             streams[c0:c1] = e.unsqueeze(1).expand(c1 - c0, 3, HIDDEN)
             del e
         del idx
+        if image_embeds is not None:
+            im_pos = torch.tensor([i for i, tid in enumerate(ids) if int(tid) == int(image_token_id)],
+                                  dtype=torch.long)
+            ie = image_embeds.to(device=dev, dtype=torch.float32).contiguous()
+            if int(ie.shape[0]) != int(im_pos.numel()):
+                raise ValueError(f'image_embeds rows {ie.shape[0]} != [IMG] count {im_pos.numel()}')
+            if im_pos.numel() > 0:
+                streams[im_pos.to(device=dev)] = ie.unsqueeze(1).expand(-1, 3, -1)
+            del im_pos, ie
+
+        long_pf = (T > int(os.environ.get('WELQ_PF_LONG_MIN_T', '4096') or 4096))
+        self._pf_long_active = bool(long_pf)
+        if not long_pf:
+            self._pf_yassigned = torch.empty((T * ktop, 768), dtype=torch.float32, device=dev)
+        CT = max(512, int(os.environ.get('WELQ_PF_LONG_CT', '2048') or 2048))
         for lay in self.layers:
             if pair_layers is not None:
                 self._pf_pair_mode = 5 if int(lay['L']) in pair_layers else 0
             spec = lay['spec']; raw = lay['raw']
-            x_mix = self._pf_rmsnorm(
-                self._pf_wide_read(streams, raw['attention_connection.reader.read_logit']),
-                raw['attention_norm.weight'], eps)
-            x_sc = None
-            if spec['ffn_type'] == 'moe':
-                x_sc = self._pf_rmsnorm(
-                    self._pf_wide_read(streams, raw['ffn.shortcut_moe_reader.read_logit']),
-                    raw['ffn.shortcut_moe_pre_norm.weight'], eps)
-            if spec['mixer_type'] == 'gdp':
-                u_mix = self._pf_gdp_mixer(lay, x_mix, T)
+            if not long_pf:
+                x_mix = self._pf_rmsnorm(
+                    self._pf_wide_read(streams, raw['attention_connection.reader.read_logit']),
+                    raw['attention_norm.weight'], eps)
+                x_sc = None
+                if spec['ffn_type'] == 'moe':
+                    x_sc = self._pf_rmsnorm(
+                        self._pf_wide_read(streams, raw['ffn.shortcut_moe_reader.read_logit']),
+                        raw['ffn.shortcut_moe_pre_norm.weight'], eps)
+                if spec['mixer_type'] == 'gdp':
+                    u_mix = self._pf_gdp_mixer(lay, x_mix, T)
+                else:
+                    u_mix = self._pf_sparse_mixer(lay, x_mix, T)
+                del x_mix
+                self._pf_wide_write_inplace(
+                    streams, u_mix, raw['attention_connection.writer.write_logit'],
+                    raw['attention_connection.writer.retention_logit'],
+                    cfg.wide_residual_max_forget)
+                del u_mix
+                if spec['ffn_type'] == 'none':
+                    if taps_ring is not None and int(lay['L']) in tap_map:
+                        taps_ring[tap_map[int(lay['L'])], :T].copy_(
+                            self._tap_block_readout_batch(streams, int(lay['L'])))
+                    continue
+                x_ffn = self._pf_rmsnorm(
+                    self._pf_wide_read(streams, raw['ffn_connection.reader.read_logit']),
+                    raw['ffn_norm.weight'], eps)
+                if spec['ffn_type'] == 'dense':
+                    u_ffn = self._pf_dense_ffn(lay, x_ffn, T)
+                    del x_ffn
+                else:
+                    u_ffn = self._pf_moe(lay, x_ffn, x_sc, T)
+                    del x_ffn, x_sc
             else:
-                u_mix = self._pf_sparse_mixer(lay, x_mix, T)
-            del x_mix
-            self._pf_wide_write_inplace(
-                streams, u_mix, raw['attention_connection.writer.write_logit'],
-                raw['attention_connection.writer.retention_logit'],
-                cfg.wide_residual_max_forget)
-            del u_mix
-            if spec['ffn_type'] == 'none':
-                if taps_ring is not None and int(lay['L']) in tap_map:
-                    taps_ring[tap_map[int(lay['L'])], :T].copy_(
-                        self._tap_block_readout_batch(streams, int(lay['L'])))
-                continue
-            x_ffn = self._pf_rmsnorm(
-                self._pf_wide_read(streams, raw['ffn_connection.reader.read_logit']),
-                raw['ffn_norm.weight'], eps)
-            if spec['ffn_type'] == 'dense':
-                u_ffn = self._pf_dense_ffn(lay, x_ffn, T)
-                del x_ffn
-            else:
-                u_ffn = self._pf_moe(lay, x_ffn, x_sc, T)
-                del x_ffn, x_sc
+                # Long-context (16K) hybrid: token-chunked mixer (bounded activation peak)
+                # + full-T MoE FFN once per layer (no repeated expert weight H2D).
+                x_sc_all = None
+                if spec['ffn_type'] == 'moe':
+                    x_sc_all = torch.empty((T, HIDDEN), dtype=torch.float32, device=dev)
+                for mc0 in range(0, T, CT):
+                    mc1 = min(T, mc0 + CT); tc = mc1 - mc0
+                    sv = streams[mc0:mc1]
+                    xm = self._pf_rmsnorm(
+                        self._pf_wide_read(sv, raw['attention_connection.reader.read_logit']),
+                        raw['attention_norm.weight'], eps)
+                    if spec['ffn_type'] == 'moe':
+                        xsc_c = self._pf_rmsnorm(
+                            self._pf_wide_read(sv, raw['ffn.shortcut_moe_reader.read_logit']),
+                            raw['ffn.shortcut_moe_pre_norm.weight'], eps)
+                        x_sc_all[mc0:mc1].copy_(xsc_c)
+                        del xsc_c
+                    if spec['mixer_type'] == 'gdp':
+                        um = self._pf_gdp_mixer(lay, xm, tc)
+                    else:
+                        um = self._pf_sparse_mixer(lay, xm, tc, pos0=mc0)
+                    self._pf_wide_write_inplace(
+                        sv, um, raw['attention_connection.writer.write_logit'],
+                        raw['attention_connection.writer.retention_logit'],
+                        cfg.wide_residual_max_forget)
+                    del xm, um
+                if spec['ffn_type'] == 'none':
+                    del x_sc_all
+                    if taps_ring is not None and int(lay['L']) in tap_map:
+                        taps_ring[tap_map[int(lay['L'])], :T].copy_(
+                            self._tap_block_readout_batch(streams, int(lay['L'])))
+                    continue
+                x_ffn = self._pf_rmsnorm(
+                    self._pf_wide_read(streams, raw['ffn_connection.reader.read_logit']),
+                    raw['ffn_norm.weight'], eps)
+                if spec['ffn_type'] == 'dense':
+                    u_ffn = self._pf_dense_ffn(lay, x_ffn, T)
+                    del x_ffn
+                else:
+                    u_ffn = self._pf_moe(lay, x_ffn, x_sc_all, T)
+                    del x_ffn, x_sc_all
             self._pf_wide_write_inplace(
                 streams, u_ffn, raw['ffn_connection.writer.write_logit'],
                 raw['ffn_connection.writer.retention_logit'],
                 cfg.wide_residual_max_forget)
             del u_ffn
+            if long_pf and (int(lay['L']) % 8 == 7) and os.environ.get('WELQ_PF_POOL_TRIM', '1') != '0':
+                torch.cuda.empty_cache()
             if taps_ring is not None and int(lay['L']) in tap_map:
                 taps_ring[tap_map[int(lay['L'])], :T].copy_(
                     self._tap_block_readout_batch(streams, int(lay['L'])))
@@ -5277,7 +5402,7 @@ class NemoChonkEngine:
             self.offload_begin_prefill = False
         self.pos = int(pos0) + P
 
-    def prefill_layer_major(self, ids, capture_taps=False):
+    def prefill_layer_major(self, ids, capture_taps=False, image_embeds=None, image_token_id: int = 10):
         """Layer-major prefill updating KV/GDP caches; returns (last_logits, None)."""
         ids = [int(x) for x in ids]
         if len(ids) == 0:
@@ -5307,7 +5432,9 @@ class NemoChonkEngine:
                 except Exception:
                     pass
             if self._offload_active and self.offload is not None and self.kv_mode in (0, 3):
-                out = self._prefill_layer_major_fast(ids, capture_taps=bool(capture_taps))
+                out = self._prefill_layer_major_fast(ids, capture_taps=bool(capture_taps),
+                                                    image_embeds=image_embeds,
+                                                    image_token_id=image_token_id)
             else:
                 out = self.prefill_layer_major_legacy(ids)
             if seed_cache:
@@ -5939,6 +6066,58 @@ class NemoChonkEngine:
             self.graph.replay()
             return self
         self._forward_token(int(token_id), compute_logits=True)
+        return self
+
+    def _can_step_graph_device(self):
+        off = getattr(self, 'offload', None)
+        tiered_ok = (off is None or (getattr(off, 'tiered', False)
+                                     and not getattr(self, '_tier_has_t3', False)))
+        return (bool(getattr(self, '_moe_full_graph', False))
+                and self.graph is not None
+                and self.graph is getattr(self, '_graph_bundle', None)
+                and bool(tiered_ok))
+
+    def _ensure_embed_pin_bf16(self):
+        t = getattr(self, '_embed_pin_bf16', None)
+        if t is None:
+            t = torch.empty_like(self.embed_cpu, memory_format=torch.contiguous_format).pin_memory()
+            t.copy_(self.embed_cpu)
+            self._embed_pin_bf16 = t
+        return t
+
+    def step_graph_device_pos(self, tok_gpu, pos_here):
+        """Replay full-MoE decode graph for one step with GPU-resident token + host-known pos."""
+        from welq.engine.nemochonk_prefill16 import get_prefill16_ext
+        embp = self._ensure_embed_pin_bf16()
+        ext16 = get_prefill16_ext()
+        ext16.gather_embed_pin_pos(embp.data_ptr(), tok_gpu.reshape(1), self._g_emb,
+                                   self._pos_buf, int(pos_here))
+        b = self._graph_bundle
+        long_dsa = (int(pos_here) + 1) > int(self.cfg.dsa_topk)
+        g = b.layers_long if (long_dsa and b.layers_long is not None) else b.layers_short
+        g.replay()
+        b.final_graph.replay()
+        self._graph_argmax_valid = True
+
+    @torch.no_grad()
+    def step_token_device(self, token_gpu, use_graph=None):
+        """Advance one decode step using a GPU-resident token id (no .item() sync on graph path)."""
+        if use_graph is None:
+            use_graph = bool(self.captured)
+        if use_graph and self.graph is not None and self._can_step_graph_device():
+            pos_here = int(self.pos)
+            self._sync_gdp_canon()
+            self.step_graph_device_pos(token_gpu, pos_here)
+            self.pos = pos_here + 1
+            return self
+        t = token_gpu.to(device=self.dev, dtype=torch.int32).reshape(1)
+        tok_id = int(t.item())
+        if use_graph and self.graph is not None:
+            self.step(tok_id, use_graph=True)
+            return self
+        self._pending_tok = tok_id
+        self._tok_buf.fill_(tok_id)
+        self._forward_token(tok_id, compute_logits=True)
         return self
 
     def forward(self):

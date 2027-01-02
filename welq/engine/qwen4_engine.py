@@ -424,6 +424,7 @@ class Qwen4Engine:
         # ---- layers ----
         self.layers = []
         self._has_new_rates = False
+        self._rate_expert_counts = {}
         self._dummy_gk = None
         if self.qsa_indexer_dtype != 'fp32':
             self._dummy_gk = torch.zeros((1, 128), dtype=torch.float32, device=dev)
@@ -821,6 +822,10 @@ class Qwen4Engine:
         rates_dn = sorted(ex['down'].keys(), key=lambda s: float(s))
         assert rates == rates_dn, (L, rates, rates_dn)
         assert all(r in allowed for r in rates), (L, rates)
+        for _r in rates:
+            _rk = str(_r)
+            self._rate_expert_counts[_rk] = (self._rate_expert_counts.get(_rk, 0)
+                                             + len(ex['gateup'][_r]['expert_ids']))
         if any(str(r) not in ('2.0', '2.5', '3.0') for r in rates):
             self._has_new_rates = True
         def pack_dir(direction, rt, M, N, su_len, sv_len):

@@ -73,6 +73,10 @@ class NemoChonkServer:
         self.resolved_spec_mode = 'off'
         self.raw_post_dflash_headroom_gib = None
         self.sess = None
+        self.grammar_flag = bool(getattr(args, 'grammar', False))
+        self.vision_weights = getattr(args, 'vision_weights', None) or os.environ.get('WELQ_NEMO_VISION_WEIGHTS')
+        self.vision_manager = None
+        self._vision_prep = None
         self._init_spec_session()
         self.load_s = round(time.perf_counter() - self.t0, 2)
         self.runtime_info = runtime_info(self.eng, self.sess, self.requested_spec_mode)
@@ -150,21 +154,74 @@ class NemoChonkServer:
                 if emitted >= int(max_tokens):
                     return
 
+    def _get_vision(self):
+        if self.vision_weights is None:
+            raise ValueError('multimodal image input requires --vision-weights (or WELQ_NEMO_VISION_WEIGHTS)')
+        if self.vision_manager is None:
+            from welq.engine.vision_elastic import ElasticVisionManager, NemoVisionPreprocessor
+            wp = Path(self.vision_weights)
+            self.vision_manager = ElasticVisionManager(weights_path=str(wp), config_dir=str(wp.parent))
+            self._vision_prep = NemoVisionPreprocessor(str(wp.parent), self.tok)
+        return self.vision_manager, self._vision_prep
+
+    def _prepare_request(self, req):
+        from welq.spec.grammar import grammar_from_request
+        grammar_spec = grammar_from_request(req, grammar_flag=self.grammar_flag, initial_mode='think')
+        msgs = req.get('messages') or []
+        from welq.chat.nemochonk_v15 import messages_have_images, image_sources_from_messages, render_multimodal_text
+        if messages_have_images(msgs):
+            from welq.engine.vision_elastic import load_image_from_url
+            effort = req.get('reasoning_effort')
+            if effort is None and isinstance(req.get('chat_template_kwargs'), dict):
+                effort = req['chat_template_kwargs'].get('reasoning_effort')
+            effort = validate_reasoning_effort(effort)
+            tools = req.get('tools')
+            if tools is not None and not isinstance(tools, list):
+                raise ValueError('tools must be a list of OpenAI tool definitions')
+            rendered = render_multimodal_text(self.tok, msgs, reasoning_effort=effort, tools=tools)
+            images = [u if not isinstance(u, str) else load_image_from_url(u)
+                      for u in image_sources_from_messages(msgs)]
+            vm, vp = self._get_vision()
+            prep = vp.prepare(rendered, images)
+            ids = [int(x) for x in prep['input_ids']]
+            emb = vm.encode(prep['pixel_values'], prep['image_sizes'], engine=self.eng)
+            return ids, emb, grammar_spec
+        return self._encode_request(self, req), None, grammar_spec
+
     @torch.no_grad()
-    def stream(self, ids, max_tokens, temperature=0.0, top_p=0.95, top_k=0, seed=None):
+    def stream(self, ids, max_tokens, temperature=0.0, top_p=0.95, top_k=0, seed=None,
+               image_embeds=None, grammar_spec=None):
         if len(ids) > self.eng.max_ctx:
             raise ValueError(f'prompt {len(ids)} tokens > max_ctx {self.eng.max_ctx}')
-        if self.sess is not None:
-            yield from self._stream_spec(ids, max_tokens, temperature, top_p, top_k, seed)
+        from welq.spec.grammar import GrammarSession
+        gs = None
+        if grammar_spec is not None:
+            gs = GrammarSession(grammar_spec, tokenizer=self.tok, initial_mode='think')
+        if self.sess is not None and image_embeds is None:
+            prev_gs = getattr(self.sess, 'grammar_session', None)
+            self.sess.grammar_session = gs
+            try:
+                yield from self._stream_spec(ids, max_tokens, temperature, top_p, top_k, seed)
+            finally:
+                self.sess.grammar_session = prev_gs
             return
         gen = self._generator(temperature, seed)
-        logits = prompt_logits(self.eng, ids)
+        if image_embeds is not None:
+            logits, _ = self.eng.prefill_layer_major(
+                ids, capture_taps=False, image_embeds=image_embeds.to(self.eng.dev),
+                image_token_id=int(getattr(getattr(self.eng, 'cfg', None), 'image_token_id', 10) or 10))
+        else:
+            logits = prompt_logits(self.eng, ids)
+        if gs is not None:
+            gs.apply_mask(logits, inplace=True)
         if self.eng.lookup_engine is not None:
             self.eng.lookup_reset(ids)
         cur = sample_tok(logits, temperature, top_p, top_k, gen)
+        if gs is not None:
+            gs.commit_tokens([int(cur)])
         eos = int(getattr(self.tok, 'eos_token_id', None) or 2)
         for i in range(int(max_tokens)):
-            if cur == eos:
+            if cur == eos or (gs is not None and gs.error()):
                 return
             yield cur
             if i + 1 >= int(max_tokens):
@@ -172,7 +229,12 @@ class NemoChonkServer:
             if self.eng.lookup_engine is not None:
                 self.eng.lookup_append([cur])
             self.eng.step(cur, use_graph=self.eng.captured)
-            cur = sample_tok(self.eng.logits, temperature, top_p, top_k, gen)
+            lg = self.eng.logits
+            if gs is not None:
+                gs.apply_mask(lg, inplace=True)
+            cur = sample_tok(lg, temperature, top_p, top_k, gen)
+            if gs is not None:
+                gs.commit_tokens([int(cur)])
 
     def health(self):
         st = self.eng.offload_stats()
@@ -208,7 +270,10 @@ class NemoChonkServer:
             dflash_loaded=dflash_loaded,
             n_hits=st.get('n_hits', 0), n_misses=st.get('n_misses', 0),
             vram=vram, vram_gib=vram.get('alloc'), peak_vram_gib=vram.get('peak_reserved'),
-            rss_gib=st.get('rss_gib'), load_s=self.load_s, ready=True)
+            rss_gib=st.get('rss_gib'), load_s=self.load_s, ready=True,
+            vision=(dict(loaded=bool(self.vision_manager is not None),
+                         last_stats=(dict(getattr(self.vision_manager, 'last_stats', {}) or {})
+                                     if self.vision_manager is not None else {}))))
 
     @staticmethod
     def _encode_request(server, req):
@@ -273,7 +338,7 @@ class NemoChonkServer:
                     req = json.loads(self.rfile.read(n).decode('utf-8') if n else '{}')
                     if not isinstance(req, dict):
                         raise ValueError('request body must be a JSON object')
-                    ids = server._encode_request(server, req)
+                    ids, image_embeds, grammar_spec = server._prepare_request(req)
                     stream = bool(req.get('stream', False))
                     max_tokens = int(req.get('max_tokens') or getattr(server.args, 'default_max_tokens', 512))
                     max_tokens = min(max_tokens, int(getattr(server.args, 'max_tokens', 4096)))
@@ -286,7 +351,8 @@ class NemoChonkServer:
                     model = req.get('model') or server.model_id
                     if not stream:
                         with server.lock:
-                            toks = list(server.stream(ids, max_tokens, temperature, top_p, top_k, seed))
+                            toks = list(server.stream(ids, max_tokens, temperature, top_p, top_k, seed,
+                                                     image_embeds=image_embeds, grammar_spec=grammar_spec))
                         text = server.tok.decode(toks, skip_special_tokens=False)
                         parsed = NemoChonkOutputParser()
                         parsed.feed(text); final_deltas, finish_reason = parsed.finish()
@@ -315,7 +381,8 @@ class NemoChonkServer:
                     parser = NemoChonkOutputParser()
                     nt = 0
                     with server.lock:
-                        for tok in server.stream(ids, max_tokens, temperature, top_p, top_k, seed):
+                        for tok in server.stream(ids, max_tokens, temperature, top_p, top_k, seed,
+                                                 image_embeds=image_embeds, grammar_spec=grammar_spec):
                             nt += 1
                             piece = server.tok.decode([tok], skip_special_tokens=False)
                             for delta in parser.feed(piece):

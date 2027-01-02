@@ -33,6 +33,7 @@ _MOE_NEXP_CUT = 4
 _MOE_LOW_T = 12
 import os as _os0
 _DENSE_TERMS = 3
+_PF_LONG_OSEG = 0
 if _os0.environ.get('WELQ_PREFILL_DENSE_TERMS'):
     _DENSE_TERMS = int(_os0.environ['WELQ_PREFILL_DENSE_TERMS'])
 # rate_of index -> (k, k_alt, L, logn); index 3 is fractional 2.75 (alternating 5/6 bits)
@@ -101,11 +102,12 @@ def _rope_partial(x, cos32, sin32):
 
 
 class _PrefillCtx:
-    def __init__(self, eng, ids, chunk_size):
+    def __init__(self, eng, ids, chunk_size, long_ctx=False):
         self.eng = eng
         self.dev = eng.device
         self.ids = [int(t) for t in ids]
         self.L = len(self.ids)
+        self._long = bool(long_ctx or self.L > 8192)
         self.chunk = int(chunk_size)
         assert self.chunk > 0
         self.ext = eng.ext
@@ -129,9 +131,12 @@ class _PrefillCtx:
         # 15.0 GiB VRAM budget at 32K/128K.
         # exp147: long-context checkpoints use a smaller slab cap; optional env override
         # is a memory/speed tuning hook (same VRAM-safe default as exp145).
-        _maxctx = int(getattr(eng, 'max_ctx', 8192))
-        self.max_slab = 19 if _maxctx <= 8192 else 8
         import os as _os
+        self.dense_terms = int(_os.environ.get('WELQ_PREFILL_DENSE_TERMS', str(_DENSE_TERMS)) or _DENSE_TERMS)
+        _df_env = _os.environ.get('WELQ_QPF_DENSE_FAST')
+        self.dense_f16 = self._long if _df_env is None else (_df_env == '1')
+        _maxctx = int(getattr(eng, 'max_ctx', 8192))
+        self.max_slab = 19 if _maxctx <= 8192 else int(_os.environ.get('WELQ_PF_SLAB_16K', '8'))
         _ms = _os.environ.get('WELQ_PREFILL_MAX_SLAB')
         if _ms:
             self.max_slab = max(1, int(_ms))
@@ -144,6 +149,11 @@ class _PrefillCtx:
 
     # ---------- WELQ primitives (BF16 hi+lo pair dequant + BF16 GEMMs, FP32 accum) ----------
     def dequant_at(self, packed, M, N, k, L, logn, packed_off, elem_off, k_alt=0):
+        if self.dense_f16:
+            out = self.scratch[elem_off:elem_off + N * M]
+            self.extg.dequant_col256_fp16(packed, out, M, N, k, L, logn, self._lut(logn),
+                                          int(packed_off), self.tb, int(k_alt))
+            return out.view(N, M), None, False
         # exp136: large-output dense weights use transposed [M,N] row-major layout to hit
         # the fast rocBLAS transposed-weight GEMM kernel; smaller output dims keep [N,M].
         transposed = (M >= 4096)
@@ -168,6 +178,19 @@ class _PrefillCtx:
     def lin_chunk(self, X, U_pair, su, sv, dout, M, out=None):
         """X [t,N] fp32 -> Y [t,M] fp32 via hi+lo BF16 activations/weights (three BF16
         GEMM terms, FP32 accumulation) + H128/su/dout FP32 epilogue."""
+        if self.dense_f16:
+            from welq.engine.qwen4_prefill16 import get_prefill16_ext
+            W16 = U_pair[0]
+            N = int(W16.shape[0]); M = int(W16.shape[1]); t = int(X.shape[0])
+            blk = 2048 if N >= 2048 else 512
+            X2 = self._ws_tensor((t, N), torch.bfloat16)
+            get_prefill16_ext().prefill_prewht_f16_single(
+                X.contiguous(), self.eng.signs[N], sv.float(), X2, blk)
+            D = self._ws_tensor((t, M), torch.float32)
+            getattr(self.extg, 'prefill_gemm_' + 'f16_f32')(W16, X2, D, M, N, t, 0)
+            Y = out if out is not None else torch.empty((t, M), dtype=torch.float32, device=self.dev)
+            self.extg.prefill_epi_h128(D, su.float(), dout, self.empty, self.empty, Y, M, 0)
+            return Y
         U_hi, U_lo, tr = U_pair
         N = U_hi.shape[1] if tr else U_hi.shape[0]
         t = X.shape[0]
@@ -178,9 +201,9 @@ class _PrefillCtx:
                                            X_hi, X_lo, blk)
         D = self._ws_tensor((t, M), torch.float32)
         if tr:
-            self.extg.prefill_gemm_bf16_acc_t(X_hi, X_lo, U_hi, U_lo, D, t, N, M, _DENSE_TERMS)
+            self.extg.prefill_gemm_bf16_acc_t(X_hi, X_lo, U_hi, U_lo, D, t, N, M, self.dense_terms)
         else:
-            self.extg.prefill_gemm_bf16_acc(X_hi, X_lo, U_hi, U_lo, D, t, N, M, _DENSE_TERMS)
+            self.extg.prefill_gemm_bf16_acc(X_hi, X_lo, U_hi, U_lo, D, t, N, M, self.dense_terms)
         Y = out if out is not None else torch.empty((t, M), dtype=torch.float32, device=self.dev)
         self.extg.prefill_epi_h128(D, su.float(), dout, self.empty, self.empty, Y, M, 0)
         return Y
@@ -223,8 +246,11 @@ class _PrefillCtx:
         self.extg.prefill_hc_mix(up, normed, down, mixed, inj, t)
         return mixed, (None if not use_combine else inj)
 
-    def gated_residual_into(self, h, hc_pre, out_mixed, out_inj, use_combine=True, tile=1024,
+    def gated_residual_into(self, h, hc_pre, out_mixed, out_inj, use_combine=True, tile=None,
                             add_out=None, add_inj=None):
+        if tile is None:
+            import os as _os
+            tile = int(_os.environ.get('WELQ_PF_HC_TILE', '1024'))
         L = h.shape[0]
         for s in range(0, L, tile):
             e = min(L, s + tile)
@@ -262,12 +288,14 @@ class _PrefillCtx:
     def gather_engram_gpu(self, offs):
         eng = self.eng; L = self.L; R = L * 16
         offs_cpu = torch.from_numpy(np.ascontiguousarray(offs.reshape(-1), dtype=np.int64))
-        dst = torch.empty(R * 66, dtype=torch.uint8, pin_memory=True)
+        dst = getattr(eng, '_ple_pin_dst', None)
+        if dst is None or dst.numel() < R * 66:
+            dst = torch.empty(R * 66, dtype=torch.uint8, pin_memory=True)
+            eng._ple_pin_dst = dst
         eng.gather_engram_batch_host(int(dst.numpy().ctypes.data), offs_cpu)
         rows = torch.empty((R, 66), dtype=torch.uint8, device=self.dev)
-        rows.copy_(dst.view(R, 66), non_blocking=True)
+        rows.copy_(dst[:R * 66].view(R, 66), non_blocking=True)
         torch.cuda.current_stream().synchronize()
-        del dst
         return rows
 
     def decode_engram_chunk(self, rows_chunk):
@@ -411,9 +439,12 @@ class _PrefillCtx:
         if su is None:
             su = torch.ones(cs, cs, dtype=torch.bool, device=dev).triu(1)
             self._upper_masks[cs] = su
-        pairwise = (cum.unsqueeze(4) - cum.unsqueeze(3)).masked_fill(su, float('-inf')).exp()
-        ut = (kbv @ knv.transpose(-1, -2)) * pairwise
-        intra = (qnv @ knv.transpose(-1, -2)) * pairwise
+        pairwise = (cum.unsqueeze(4) - cum.unsqueeze(3))
+        pairwise.masked_fill_(su, float('-inf')).exp_()
+        ut = (kbv @ knv.transpose(-1, -2))
+        ut.mul_(pairwise)
+        intra = (qnv @ knv.transpose(-1, -2))
+        intra.mul_(pairwise)
         cumf = cum.contiguous().view(H, nc, cs)
         nM = H * nc
         newv = torch.empty((H, nc, cs, V), dtype=torch.float32, device=dev)
@@ -547,15 +578,27 @@ class _PrefillCtx:
         Gt_all = (pos_q + 1) // 4
         qidx_f = qidx.reshape(t * 4, 128).float()
         gi = torch.arange(Gmax, device=dev, dtype=torch.int64)
-        QB = 16 if Gmax > 65536 else 64  # exp147: bound QSA top-k score workspace at >=512K ctx
+        # Memory-budgeted large-QB top-k (cuts ~32 Python micro-batches/chunk to 1-3).
+        # Workspace cap 32M floats (~128 MB) for <=256K ctx; 16-row cap beyond.
+        import os as _os_qb
+        _qb_env = int(_os_qb.environ.get('WELQ_PF_QSA_QB', '0') or 0)
+        if _qb_env > 0:
+            QB = max(1, min(t, _qb_env))
+        elif _qb_env < 0:
+            QB = 16 if Gmax > 65536 else 64
+        else:
+            QB = max(16, min(t, 32_000_000 // max(1, 4 * Gmax)))
+            if Gmax > 65536:
+                QB = min(QB, 16)
         parts = []
         kk = 512 if Gmax >= 512 else Gmax
         for qa in range(0, t, QB):
             qb = min(t, qa + QB); nq = qb - qa
             sc = torch.matmul(qidx_f[qa * 4:qb * 4], gkl.t()).reshape(nq, 4, Gmax)
-            sc = torch.relu(sc).sum(dim=1) * (128.0 ** -0.5)
+            sc = torch.relu_(sc).sum(dim=1) * (128.0 ** -0.5)
             sc = sc.masked_fill(gi[None, :] >= Gt_all[qa:qb, None], float('-inf'))
             parts.append(torch.topk(sc, kk, dim=-1, largest=True, sorted=False).indices)
+            del sc
         topg = torch.cat(parts, 0).to(torch.int32).contiguous()
         if lay.get('tier') is not None:
             return self._tiered_attn(lay, qpos, topg, c0, t, int(topg.shape[1]), attn)
@@ -960,9 +1003,9 @@ class _PrefillCtx:
         prefix = [0] * (nact + 1)
         for i in range(nact):
             prefix[i + 1] = prefix[i] + counts_sorted_cpu[i]
-        MAX_SLAB = self.max_slab
-        MAX_PAD_ROWS = 16384 if L <= 2048 else (4096 if L <= 8192 else 2048)
         import os as _os
+        MAX_SLAB = self.max_slab
+        MAX_PAD_ROWS = 16384 if L <= 2048 else (4096 if L <= 8192 else int(_os.environ.get('WELQ_PF_PAD_16K', '2048')))
         _mp = _os.environ.get('WELQ_PREFILL_MAX_PAD')
         if _mp:
             MAX_PAD_ROWS = max(64, int(_mp))
@@ -996,6 +1039,103 @@ class _PrefillCtx:
                 offs_slab = offs_all[ra:rb] - offs_all[ra - 1]
             kk, kk_alt, LL, logn = EXP_CFG[ri]
             lut = self._lut(logn)
+            _mf_env = _os.environ.get('WELQ_QPF_MOE_FAST')
+            _moe_fast = (3 if self._long else 0) if _mf_env is None else int(_mf_env or 0)
+            if _moe_fast == 3:
+                from welq.engine.qwen4_prefill16 import get_prefill16_ext
+                _e16 = get_prefill16_ext()
+                abuf16 = self._flat_buf('moe_act_f16', Tpad * 2048, torch.bfloat16)
+                agu_h = abuf16.view(Tpad, 2048)
+                _e16.prefill_moe_gather_f16_block(
+                    Bpre, sorted_tok, cnt_slab, offs_slab, eids, ex['gu_sv'],
+                    agu_h, row_start, mc, 2048)
+                wgu_f16 = self.moe_w_pair[:B * 2048 * 1024]
+                _e16.dequant_col256_f16_batch(
+                    ex['gu_packed'], wgu_f16, eids, ex['gu_off'],
+                    1024, 2048, kk, LL, logn, lut, self.tb, kk_alt)
+                hmid = self._flat_buf('moe_hmid', Tpad * 512, torch.float32).view(Tpad, 512)
+                dgu = self._flat_buf('moe_d3', Tpad * 1024, torch.float32).view(Tpad, 1024)
+                _e16.prefill_moe_gemm_f16_single(agu_h, wgu_f16, dgu, B, mc, 2048, 1024)
+                self.extg.prefill_moe_epi_act_single(dgu, ex['gu_su'], sg1024, eids, hmid, mc)
+                wdn_f16 = self.moe_w_pair[:B * 512 * 2048]
+                _e16.dequant_col256_f16_batch(
+                    ex['dn_packed'], wdn_f16, eids, ex['dn_off'],
+                    2048, 512, kk, LL, logn, lut, self.tb, kk_alt)
+                adn_h = abuf16[:Tpad * 512].view(Tpad, 512)
+                _e16.prefill_moe_prewht_f16_block(
+                    hmid, sg512, ex['dn_sv'], cnt_slab, eids, adn_h, mc)
+                ddn = self._flat_buf('moe_d2', Tpad * 2048, torch.float32).view(Tpad, 2048)
+                _e16.prefill_moe_gemm_f16_single(adn_h, wdn_f16, ddn, B, mc, 512, 2048)
+                sub_row = row_start
+                for bi in range(B):
+                    cnt = cnts_cpu[bi]
+                    if cnt == 0:
+                        continue
+                    e = rank_to_expert[ra + bi]
+                    r1 = sub_row + cnt
+                    self.extg.prefill_epi_scatter_single(
+                        ddn, bi, mc, cnt, ex['dn_su'][e], sg2048,
+                        sorted_w[sub_row:r1], sorted_tok[sub_row:r1], out_mlp, 2048)
+                    sub_row = r1
+                del agu_h, adn_h
+                continue
+            if _moe_fast:
+                from welq.engine.qwen4_prefill16 import get_prefill16_ext
+                _e16 = get_prefill16_ext()
+                abuf = self._flat_buf('moe_act_block', Tpad * 2 * 2048, torch.bfloat16)
+                agu_block = abuf.view(B * 2 * mc, 2048)
+                self.extg.prefill_moe_gather_bf16_block(
+                    Bpre, sorted_tok, cnt_slab, offs_slab, eids, ex['gu_sv'],
+                    agu_block, row_start, mc, 2048)
+                wgu_s = self.moe_w_pair[:B * 2048 * 1024]
+                self.extg.dequant_col256_bf16_batch(
+                    ex['gu_packed'], wgu_s, eids, ex['gu_off'],
+                    1024, 2048, kk, LL, logn, lut, self.tb, kk_alt)
+                hmid = self._flat_buf('moe_hmid', Tpad * 512, torch.float32).view(Tpad, 512)
+                if _moe_fast == 1:
+                    dgu = self._flat_buf('moe_d3', Tpad * 1024, torch.float32).view(Tpad, 1024)
+                    _e16.prefill_moe_gemm_bf16_single(agu_block, wgu_s, dgu, B, mc, 2048, 1024, 0)
+                    self.extg.prefill_moe_epi_act_single(dgu, ex['gu_su'], sg1024, eids, hmid, mc)
+                else:
+                    dgu2 = self._flat_buf('moe_d3', Tpad * 2048, torch.float32)[:2 * Tpad * 1024].view(2 * Tpad, 1024)
+                    _e16.prefill_moe_gemm_bf16_single(agu_block, wgu_s, dgu2, B, mc, 2048, 1024, 1)
+                    self.extg.prefill_moe_epi_act_single_stack(dgu2, ex['gu_su'], sg1024, eids, hmid, mc)
+                wdn_s = self.moe_w_pair[:B * 512 * 2048]
+                self.extg.dequant_col256_bf16_batch(
+                    ex['dn_packed'], wdn_s, eids, ex['dn_off'],
+                    2048, 512, kk, LL, logn, lut, self.tb, kk_alt)
+                adn_block = abuf[:B * 2 * mc * 512].view(B * 2 * mc, 512)
+                self.extg.prefill_moe_prewht_bf16_block(
+                    hmid, sg512, ex['dn_sv'], cnt_slab, eids, adn_block, mc)
+                sub_row = row_start
+                if _moe_fast == 1:
+                    ddn = self._flat_buf('moe_d2', Tpad * 2048, torch.float32).view(Tpad, 2048)
+                    _e16.prefill_moe_gemm_bf16_single(adn_block, wdn_s, ddn, B, mc, 512, 2048, 0)
+                    for bi in range(B):
+                        cnt = cnts_cpu[bi]
+                        if cnt == 0:
+                            continue
+                        e = rank_to_expert[ra + bi]
+                        r1 = sub_row + cnt
+                        self.extg.prefill_epi_scatter_single(
+                            ddn, bi, mc, cnt, ex['dn_su'][e], sg2048,
+                            sorted_w[sub_row:r1], sorted_tok[sub_row:r1], out_mlp, 2048)
+                        sub_row = r1
+                else:
+                    ddn2 = self._flat_buf('moe_d2', 2 * Tpad * 2048, torch.float32)[:2 * Tpad * 2048].view(2 * Tpad, 2048)
+                    _e16.prefill_moe_gemm_bf16_single(adn_block, wdn_s, ddn2, B, mc, 512, 2048, 1)
+                    for bi in range(B):
+                        cnt = cnts_cpu[bi]
+                        if cnt == 0:
+                            continue
+                        e = rank_to_expert[ra + bi]
+                        r1 = sub_row + cnt
+                        self.extg.prefill_epi_scatter_single_stack(
+                            ddn2, bi, mc, cnt, ex['dn_su'][e], sg2048,
+                            sorted_w[sub_row:r1], sorted_tok[sub_row:r1], out_mlp, 2048)
+                        sub_row = r1
+                del agu_block, adn_block
+                continue
             # gate/up: always stacked-row 2-GEMM (A_hi+A_lo rows against W_hi, then A_hi
             # against W_lo) which halves W reads and cuts 3 calls -> 2.  Old layout
             # [B,K,2Nout] for mc<=500, transposed [B,2Nout,K] above the old-orientation cliff.
@@ -1027,7 +1167,7 @@ class _PrefillCtx:
                 dgu2, ex['gu_su'], sg1024, eids, hmid, mc)
             # down: at L<=2048 use stacked 2-GEMM (memory slack); for longer contexts
             # keep the 3-term path to stay inside the 8K VRAM budget.
-            dn_stack = L <= 2048
+            dn_stack = L <= int(_os.environ.get('WELQ_PF_DN_STACK_MAX_L', '2048'))
             dn_t = ((mc >= 320 and mc <= 960) if dn_stack else (448 <= mc < 2048))
             wdn_pair = self.moe_w_pair[:B * 512 * 4096]
             if dn_t:
@@ -1090,12 +1230,36 @@ class _PrefillCtx:
         # once after the loop / before a PLE layer).
 
 
+def _prefill_oseg_default(eng, L):
+    env = _os0.environ.get('WELQ_QPF_OSEG')
+    if env is not None:
+        return int(env)
+    if L <= 8192:
+        return 0
+    rc = getattr(eng, '_rate_expert_counts', None) or {}
+    tot = sum(int(v) for v in rc.values())
+    if tot > 0:
+        avg = sum(float(k) * int(v) for k, v in rc.items()) / float(tot)
+        if avg > 2.6:
+            return 4096
+    return 0
+
+
 @torch.no_grad()
-def prefill_chunked(eng, token_ids, chunk_size=128, resume=False):
+def prefill_chunked(eng, token_ids, chunk_size=128, resume=False, _long_ctx=False):
     ids = [int(t) for t in token_ids]
     L = len(ids)
     if L == 0:
         return eng.logits
+    _oseg = _prefill_oseg_default(eng, L)
+    if not resume and _oseg > 0 and L > _oseg:
+        _res = None
+        for _pos in range(0, L, _oseg):
+            _part = ids[_pos:_pos + _oseg]
+            _res = prefill_chunked(eng, _part, chunk_size=chunk_size, resume=(_pos > 0), _long_ctx=True)
+            if _pos + _oseg < L:
+                torch.cuda.empty_cache()
+        return _res
     base_pos = int(eng.pos.item())
     if not resume:
         if base_pos != 0:
@@ -1147,7 +1311,7 @@ def prefill_chunked(eng, token_ids, chunk_size=128, resume=False):
             eng.last_dflash_taps_pos0 = base_pos
         return eng.logits
     cs = int(chunk_size)
-    ctx = _PrefillCtx(eng, ids, cs)
+    ctx = _PrefillCtx(eng, ids, cs, long_ctx=_long_ctx or L > 8192)
     ctx.base_pos = base_pos
     dev = ctx.dev
     offl = getattr(eng, 'offload', None)
@@ -1244,7 +1408,8 @@ def prefill_chunked(eng, token_ids, chunk_size=128, resume=False):
             ba_w_f = lay['ba_w'].float()
             conv_w = lay['conv_w'].float()
             lay['_ba_w_f'] = ba_w_f
-            sc = min(L, 2048)
+            import os as _os_sc
+            sc = min(L, int(_os_sc.environ.get('WELQ_PF_ATTN_SC', '2048')))
             for c0 in range(0, L, sc):
                 c1 = min(L, c0 + sc)
                 ctx.gdn_chunk(lay, h[c0:c1], c0, c1 - c0, U_qkv, U_z, U_o, conv_w,
@@ -1263,7 +1428,8 @@ def prefill_chunked(eng, token_ids, chunk_size=128, resume=False):
             U_o = ctx.dequant_at(op['packed'], op['M'], op['N'], 8, 8, 10, 0, off); off += op['N'] * op['M']
             assert off <= ctx.scratch.numel()
             Widx = lay['idx_q'].float() * lay['idx_scale'].float().unsqueeze(1)
-            sc = min(L, 2048)
+            import os as _os_sc
+            sc = min(L, int(_os_sc.environ.get('WELQ_PF_ATTN_SC', '2048')))
             for c0 in range(0, L, sc):
                 c1 = min(L, c0 + sc)
                 ctx.qsa_chunk(lay, h[c0:c1], base_pos + c0, c1 - c0, U_q, U_k, U_v, U_o, Widx,
@@ -1310,6 +1476,11 @@ def prefill_chunked(eng, token_ids, chunk_size=128, resume=False):
         eng._dspine_prompt_len = int(base_pos + L)
     lm_xrot = _had_last(final_mixed, 2048)[0]
     eng.lm_xrot.copy_(lm_xrot)
+    eng.h.copy_(h[-1])
+    # Release full-prompt activations and slab scratch before head staging.
+    ctx._ws.clear(); ctx._slab_bufs.clear()
+    ctx.moe_w_pair = torch.empty(0, dtype=torch.bfloat16, device=eng.device)
+    del h, mixed_all
     if offl is not None:
         offl.prefill_lmhead(eng.lm_xrot)
     elif hrt is not None:
@@ -1319,7 +1490,6 @@ def prefill_chunked(eng, token_ids, chunk_size=128, resume=False):
                                  eng.argmax_pv, eng.argmax_pi)
     eng.ext.argmax_warps_fin(eng.argmax_pv, eng.argmax_pi, 8192, eng.argmax_out)
     eng.pos.fill_(base_pos + L); eng.kv_len.fill_(base_pos + L)
-    eng.h.copy_(h[-1])
     eng.hist.extend(ids)
     torch.cuda.synchronize()
     if offl is not None:

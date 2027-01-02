@@ -1,0 +1,32 @@
+[
+  {
+    "name": "ref_bf16_default_vs_math",
+    "overall": 0.956197,
+    "mean_tok": 0.961459,
+    "min_tok": 0.249552
+  },
+  {
+    "name": "ref_bf16_default_vs_mech",
+    "overall": 1.0,
+    "mean_tok": 1.0,
+    "min_tok": 1.0
+  },
+  {
+    "name": "ref_bf16_math_vs_mech",
+    "overall": 0.956197,
+    "mean_tok": 0.961459,
+    "min_tok": 0.249552
+  },
+  {
+    "name": "elastic_math_vs_ref_math",
+    "overall": 0.979375,
+    "mean_tok": 0.9831,
+    "min_tok": 0.348374
+  },
+  {
+    "name": "elastic_math_vs_ref_default",
+    "overall": 0.956226,
+    "mean_tok": 0.962743,
+    "min_tok": 0.28993
+  }
+]

@@ -1,0 +1,206 @@
+[
+  {
+    "pair": "ref_bf16_vs_ref_fp32",
+    "image": "ocr_1024",
+    "shape": [
+      999,
+      3072
+    ],
+    "overall_cos": 0.9687362,
+    "mean_tok_cos": 0.9664021,
+    "min_tok_cos": 0.222386,
+    "n_below_9999": 832
+  },
+  {
+    "pair": "ref_bf16_vs_ref_fp32",
+    "image": "wide_1280",
+    "shape": [
+      1196,
+      3072
+    ],
+    "overall_cos": 0.9378059,
+    "mean_tok_cos": 0.9477024,
+    "min_tok_cos": 0.1689335,
+    "n_below_9999": 1167
+  },
+  {
+    "pair": "ref_bf16_vs_ref_fp32",
+    "image": "small_448",
+    "shape": [
+      256,
+      3072
+    ],
+    "overall_cos": 0.9671016,
+    "mean_tok_cos": 0.9649991,
+    "min_tok_cos": 0.2729327,
+    "n_below_9999": 231
+  },
+  {
+    "pair": "ref_bf16_vs_ref_fp32",
+    "image": "texture_1152",
+    "shape": [
+      1271,
+      3072
+    ],
+    "overall_cos": 0.9950281,
+    "mean_tok_cos": 0.994857,
+    "min_tok_cos": 0.3361303,
+    "n_below_9999": 1038
+  },
+  {
+    "pair": "elastic_fp32math_vs_ref_fp32",
+    "image": "ocr_1024",
+    "shape": [
+      999,
+      3072
+    ],
+    "overall_cos": 1.0001835,
+    "mean_tok_cos": 1.0,
+    "min_tok_cos": 0.9999996,
+    "n_below_9999": 0,
+    "shape_match": true
+  },
+  {
+    "pair": "elastic_fp32math_vs_ref_fp32",
+    "image": "wide_1280",
+    "shape": [
+      1196,
+      3072
+    ],
+    "overall_cos": 1.000217,
+    "mean_tok_cos": 1.0,
+    "min_tok_cos": 0.9999996,
+    "n_below_9999": 0,
+    "shape_match": true
+  },
+  {
+    "pair": "elastic_fp32math_vs_ref_fp32",
+    "image": "small_448",
+    "shape": [
+      256,
+      3072
+    ],
+    "overall_cos": 1.0000252,
+    "mean_tok_cos": 1.0,
+    "min_tok_cos": 0.9999996,
+    "n_below_9999": 0,
+    "shape_match": true
+  },
+  {
+    "pair": "elastic_fp32math_vs_ref_fp32",
+    "image": "texture_1152",
+    "shape": [
+      1271,
+      3072
+    ],
+    "overall_cos": 1.0003698,
+    "mean_tok_cos": 1.0,
+    "min_tok_cos": 0.9999996,
+    "n_below_9999": 0,
+    "shape_match": true
+  },
+  {
+    "pair": "elastic_bf16_prod_sdpa_vs_ref_bf16",
+    "image": "ocr_1024",
+    "shape": [
+      999,
+      3072
+    ],
+    "overall_cos": 1.0000252,
+    "mean_tok_cos": 1.0000003,
+    "min_tok_cos": 0.9999964,
+    "n_below_9999": 0,
+    "shape_match": true
+  },
+  {
+    "pair": "elastic_bf16_prod_sdpa_vs_ref_bf16",
+    "image": "wide_1280",
+    "shape": [
+      1196,
+      3072
+    ],
+    "overall_cos": 0.9862731,
+    "mean_tok_cos": 0.9901449,
+    "min_tok_cos": 0.4435732,
+    "n_below_9999": 1099,
+    "shape_match": true
+  },
+  {
+    "pair": "elastic_bf16_prod_sdpa_vs_ref_bf16",
+    "image": "small_448",
+    "shape": [
+      256,
+      3072
+    ],
+    "overall_cos": 0.9999602,
+    "mean_tok_cos": 1.0000006,
+    "min_tok_cos": 1.0000002,
+    "n_below_9999": 0,
+    "shape_match": true
+  },
+  {
+    "pair": "elastic_bf16_prod_sdpa_vs_ref_bf16",
+    "image": "texture_1152",
+    "shape": [
+      1271,
+      3072
+    ],
+    "overall_cos": 0.9984728,
+    "mean_tok_cos": 0.9985074,
+    "min_tok_cos": 0.8923272,
+    "n_below_9999": 828,
+    "shape_match": true
+  },
+  {
+    "pair": "elastic_bf16_plain_sdpa_vs_ref_bf16",
+    "image": "ocr_1024",
+    "shape": [
+      999,
+      3072
+    ],
+    "overall_cos": 1.0000252,
+    "mean_tok_cos": 1.0000003,
+    "min_tok_cos": 0.9999964,
+    "n_below_9999": 0,
+    "shape_match": true
+  },
+  {
+    "pair": "elastic_bf16_plain_sdpa_vs_ref_bf16",
+    "image": "wide_1280",
+    "shape": [
+      1196,
+      3072
+    ],
+    "overall_cos": 0.9862731,
+    "mean_tok_cos": 0.9901449,
+    "min_tok_cos": 0.4435732,
+    "n_below_9999": 1099,
+    "shape_match": true
+  },
+  {
+    "pair": "elastic_bf16_plain_sdpa_vs_ref_bf16",
+    "image": "small_448",
+    "shape": [
+      256,
+      3072
+    ],
+    "overall_cos": 0.9999602,
+    "mean_tok_cos": 1.0000006,
+    "min_tok_cos": 1.0000002,
+    "n_below_9999": 0,
+    "shape_match": true
+  },
+  {
+    "pair": "elastic_bf16_plain_sdpa_vs_ref_bf16",
+    "image": "texture_1152",
+    "shape": [
+      1271,
+      3072
+    ],
+    "overall_cos": 0.9984728,
+    "mean_tok_cos": 0.9985074,
+    "min_tok_cos": 0.8923272,
+    "n_below_9999": 828,
+    "shape_match": true
+  }
+]

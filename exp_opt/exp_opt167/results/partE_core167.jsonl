@@ -1,0 +1,35 @@
+{"ctx": 128, "kind": "partE_k0_ctx167", "peak_reserved_gib": 14.5176, "prefill_tok_s": 69.97, "tier": "2.50", "tok_s": 81.76}
+{"ctx": 2048, "kind": "partE_k0_ctx167", "peak_reserved_gib": 13.0859, "prefill_tok_s": 1203.75, "tier": "2.50", "tok_s": 78.11}
+{"ctx": 8192, "kind": "partE_k0_ctx167", "peak_reserved_gib": 14.0977, "prefill_tok_s": 1741.17, "tier": "2.50", "tok_s": 78.89}
+{"k0": {"128": 81.76, "2048": 78.11, "8192": 78.89}, "k0_min": 78.11, "k0_target": 78.0, "kind": "partE_k0_summary167", "pass_all": true, "peak_reserved_gib": 14.5176, "prefill2k_target": 1755.0, "prefill2k_tok_s": 1756.67, "rss_gib": 18.652, "t3_zero": true, "tier": "2.50"}
+{"kind": "partE_fp32_parity167", "matches": 64, "max_logit_err": 0.00024890899658203125, "min_cos": 0.9999998807907104, "pass_all": true, "tier": "2.50", "total": 64}
+{"kind": "partE_fp32_parity167", "matches": 64, "max_logit_err": 0.00014257431030273438, "min_cos": 0.9999998211860657, "pass_all": true, "tier": "2.80", "total": 64}
+{"kind": "partE_fp32_parity167", "matches": 64, "max_logit_err": 0.00010633468627929688, "min_cos": 0.9999998807907104, "pass_all": true, "tier": "3.00", "total": 64}
+{"k0": {"128": 92.96, "8192": 88.18}, "kind": "partE_v146167", "pass_all": true}
+{"exact_equal": true, "kind": "partE_graph_eager167", "max_abs_diff": 0.0, "pass_all": true, "tier": "2.50", "tokens": 64}
+{"kind": "partE_spec_parity167", "matches": 128, "mode": "lookup", "pass_all": true, "resolved": "lookup", "tier": "2.50", "total": 128}
+{"kind": "partE_spec_parity167", "matches": 128, "mode": "auto", "pass_all": true, "resolved": "lookup", "tier": "2.50", "total": 128}
+{"kind": "partE_spec_parity167", "matches": 128, "mode": "dflash", "pass_all": true, "resolved": "dflash", "tier": "2.50", "total": 128}
+{"kind": "partE_spec_vram167", "mode_peaks": {"auto": [14.7363, 14.563], "dflash": [14.7891, 14.6056], "lookup": [14.7363, 14.563]}, "pass_all": true, "peak_alloc_gib": 14.6056, "peak_reserved_gib": 14.7891, "t3_zero": true, "tier": "2.50"}
+{"exact_equal": true, "kind": "partE_graph_eager167", "max_abs_diff": 0.0, "pass_all": true, "tier": "2.80", "tokens": 64}
+{"kind": "partE_spec_parity167", "matches": 128, "mode": "lookup", "pass_all": true, "resolved": "lookup", "tier": "2.80", "total": 128}
+{"kind": "partE_spec_parity167", "matches": 128, "mode": "auto", "pass_all": true, "resolved": "lookup", "tier": "2.80", "total": 128}
+{"kind": "partE_spec_parity167", "matches": 128, "mode": "dflash", "pass_all": true, "resolved": "dflash", "tier": "2.80", "total": 128}
+{"kind": "partE_spec_vram167", "mode_peaks": {"auto": [14.7383, 14.5674], "dflash": [14.7695, 14.6101], "lookup": [14.7383, 14.5674]}, "pass_all": true, "peak_alloc_gib": 14.6101, "peak_reserved_gib": 14.7695, "t3_zero": true, "tier": "2.80"}
+{"exact_equal": true, "kind": "partE_graph_eager167", "max_abs_diff": 0.0, "pass_all": true, "tier": "3.00", "tokens": 64}
+{"kind": "partE_spec_parity167", "matches": 128, "mode": "lookup", "pass_all": true, "resolved": "lookup", "tier": "3.00", "total": 128}
+{"kind": "partE_spec_parity167", "matches": 128, "mode": "auto", "pass_all": true, "resolved": "lookup", "tier": "3.00", "total": 128}
+{"kind": "partE_spec_parity167", "matches": 128, "mode": "dflash", "pass_all": true, "resolved": "dflash", "tier": "3.00", "total": 128}
+{"kind": "partE_spec_vram167", "mode_peaks": {"auto": [14.7383, 14.5622], "dflash": [14.7695, 14.6105], "lookup": [14.7383, 14.5622]}, "pass_all": true, "peak_alloc_gib": 14.6105, "peak_reserved_gib": 14.7695, "t3_zero": true, "tier": "3.00"}
+{"depth": 0.1, "found": true, "kind": "partE_niah167", "pass_": true, "peak_reserved_gib": 14.3359, "prefill_tok_s": 309.1, "text": " 739184\n```\n\n## 2.2.2.2.2.2.2.2.2", "tier": "2.50"}
+{"depth": 0.5, "found": true, "kind": "partE_niah167", "pass_": true, "peak_reserved_gib": 14.3359, "prefill_tok_s": 309.9, "text": " 739184\n```\n\n### 2.2.2.2.2.2.2.2.2", "tier": "2.50"}
+{"depth": 0.9, "found": true, "kind": "partE_niah167", "pass_": true, "peak_reserved_gib": 14.3359, "prefill_tok_s": 307.4, "text": " 739184\nThe archive catalog records many ordinary paragraphs about rivers, libraries, seasons, machines, markets and dis", "tier": "2.50"}
+{"kind": "partE_niah_summary167", "max_peak_reserved_gib": 14.3359, "pass_all": true, "passed": 3, "total": 3}
+{"ctx": 128, "kind": "partE_k0_ctx167", "peak_reserved_gib": 14.5488, "prefill_tok_s": 67.83, "tier": "2.80", "tok_s": 70.05}
+{"ctx": 2048, "kind": "partE_k0_ctx167", "peak_reserved_gib": 13.1055, "prefill_tok_s": 1160.39, "tier": "2.80", "tok_s": 67.79}
+{"ctx": 8192, "kind": "partE_k0_ctx167", "peak_reserved_gib": 14.0938, "prefill_tok_s": 1739.25, "tier": "2.80", "tok_s": 70.28}
+{"k0": {"128": 70.05, "2048": 67.79, "8192": 70.28}, "k0_min": 67.79, "k0_target": 68.0, "kind": "partE_k0_summary167", "pass_all": false, "peak_reserved_gib": 14.5488, "prefill2k_target": 1687.0, "prefill2k_tok_s": 1691.25, "rss_gib": 21.846, "t3_zero": true, "tier": "2.80"}
+{"ctx": 128, "kind": "partE_k0_ctx167", "peak_reserved_gib": 14.5488, "prefill_tok_s": 59.61, "tier": "3.00", "tok_s": 67.26}
+{"ctx": 2048, "kind": "partE_k0_ctx167", "peak_reserved_gib": 13.123, "prefill_tok_s": 996.37, "tier": "3.00", "tok_s": 65.63}
+{"ctx": 8192, "kind": "partE_k0_ctx167", "peak_reserved_gib": 14.1113, "prefill_tok_s": 1578.14, "tier": "3.00", "tok_s": 67.24}
+{"k0": {"128": 67.26, "2048": 65.63, "8192": 67.24}, "k0_min": 65.63, "k0_target": 65.0, "kind": "partE_k0_summary167", "pass_all": false, "peak_reserved_gib": 14.5488, "prefill2k_target": 1394.0, "prefill2k_tok_s": 1380.41, "rss_gib": 23.967, "t3_zero": true, "tier": "3.00"}

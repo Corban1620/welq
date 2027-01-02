@@ -1658,6 +1658,8 @@ def main(argv=None):
     ap.add_argument('--vision', action='store_true', help='Enable shared Qwen4 vision tower for image_url inputs')
     ap.add_argument('--vision-path', default=None, help='Path to shared vision_welq.pt/.safetensors')
     ap.add_argument('--vision-cpu-offload', action='store_true', help='Keep vision tower in pinned host RAM and stage to GPU only during image encode')
+    ap.add_argument('--grammar', action='store_true', help='Enable llguidance grammar enforcement (NemoChonk default when request omits response_format)')
+    ap.add_argument('--vision-weights', default=None, help='Safetensors NemoChonk vision weights for elastic GPU vision')
     ap.add_argument('--lookup', action='store_true', help='Enable Lookup suffix hooks (legacy shorthand for NemoChonk --spec-mode lookup)')
     ap.add_argument('--chunk-size', '--prefill-chunk', dest='chunk_size', type=int, default=256)
     ap.add_argument('--mtp', action='store_true', help='Enable native MTP speculative decoding')

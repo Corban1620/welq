@@ -1,0 +1,27 @@
+{"kind": "protected167", "tag": "exp139_teacher_cache", "unchanged": true}
+{"kind": "protected167", "tag": "exp141_cascade3", "unchanged": true}
+{"kind": "protected167", "tag": "exp146_nemochonk", "unchanged": true}
+{"kind": "protected167", "tag": "exp149_225", "unchanged": true}
+{"kind": "protected167", "tag": "exp149_30", "unchanged": true}
+{"kind": "protected167", "tag": "exp150_20", "unchanged": true}
+{"kind": "protected167", "tag": "exp150_225", "unchanged": true}
+{"kind": "protected167", "tag": "exp150_30", "unchanged": true}
+{"kind": "protected167", "tag": "lm_head_int6_v127", "unchanged": true}
+{"kind": "protected167", "tag": "lm_head_int6_v128", "unchanged": true}
+{"kind": "protected167", "tag": "mtp_welq", "unchanged": true}
+{"kind": "protected167", "tag": "muse_30b", "unchanged": true}
+{"kind": "protected167", "tag": "muse_assistant", "unchanged": true}
+{"kind": "protected167", "tag": "v127", "unchanged": true}
+{"kind": "protected167", "tag": "v128", "unchanged": true}
+{"kind": "protected167", "tag": "v95", "unchanged": true}
+{"kind": "protected167", "tag": "vision_welq", "unchanged": true}
+{"kind": "protected167", "tag": "welq_engram_v2", "unchanged": true}
+{"kind": "protected_extra167", "md5": "1c0a377f74a7ca493f8ddba21bfc9e73", "tag": "exp153_dflash2_int8", "unchanged": true}
+{"kind": "nemo_ckpt_verify167", "ok": true, "sha256_entries": 51, "sha256_verified": 51, "tier": "2.50"}
+{"kind": "nemo_ckpt_verify167", "ok": true, "sha256_entries": 51, "sha256_verified": 51, "tier": "2.80"}
+{"kind": "nemo_ckpt_verify167", "ok": true, "sha256_entries": 51, "sha256_verified": 51, "tier": "3.00"}
+{"kind": "other_ckpt_verify167", "label": "cascade_2.0", "sha256sums": {"entries": 63, "ok": true, "verified": 63}}
+{"kind": "other_ckpt_verify167", "label": "cascade_2.25", "sha256sums": {"entries": 63, "ok": true, "verified": 63}}
+{"kind": "other_ckpt_verify167", "label": "cascade_2.5", "sha256sums": {"entries": 63, "ok": true, "verified": 63}}
+{"kind": "other_ckpt_verify167", "label": "muse_2.5", "sha256sums": {"entries": 55, "ok": true, "verified": 55}}
+{"all_ok": true, "all_unchanged": true, "dflash_extra_ok": true, "exp162_ckpts_ok": true, "kind": "protected_summary167", "other_locked_ckpts_ok": true, "tags": 18, "wall_s": 137.6}
